@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+
+# 個人設定（範本是 ninja_auto/config.example.json）
+ninja_auto/config.json
+ninja_auto/config.json.tmp
+
+# 執行時產生的資料
+ninja_auto/logs/
+ninja_auto/shots/
+ninja_auto/skills/_unknown/
+ninja_auto/skills/_cards/
+
+# 編輯器 / 系統
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.claude/settings.local.json

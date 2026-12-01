@@ -1,0 +1,811 @@
+"""
+忍者喵喵 自動選技能 / 自動按轉盤確認（雷電模擬器 + ADB）
+
+用法:
+    python auto_skill.py                 # 開始自動執行（Ctrl+C 停止）
+    python auto_skill.py --shot          # 存一張目前模擬器畫面到 shots/
+    python auto_skill.py --test 圖.png    # 用一張截圖測試辨識結果（不會點擊）
+    python auto_skill.py --stats         # 統計蒐集到的技能出現/被選次數
+
+config.json 的 "auto_pick": false → 只紀錄技能、不幫你點（蒐集資料用）；轉盤確認照樣自動按
+
+技能辨識靠 skills/ 資料夾裡的圖示：
+    skills/電磁雲.png  → 技能名稱就是檔名（可放多張: 電磁雲_2.png，底線後面會被忽略）
+    沒見過的圖示會自動存到 skills/_unknown/，把它改名成技能名稱再移到 skills/ 即可。
+優先順序寫在 config.json 的 "priority"。
+"""
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+SKILL_DIR = ROOT / "skills"
+UNKNOWN_DIR = SKILL_DIR / "_unknown"
+TPL_DIR = ROOT / "templates"
+SHOT_DIR = ROOT / "shots"
+
+# 所有座標都以「寬 1440 px」的畫面為基準（從雷電實機 1440x2560 截圖量出來的）
+BASE_W = 1440
+ICON_OFFSETS = [(-441, -1012), (4, -1013), (446, -1012)]  # 技能圖示中心相對「重新抽出」按鈕中心
+ICON_R = 135  # 圖示裁切半徑
+NORM = 64     # 圖示比對尺寸
+FAST = 0.5    # 找按鈕時先把畫面縮成一半再比對，速度快約 4 倍
+WHEEL_SKIP_TAP = (720, 2288)  # 轉盤畫面下方「確認/跳過」的位置
+WHEEL_HUB = (720, 1550)       # 轉盤中央金環的中心（templates/wheel_hub.png）
+ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭像）中心
+ULT_R = (105, 135)            # 頭像外圈洋紅色光環的內外半徑
+BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
+BAR_R = 55                    # 技能欄圖示半徑
+FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
+
+_ult_ring = np.zeros((2 * ULT_R[1], 2 * ULT_R[1]), np.uint8)
+cv2.circle(_ult_ring, (ULT_R[1], ULT_R[1]), ULT_R[1], 255, -1)
+cv2.circle(_ult_ring, (ULT_R[1], ULT_R[1]), ULT_R[0], 0, -1)
+_ff_disc = np.zeros((2 * FF_R, 2 * FF_R), np.uint8)
+cv2.circle(_ff_disc, (FF_R, FF_R), FF_R, 255, -1)
+_bar_disc = np.zeros((2 * BAR_R, 2 * BAR_R), np.uint8)
+cv2.circle(_bar_disc, (BAR_R, BAR_R), int(BAR_R * .85), 255, -1)
+
+
+# ---------- 工具 ----------
+def imread(p):
+    return cv2.imdecode(np.fromfile(str(p), dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def imwrite(p, img):
+    cv2.imencode(Path(p).suffix or ".png", img)[1].tofile(str(p))
+
+
+def load_config():
+    return json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+
+
+class Adb:
+    def __init__(self, exe, serial):
+        self.exe = exe
+        self.serial = serial or self._auto_serial()
+
+    def _run(self, *args, **kw):
+        cmd = [self.exe] + (["-s", self.serial] if self.serial else []) + list(args)
+        return subprocess.run(cmd, capture_output=True, timeout=15, **kw)
+
+    def _auto_serial(self):
+        out = subprocess.run([self.exe, "devices"], capture_output=True, text=True).stdout
+        devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
+        if not devs:
+            subprocess.run([self.exe, "connect", "127.0.0.1:5555"], capture_output=True)
+            out = subprocess.run([self.exe, "devices"], capture_output=True, text=True).stdout
+            devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
+        if not devs:
+            sys.exit("找不到模擬器。請確認雷電已開啟，且 設定→其他設定→ADB調試 = 開啟本地連接")
+        print(f"[adb] 使用裝置 {devs[0]}")
+        return devs[0]
+
+    def screencap(self):
+        # 不壓縮 PNG，直接傳原始像素：比 screencap -p 快約 3 倍
+        data = self._run("exec-out", "screencap").stdout
+        if len(data) < 16:
+            raise RuntimeError("截圖失敗")
+        w, h = int.from_bytes(data[0:4], "little"), int.from_bytes(data[4:8], "little")
+        head = len(data) - w * h * 4  # 新版 Android 標頭 16 bytes，舊版 12 bytes
+        if head not in (12, 16):
+            raise RuntimeError("截圖格式不符")
+        rgba = np.frombuffer(data, np.uint8, offset=head).reshape(h, w, 4)
+        return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
+
+    def tap(self, x, y):
+        self._run("shell", "input", "tap", str(int(x)), str(int(y)))
+
+
+# ---------- 辨識 ----------
+def match(screen, tpl, region=None, scales=(0.9, 0.95, 1.0, 1.05, 1.1)):
+    """多尺度樣板比對，回傳 (分數, 中心x, 中心y)，座標為 screen 座標"""
+    x0, y0 = 0, 0
+    if region:
+        x0, y0, x1, y1 = region
+        screen = screen[y0:y1, x0:x1]
+    best = (-1, 0, 0)
+    for s in scales:
+        t = cv2.resize(tpl, None, fx=s, fy=s)
+        if t.shape[0] > screen.shape[0] or t.shape[1] > screen.shape[1]:
+            continue
+        r = cv2.matchTemplate(screen, t, cv2.TM_CCOEFF_NORMED)
+        _, v, _, loc = cv2.minMaxLoc(r)
+        if v > best[0]:
+            best = (v, x0 + loc[0] + t.shape[1] / 2, y0 + loc[1] + t.shape[0] / 2)
+    return best
+
+
+_mask = np.zeros((NORM, NORM), np.uint8)
+cv2.circle(_mask, (NORM // 2, NORM // 2), int(NORM * 0.40), 255, -1)
+
+
+_disc = np.zeros((2 * ICON_R, 2 * ICON_R), np.uint8)  # 卡片圖示的淺灰圓底範圍
+cv2.circle(_disc, (ICON_R, ICON_R), int(ICON_R * .70), 255, -1)
+
+
+def norm_icon(img):
+    """把圖示縮成固定大小，只取中間圓形區域的像素，去平均值後正規化成單位向量"""
+    i = cv2.resize(img, (NORM, NORM), interpolation=cv2.INTER_AREA)
+    v = i[_mask > 0].astype(np.float32).ravel()
+    v -= v.mean()
+    return v / (np.linalg.norm(v) + 1e-6)
+
+
+def similarity(a, b):
+    return float(np.dot(a, b))
+
+
+def load_library():
+    lib = []
+    for p in sorted(SKILL_DIR.glob("*.png")):
+        name = p.stem.split("_")[0]
+        img = imread(p)
+        if img is not None:
+            lib.append((name, norm_icon(img)))
+    return lib
+
+
+def identify(icon, lib):
+    n = norm_icon(icon)
+    best = ("?", -1.0)
+    for name, ref in lib:
+        v = similarity(n, ref)
+        if v > best[1]:
+            best = (name, v)
+    return best
+
+
+def save_unknown(icon, card=None):
+    """存沒見過的圖示到 skills/_unknown/，整張卡片(含名稱說明)另存到 skills/_unknown/cards/ 方便你看是什麼技能"""
+    (UNKNOWN_DIR / "cards").mkdir(parents=True, exist_ok=True)
+    n = norm_icon(icon)
+    for p in UNKNOWN_DIR.glob("*.png"):  # 已經存過就不重複存
+        old = imread(p)
+        if old is not None and similarity(n, norm_icon(old)) > 0.85:
+            return p
+    p = UNKNOWN_DIR / f"unknown_{int(time.time() * 1000)}.png"
+    imwrite(p, icon)
+    if card is not None:
+        imwrite(UNKNOWN_DIR / "cards" / p.name, card)
+    return p
+
+
+LOG = ROOT / "logs" / "picks.csv"
+
+
+LOG_HEADER = "time,run,card1,card2,card3,chosen,picked_by,id1,id2,id3,chosen_id"
+
+
+def log_pick(run_id, cards, i, picked_by):
+    """i = 選了第幾張（None = 沒選）"""
+    LOG.parent.mkdir(exist_ok=True)
+    new = not LOG.exists()
+    with open(LOG, "a", encoding="utf-8-sig", newline="") as f:
+        if new:
+            f.write(LOG_HEADER + chr(10))
+        names = [c["name"] for c in cards] + [""] * (3 - len(cards))
+        ids = [c.get("id", "") for c in cards] + [""] * (3 - len(cards))
+        chosen = cards[i] if i is not None else {}
+        f.write(",".join([time.strftime("%Y-%m-%d %H:%M:%S"), run_id, *names, chosen.get("name", ""), picked_by,
+                          *ids, chosen.get("id", "")]) + chr(10))
+
+
+def stats():
+    import csv
+    from collections import Counter
+    if not LOG.exists():
+        print("還沒有紀錄")
+        return
+    seen, picked = Counter(), Counter()
+    rows = list(csv.DictReader(open(LOG, encoding="utf-8-sig")))
+    for r in rows:
+        for k in ("card1", "card2", "card3"):
+            seen[r[k]] += 1
+        if r["chosen"]:
+            picked[r["chosen"]] += 1
+    runs = len({r["run"] for r in rows})
+    print(f"共 {runs} 次執行、{len(rows)} 次選技能")
+    print(f"{'技能':<10}{'出現':>6}{'被選':>6}")
+    for name, n in seen.most_common():
+        print(f"{name:<10}{n:>6}{picked[name]:>6}")
+
+
+def hp_bar_ratio(small):
+    """畫面最下方紅色血條：取紅色像素最多那一列的比例（技能卡畫面變暗也看得到）"""
+    h, w = small.shape[:2]
+    hsv = cv2.cvtColor(small[int(h * .96):int(h * .995), int(w * .04):int(w * .95)], cv2.COLOR_BGR2HSV)
+    m = ((hsv[..., 0] <= 14) | (hsv[..., 0] >= 170)) & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 50)
+    return float(m.mean(1).max())
+
+
+STAR_POS = [(506, 80), (720, 80), (933, 80)]  # 結算畫面上方三顆星星的中心
+STAR_R = 40
+
+
+def gold_stars(s):
+    """結算畫面上方三顆星星：回傳 (有星星的格數, 亮金色的格數)（s 為寬 1440 的畫面）。
+    只看三個固定位置：以前在整片上方數金色色塊，會把「任務成功!」的字和星星動畫算成星星，
+    2 星被當 3 星而繼續下一關。拿到的星星亮金色（比例 0.99），沒拿到的是暗金褐色（亮金 0.00、
+    但「金色系」0.99）；大廳和戰鬥畫面這三個位置兩者都 ≈ 0。"""
+    hsv = cv2.cvtColor(s[:STAR_POS[0][1] + STAR_R + 1], cv2.COLOR_BGR2HSV)
+    hue_ok = (hsv[..., 0] >= 10) & (hsv[..., 0] <= 35)
+    any_gold = hue_ok & (hsv[..., 1] >= 120) & (hsv[..., 2] >= 60)
+    bright = hue_ok & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 200)
+    present = lit = 0
+    for x, y in STAR_POS:
+        d = np.zeros(hsv.shape[:2], np.uint8)
+        cv2.circle(d, (x, y), STAR_R, 1, -1)
+        present += float(any_gold[d > 0].mean()) >= 0.6
+        lit += float(bright[d > 0].mean()) >= 0.6
+    return present, lit
+
+
+def orange_button(s):
+    """畫面下方 20% 的大顆橘色按鈕（結算「確認」、大廳「進入關門」），回傳中心座標或 None"""
+    h = s.shape[0]
+    y0 = int(h * .8)
+    hsv = cv2.cvtColor(s[y0:], cv2.COLOR_BGR2HSV)
+    m = ((hsv[..., 0] >= 10) & (hsv[..., 0] <= 28) & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 200)).astype(np.uint8)
+    n, _, st, cen = cv2.connectedComponentsWithStats(m)
+    big = [i for i in range(1, n) if st[i, 4] >= 30000 and st[i, 2] >= 300 and st[i, 3] >= 90]
+    if not big:
+        return None
+    i = max(big, key=lambda j: st[j, 4])
+    return float(cen[i][0]), float(cen[i][1] + y0)
+
+
+def notify(title, msg):
+    """Windows 通知 + 嗶聲（不會卡住主迴圈）"""
+    print(f"[通知] {title}：{msg}")
+    ps = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null;"
+        "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+        "$x=$t.GetElementsByTagName('text');"
+        f"$x.Item(0).AppendChild($t.CreateTextNode('{title}')) > $null;"
+        f"$x.Item(1).AppendChild($t.CreateTextNode('{msg}')) > $null;"
+        "$id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show("
+        "[Windows.UI.Notifications.ToastNotification]::new($t))"
+    )
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-Command", ps],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+    except Exception as e:
+        print(f"[warn] 通知失敗: {e}")
+
+    def beep():
+        import winsound
+        for _ in range(3):
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            time.sleep(0.6)
+    import threading
+    threading.Thread(target=beep, daemon=True).start()
+
+
+def skill_slots(small):
+    """右側技能欄的圓形格子數量"""
+    h, w = small.shape[:2]
+    g = cv2.cvtColor(small[int(h * .2):int(h * .55), int(w * .86):w], cv2.COLOR_BGR2GRAY)
+    c = cv2.HoughCircles(cv2.medianBlur(g, 3), cv2.HOUGH_GRADIENT, 1.2, 40,
+                         param1=80, param2=25, minRadius=18, maxRadius=34)
+    return 0 if c is None else len(c[0])
+
+
+# 光環色相（OpenCV 0~180）：洋紅（原角色）、紅橘黃火焰（粉髮角色，實測 0.73；其他畫面含 Boss WARNING ≤ 0.02）
+ULT_HUES = ((140, 172), (0, 35))
+
+
+def ult_ring(s, hues=ULT_HUES):
+    """角色技能按鈕外圈光環的比例（s 為寬 1440 的畫面）。每個角色光環顏色不同，取 hues 裡
+    比例最高的那種。洋紅可以放技能時約 0.6~0.7，技能卡/轉盤蓋住或還沒學 = 0，WARNING 字幕蓋到時約 0.37"""
+    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_R[1]
+    roi = s[y - r:y + r, x - r:x + r]
+    if roi.shape[:2] != _ult_ring.shape:
+        return 0.0
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[_ult_ring > 0]
+    bright = (hsv[:, 1] >= 120) & (hsv[:, 2] >= 180)
+    return max(float((bright & (hsv[:, 0] >= lo) & (hsv[:, 0] <= hi)).mean()) for lo, hi in hues)
+
+
+def screen_lit(s):
+    """右上快轉按鈕的白色比例：正常戰鬥 0.44~0.51，整個畫面變暗（Boss WARNING、技能卡淡出）≤ 0.03"""
+    x, y, r = FF_BTN[0], FF_BTN[1], FF_R
+    roi = s[y - r:y + r, x - r:x + r]
+    if roi.shape[:2] != _ff_disc.shape:
+        return 0.0
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[_ff_disc > 0]
+    return float(((hsv[:, 2] >= 215) & (hsv[:, 1] <= 40)).mean())
+
+
+def bar_cooldown(icon):
+    """技能欄圖示淺灰底（低飽和）裡 (變灰的比例 V<175, 還是亮的比例 V>=190)。
+    可用 ≈ (0.02, 0.96)；真的冷卻 = 灰色扇形在轉，(0.4~0.6, 0.4~0.6)；
+    整顆變灰（外圈綠色環的狀態）或整個畫面變暗（WARNING、技能卡淡出）≈ (1.0, 0.0)，這兩種都不是冷卻"""
+    hsv = cv2.cvtColor(icon, cv2.COLOR_BGR2HSV)
+    v, sat = hsv[..., 2][_bar_disc > 0], hsv[..., 1][_bar_disc > 0]
+    lo = sat < 50
+    n = max(1, lo.sum())
+    return float(((v < 175) & lo).sum() / n), float(((v >= 190) & lo).sum() / n)
+
+
+def bar_slots(s, lib):
+    """右側技能欄 5 格：[(系列名, 相似度, 變灰比例, 亮的比例), ...]。欄上的圖示比較小，相似度約 0.4~0.8，只拿來排名"""
+    out = []
+    for x, y in BAR_SLOTS:
+        icon = s[y - BAR_R:y + BAR_R, x - BAR_R:x + BAR_R]
+        if icon.shape[:2] != _bar_disc.shape:
+            out.append(("?", 0.0, 0.0, 1.0))
+            continue
+        name, sc = identify(icon, lib)
+        out.append((name, sc, *bar_cooldown(icon)))
+    return out
+
+
+class Detector:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.reroll = cv2.resize(imread(TPL_DIR / "reroll.png"), None, fx=FAST, fy=FAST)
+        self.pause = cv2.resize(imread(TPL_DIR / "pause.png"), None, fx=FAST, fy=FAST)
+        self.wave = cv2.resize(imread(TPL_DIR / "wave.png"), None, fx=FAST, fy=FAST)
+        self.heart = cv2.resize(imread(TPL_DIR / "heart.png"), None, fx=FAST, fy=FAST)
+        self.enter = cv2.resize(imread(TPL_DIR / "enter_stage.png"), None, fx=FAST, fy=FAST)
+        self.hub = cv2.resize(imread(TPL_DIR / "wheel_hub.png"), None, fx=FAST, fy=FAST)
+        r = self.hub.shape[0] // 2  # 只留外圈金環：中間藍球和箭頭會轉
+        self.hub_mask = np.zeros(self.hub.shape[:2], np.uint8)
+        cv2.circle(self.hub_mask, (r, r), r - 2, 255, -1)
+        cv2.circle(self.hub_mask, (r, r), r - 37, 0, -1)
+        self.lib = load_library()
+        try:
+            import cards as cardmod
+            self.db = cardmod.CardDB()
+            self.db.refresh_families(identify, self.lib, cfg["icon_threshold"])
+        except Exception as e:
+            print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序: {e}")
+            self.db = None
+
+    def battle(self, small):
+        """確認目前在戰鬥畫面：一定要有左上角暫停鈕，另外 Wave / 愛心 / 血條 / 右側技能欄 至少要有 2 項"""
+        h, w = small.shape[:2]
+        sc = (0.95, 1.0, 1.05)
+        pause = match(small, self.pause, (0, 0, int(w * .2), int(h * .1)), sc)[0]
+        others = {
+            "wave": match(small, self.wave, (int(w * .2), 0, int(w * .8), int(h * .07)), sc)[0] >= 0.7,
+            "heart": match(small, self.heart, (int(w * .5), int(h * .88), w, h), sc)[0] >= 0.8,
+            "hp": hp_bar_ratio(small) >= 0.2,
+            "skills": skill_slots(small) >= 2,
+        }
+        ok = pause >= 0.8 and sum(others.values()) >= 2
+        info = f"pause={pause:.2f} " + " ".join(f"{k}={'O' if v else 'X'}" for k, v in others.items())
+        return ok, info
+
+    def analyze(self, screen):
+        """回傳 dict: kind = 'cards' / 'wheel' / 'confirm' / None"""
+        h, w = screen.shape[:2]
+        k = BASE_W / w
+        s = screen if w == BASE_W else cv2.resize(screen, None, fx=k, fy=k)
+        sh = s.shape[0]
+        small = cv2.resize(s, None, fx=FAST, fy=FAST, interpolation=cv2.INTER_AREA)
+        ssh = small.shape[0]
+
+        # 每種畫面都用它自己固定的元素認，不靠「有沒有暫停鈕」去排除：
+        # 轉盤上方會跳出升級卡蓋住暫停鈕，結算畫面背景又會通過戰鬥判定。
+        # 1. 轉盤：中央金色圓環（箭頭和藍球會轉，所以只比對外圈）
+        if self.cfg.get("auto_confirm", True):
+            hx, hy, rr, pad = int(WHEEL_HUB[0] * FAST), int(WHEEL_HUB[1] * FAST), self.hub.shape[0] // 2, 40
+            r = cv2.matchTemplate(small[max(0, hy - rr - pad):hy + rr + pad, max(0, hx - rr - pad):hx + rr + pad],
+                                  self.hub, cv2.TM_CCOEFF_NORMED, mask=self.hub_mask)
+            if float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max()) >= 0.5:
+                # 轉盤只會出現在戰鬥中：認出轉盤本身就代表在戰鬥，不必再過暫停鈕那道門檻
+                return {"kind": "wheel", "battle": True, "tap": (WHEEL_SKIP_TAP[0] / k, WHEEL_SKIP_TAP[1] / k)}
+
+        # 2. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
+        btn = orange_button(s)
+        if btn is not None:
+            tap = (btn[0] / k, btn[1] / k)
+            v = match(small, self.enter, (int(small.shape[1] * .4), int(ssh * .8), small.shape[1], ssh), (1.0,))[0]
+            if v >= 0.8:
+                return {"kind": "lobby", "battle": False, "tap": tap, "battle_info": "關卡大廳"}
+            present, lit = gold_stars(s)
+            if present < 3:  # 底部有橘色按鈕但上方沒有三顆星星（主畫面「任務」按鈕之類）→ 不是結算
+                return {"kind": None, "battle": False, "battle_info": "有橘色按鈕但不是結算畫面"}
+            return {"kind": "result", "battle": False, "tap": tap, "stars": lit,
+                    "battle_info": "結算畫面"}
+
+        in_battle, info = self.battle(small)
+        if not in_battle:  # 不在戰鬥畫面就什麼都不點
+            return {"kind": None, "battle": False, "battle_info": info}
+
+        v, bx, by = match(small, self.reroll, region=(0, int(ssh * 0.6), small.shape[1], int(ssh * 0.95)),
+                          scales=(1.0,))
+        if v >= self.cfg["button_threshold"]:
+            bx, by = bx / FAST, by / FAST
+            cards = []
+            for dx, dy in ICON_OFFSETS:
+                cx, cy = bx + dx, by + dy
+                y0, y1 = int(cy - ICON_R), int(cy + ICON_R)
+                x0, x1 = int(cx - ICON_R), int(cx + ICON_R)
+                if y0 < 0 or x0 < 0 or x1 > s.shape[1]:
+                    return {"kind": None}
+                icon = s[y0:y1, x0:x1]
+                # 重抽按鈕會比卡片先出現：圖示位置要看得到卡片的淺灰圓底，才算卡片真的在
+                # （卡片 ≥ 0.25，還沒進來只有變暗的戰場 = 0.00）
+                hsv = cv2.cvtColor(icon, cv2.COLOR_BGR2HSV)
+                if float(((hsv[..., 1] <= 45) & (hsv[..., 2] >= 175))[_disc > 0].mean()) < 0.12:
+                    return {"kind": None, "battle": True, "battle_info": "重抽按鈕出現了，卡片還沒進來"}
+                card = s[max(0, int(cy - 285)):int(cy + 700), max(0, int(cx - 215)):int(cx + 215)]
+                name, score = identify(icon, self.lib)
+                if score < self.cfg["icon_threshold"]:
+                    name = "?"
+                cards.append({"name": name, "score": score, "icon": icon, "card": card,
+                              "tap": (cx / k, (cy + 200) / k)})  # 點卡片中間偏下
+            return {"kind": "cards", "cards": cards}
+        res = {"kind": None, "battle": True, "battle_info": info}
+        if self.cfg.get("auto_ult", True):  # 一般戰鬥畫面：順便看角色技能按鈕和右側技能欄的冷卻
+            res.update(ult=ult_ring(s, self.cfg.get("ult_hues", ULT_HUES)), lit=screen_lit(s), slots=bar_slots(s, self.lib),
+                       ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
+        return res
+
+
+def choose_by_score(cards, cfg, db):
+    """
+    照選擇器算出的卡片分數挑：自己有分數用自己的，沒有就用同系列卡片的平均分數，
+    都沒有就當 1500（平均）。三張都沒有任何分數依據時回傳 None，改用系列優先順序。
+    """
+    scores = cfg.get("card_scores") or {}
+    if not scores or db is None:
+        return None, []
+    fam = {}
+    for cid, sc in scores.items():
+        f = db.data.get(cid, {}).get("family")
+        if f:
+            fam.setdefault(f, []).append(sc)
+    fam = {f: sum(v) / len(v) for f, v in fam.items()}
+    vals, known = [], False
+    for c in cards:
+        if c.get("id") in scores:
+            vals.append((scores[c["id"]], "卡")); known = True
+        elif c["name"] in fam:
+            vals.append((round(fam[c["name"]]), "系列")); known = True
+        else:
+            vals.append((1500, "預設"))
+    if not known:
+        return None, vals
+    return max(range(len(cards)), key=lambda j: vals[j][0]), vals
+
+
+def choose(cards, priority):
+    for want in priority:
+        for i, c in enumerate(cards):
+            if c["name"] == want:
+                return i
+    return None
+
+
+# ---------- 主程式 ----------
+def run(cfg, adv_flag=False):
+    adb = Adb(cfg["adb"], cfg.get("serial"))
+    phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
+    star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
+    if adv_flag or cfg.get("auto_advance", False):
+        print("[init] 自動通關：開啟（3 星就繼續下一關，沒 3 星會通知並停手）")
+    det = Detector(cfg)
+    auto_pick = cfg.get("auto_pick", True)
+    run_id = time.strftime("%m%d-%H%M%S")
+    print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序: {cfg['priority']}")
+    print(f"[init] 模式: {'自動選技能' if auto_pick else '只紀錄，不點技能（你自己選）'}，按 Ctrl+C 停止")
+    last_kind, seen, handled = None, 0, False
+    shown_battle, flip = None, 0
+    prev_sig = None
+    slot_seen, cd_streak, last_ult_t = False, 0, 0.0  # 指定的那格這場看過亮著（有技能）、連續幾張變灰
+    cfg_mtime = (ROOT / "config.json").stat().st_mtime
+    while True:
+        try:  # 設定檔有變（例如用選擇器存了新順序）就自動重新載入
+            m = (ROOT / "config.json").stat().st_mtime
+            if m != cfg_mtime:
+                cfg_mtime = m
+                time.sleep(0.2)
+                cfg = load_config()
+                det.cfg = cfg
+                auto_pick = cfg.get("auto_pick", True)
+                print(f"[cfg ] 已套用新設定，優先順序: {cfg['priority']}，不要: {cfg.get('avoid', [])}")
+        except Exception as e:
+            print(f"[warn] 讀取設定失敗: {e}")
+        try:
+            screen = adb.screencap()
+            res = det.analyze(screen)
+        except Exception as e:
+            print(f"[warn] {e}")
+            time.sleep(1)
+            continue
+
+        battle = res.get("battle", True)
+        if battle != shown_battle:  # 連續 5 張都一樣才印，避免動畫閃爍時洗版
+            flip += 1
+            if flip >= 5:
+                shown_battle, flip = battle, 0
+                print("[stat] 進入戰鬥畫面，開始自動操作" if battle
+                      else f"[stat] 不在戰鬥畫面，暫停點擊（{res.get('battle_info', '')}）")
+        else:
+            flip = 0
+
+        kind = res["kind"]
+        if kind != last_kind:
+            seen, handled = 0, False
+        if kind != "cards":
+            prev_sig = None  # 判斷卡片「停住了沒」只比同一個選卡畫面裡的前後兩張
+        seen += 1
+        last_kind = kind
+
+        # ---------- 自動通關：3 星就按確認、進下一關；沒 3 星（含失敗）就通知並停手 ----------
+        advance = adv_flag or cfg.get("auto_advance", False)
+        now = time.time()
+        timeout = cfg.get("advance_timeout", 90)
+        stable = seen >= cfg.get("stable_frames", 2)
+        tapped = False
+
+        # 結算畫面：星星是一顆顆彈出來的，動畫中的金色光芒可能被多算成一顆星。
+        # 所以不管幾星都先等 result_wait 秒，最後 result_check 秒內「每一張」都是 3 星才算 3 星。
+        if kind == "result":
+            result_since = result_since or now
+            star_hist.append((now, res["stars"]))
+        else:
+            result_since, star_hist = None, []
+        result_ready = kind == "result" and now - result_since >= cfg.get("result_wait", 6)
+        recent = [n for t_, n in star_hist if now - t_ <= cfg.get("result_check", 2)]
+        three_star = result_ready and min(recent) >= 3
+
+        def save_result(n):
+            try:  # 留結算畫面，判斷錯時可以回頭看
+                d = ROOT / "logs" / "result"
+                d.mkdir(parents=True, exist_ok=True)
+                olds = sorted(d.glob("*.jpg"))
+                for o in olds[:max(0, len(olds) - 29)]:
+                    o.unlink()
+                imwrite(d / f"result_{time.strftime('%m%d_%H%M%S')}_{n}star.jpg", screen)
+            except Exception as e:
+                print(f"[warn] 存結算畫面失敗: {e}")
+
+        def halt(msg):
+            nonlocal phase
+            notify("忍者喵喵：沒拿到 3 星", msg)
+            print("[auto] 自動通關已暫停；你自己開始下一場戰鬥後會再接手")
+            phase = "halted"
+
+        if advance and battle:
+            if phase != "battle":
+                print("[auto] 戰鬥中")
+            phase, last_battle_t, result_since = "battle", now, None
+        elif advance and phase == "battle":
+            if result_ready:  # 等星星動畫播完才判斷
+                save_result(min(recent))
+                if three_star:
+                    print(f"[auto] 3 星通關（最近 {len(recent)} 張都是 3 星）→ 確認")
+                    adb.tap(*res["tap"]); tapped = True
+                    phase, phase_t, last_tap_t = "to_lobby", now, now
+                else:
+                    halt(f"這場只拿到 {min(recent)} 星（或任務失敗），已停止自動通關")
+            elif kind == "lobby" and stable:
+                halt("戰鬥結束後直接回到大廳、沒看到 3 星結算，已停止自動通關")
+            elif now - last_battle_t > timeout:
+                halt(f"超過 {timeout} 秒不在戰鬥畫面也沒看到 3 星結算（可能失敗或卡住），已停止自動通關")
+        elif advance and phase in ("idle", "to_lobby", "entering"):
+            if kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
+                print("[auto] 關卡大廳 → 進入關門")
+                adb.tap(*res["tap"]); tapped = True
+                if phase != "entering":
+                    phase_t = now
+                phase, last_tap_t = "entering", now
+            elif three_star and \
+                    (phase == "idle" or now - last_tap_t >= 3):  # 只重按還看得到 3 星的結算畫面
+                print("[auto] 3 星結算 → 確認")
+                adb.tap(*res["tap"]); tapped = True
+                if phase != "to_lobby":
+                    phase_t = now
+                phase, last_tap_t = "to_lobby", now
+            elif phase != "idle" and now - phase_t > timeout:
+                where = "按了確認後沒回到關卡大廳" if phase == "to_lobby" else "按了進入關門後沒開始戰鬥"
+                notify("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒），已停止自動通關")
+                phase = "halted"
+        if tapped:
+            seen = 0
+            time.sleep(cfg.get("after_tap_delay", 0.8))
+            continue
+
+        if kind == "cards" and seen >= cfg.get("stable_frames", 2) and not handled:  # 連續兩張都看到才動作，避免卡片動畫還沒播完
+            cards = res["cards"]
+            # 卡片是一張張滑進來的，滑到一半時圖示和文字位置會偏掉。
+            # 快速路徑：三張圖示都認得、三張卡也都在資料庫 → 第一張截圖就點（偏掉的卡分數會不夠，走不到這裡）。
+            # 慢速路徑：有沒見過的圖示/新卡 → 要等前後兩張截圖的卡片幾乎一樣（停住了）才存，免得存到動畫中的半成品。
+            sig = np.hstack([cv2.resize(cv2.cvtColor(c["card"], cv2.COLOR_BGR2GRAY), (32, 72),
+                                        interpolation=cv2.INTER_AREA) for c in cards]).astype(np.float32)
+            diff = float(np.abs(sig - prev_sig).mean()) if prev_sig is not None and prev_sig.shape == sig.shape else 999
+            prev_sig = sig
+            # 停住的兩張 diff 約 0.25；卡片差 4 像素就約 3.4
+            settled = diff < cfg.get("settle_diff", 3) or seen >= 6  # 一直沒停住也別卡死
+            confirm_more = not settled
+            if confirm_more and any(c["name"] == "?" for c in cards):
+                time.sleep(cfg.get("interval", 0.05))
+                continue
+            names = [f"{c['name']}({c['score']:.2f})" for c in cards]
+            for c in cards:
+                if c["name"] == "?":
+                    p = save_unknown(c["icon"], c["card"])
+                    c["name"] = "?" + p.stem
+                    print(f"[new ] 發現沒見過的技能圖示，已存到 {p.relative_to(ROOT)}")
+            # 點擊前只「查」卡片 id（三張平行查、不寫檔）；存檔、新增卡片、OCR 都等點完再做
+            found = [None] * len(cards)
+            if det.db is not None:
+                def _lookup(c):
+                    try:
+                        return det.db.lookup(c["card"], c["name"])
+                    except Exception as e:
+                        print(f"[warn] 卡片查詢失敗: {e}")
+                        return None
+                found = list(pool.map(_lookup, cards))
+                if confirm_more and any(f is None or not f[0] for f in found):
+                    # 第一張就有資料庫裡沒有的卡：可能是新卡，也可能是動畫中的半成品，再看一張確認
+                    time.sleep(cfg.get("interval", 0.05))
+                    continue
+                for c, f in zip(cards, found):
+                    if f is not None and f[0]:
+                        c["id"] = f[0]
+
+            def record():
+                """點擊後：把三張卡記進資料庫（新卡在這裡才拿到 id）"""
+                if det.db is None:
+                    return
+                for c, f in zip(cards, found):
+                    try:
+                        c["id"], is_new = det.db.observe(c["card"], c["name"], c["icon"], found=f)
+                        if is_new:
+                            print(f"[card] 新卡片 {c['id']}：{det.db.label(c['id'])}")
+                    except Exception as e:
+                        print(f"[warn] 卡片存檔失敗: {e}")
+
+            if not auto_pick:
+                record()
+                labels = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
+                print(f"[rec ] {labels}")
+                log_pick(run_id, cards, None, "manual")
+                handled = True
+                continue
+            i, vals = choose_by_score(cards, cfg, det.db)  # 1. 選擇器算出的卡片分數
+            if i is not None:
+                how = "score"
+                msg = "分數 " + ", ".join(f"{v}({h})" for v, h in vals) + " →"
+            elif (i := choose(cards, cfg["priority"])) is not None:  # 2. 系列優先順序
+                how, msg = "priority", "→"
+            else:  # 3. 都沒有：避開「不要」的技能，照 fallback 位置選
+                avoid = set(cfg.get("avoid", []))
+                ok = [j for j, c in enumerate(cards) if c["name"] not in avoid]
+                if ok:
+                    fb = cfg.get("fallback", "left")
+                    i = ok[-1] if fb == "right" else ok[len(ok) // 2] if fb == "middle" else ok[0]
+                else:
+                    fb, i = "全部都是不要，選最左邊", 0
+                how, msg = "fallback", f"→ 沒有分數也不在優先清單（{fb}），"
+            t_tap = time.time()
+            for n in range(cfg.get("card_taps", 2)):  # 點兩下，避免載入時間不固定第一下沒吃到
+                if n:
+                    time.sleep(cfg.get("card_tap_gap", 0.15))
+                adb.tap(*cards[i]["tap"])
+            record()  # 利用點擊後本來就要等的時間存檔
+            names = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
+            print(f"[pick] {names} {msg} 選 {cards[i]['name']}[{cards[i].get('id', '')}]")
+            log_pick(run_id, cards, i, how)
+            seen = 0
+            time.sleep(max(0.0, cfg.get("after_tap_delay", 0.8) - (time.time() - t_tap)))
+            continue
+
+        if kind == "wheel":  # 轉盤一出現就按下方跳過/確認，不等動畫
+            print("[spin] 轉盤 → 跳過/確認")
+            adb.tap(*res["tap"])
+            time.sleep(cfg.get("wheel_tap_delay", 0.4))
+            continue
+
+        # ---------- 角色技能：使用者指定的那一格（射程短的技能）變灰 = 出手了、怪到近處了 → 放角色技能 ----------
+        # 直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。
+        # 不認是哪個技能，只看位置 ult_slot（由上往下第幾格）；整顆灰（正在發射）也算
+        slots = res.get("slots")
+        if not battle or kind is not None:
+            cd_streak = 0
+            if kind in ("lobby", "result"):
+                slot_seen = False  # 換一場，要重新確認那格有技能
+        elif slots:
+            th = cfg.get("ult_cd_th", 0.3)
+            n = min(max(int(cfg.get("ult_slot", 2)), 1), len(slots))
+            gray = slots[n - 1][2]
+            if gray < th:
+                slot_seen = True  # 看過它亮著 = 那格有技能（空格永遠是灰的）
+            # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
+            lit = res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2)
+            cd_streak = cd_streak + 1 if (slot_seen and lit and gray >= th) else 0
+            ready = res["ult"] >= cfg.get("ult_ring", 0.25)
+            if cd_streak >= cfg.get("ult_streak", 2) and ready and time.time() - last_ult_t >= cfg.get("ult_cooldown", 5):
+                print(f"[ult ] 技能欄第 {n} 格變灰（{gray:.2f}）= 怪到近處了 → 放角色技能")
+                adb.tap(*res["ult_tap"])
+                last_ult_t = time.time()
+                try:  # 留幾張觸發時的畫面，方便之後校正門檻
+                    d = ROOT / "logs" / "ult"
+                    d.mkdir(parents=True, exist_ok=True)
+                    olds = sorted(d.glob("*.jpg"))
+                    for o in olds[:max(0, len(olds) - 29)]:
+                        o.unlink()
+                    imwrite(d / f"ult_{time.strftime('%m%d_%H%M%S')}.jpg", screen)
+                except Exception as e:
+                    print(f"[warn] 存角色技能畫面失敗: {e}")
+
+        time.sleep(cfg.get("interval", 0.4))
+
+
+def test(cfg, path):
+    det = Detector(cfg)
+    img = imread(path)
+    res = det.analyze(img)
+    print("畫面類型:", res["kind"], "| 戰鬥判定:", res.get("battle", True), res.get("battle_info", ""))
+    if res["kind"] == "cards":
+        for c in res["cards"]:
+            print(f"  {c['name']}  相似度 {c['score']:.2f}  點擊座標 {tuple(int(v) for v in c['tap'])}")
+        i = choose(res["cards"], cfg["priority"])
+        print("  會選:", res["cards"][i]["name"] if i is not None else f"(fallback: {cfg.get('fallback', 'left')})")
+    elif res["kind"] == "wheel":
+        print("  確認按鈕座標:", tuple(int(v) for v in res["tap"]))
+    elif res["kind"] == "result":
+        print(f"  金色星星: {res['stars']}，確認按鈕座標:", tuple(int(v) for v in res["tap"]))
+    elif res["kind"] == "lobby":
+        print("  進入關門座標:", tuple(int(v) for v in res["tap"]))
+    if "ult" in res:
+        print(f"  角色技能光環 {res['ult']:.2f}（≥ {cfg.get('ult_ring', 0.25)} 算可以放）")
+        print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
+        want = int(cfg.get("ult_slot", 2))
+        for i, (n, sc, cd, br) in enumerate(res["slots"]):
+            mark = (" ← 觸發格" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if i + 1 == want else ""
+            print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shot", action="store_true", help="存一張目前畫面")
+    ap.add_argument("--test", metavar="IMG", help="用截圖測試辨識")
+    ap.add_argument("--stats", action="store_true", help="統計 logs/picks.csv 的技能出現次數")
+    ap.add_argument("--advance", action="store_true",
+                    help="自動通關：3 星就繼續下一關，沒 3 星就通知並停手（也可在 config.json 設 auto_advance）")
+    a = ap.parse_args()
+    cfg = load_config()
+    if a.stats:
+        stats()
+    elif a.test:
+        test(cfg, a.test)
+    elif a.shot:
+        SHOT_DIR.mkdir(exist_ok=True)
+        p = SHOT_DIR / f"shot_{time.strftime('%H%M%S')}.png"
+        imwrite(p, Adb(cfg["adb"], cfg.get("serial")).screencap())
+        print("已存:", p)
+    else:
+        # 只允許一個主迴圈：兩個同時跑會搶 ADB 截圖（變慢）、重複點擊、互相蓋掉卡片資料庫
+        import socket
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", 8799))
+        except OSError:
+            print("已經有另一個自動選技能視窗在執行，請先關掉它再開。")
+            return
+        try:
+            run(cfg, a.advance)
+        except KeyboardInterrupt:
+            print("\n已停止")
+
+
+if __name__ == "__main__":
+    main()

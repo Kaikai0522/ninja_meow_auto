@@ -1,0 +1,33 @@
+{
+  "adb": "C:/LDPlayer/LDPlayer14/adb.exe",
+  "serial": "",
+  "priority": [
+    "電磁雲",
+    "分裂光線",
+    "連鎖光線",
+    "吸力強化"
+  ],
+  "fallback": "left",
+  "auto_pick": true,
+  "auto_confirm": true,
+  "button_threshold": 0.75,
+  "icon_threshold": 0.6,
+  "interval": 0.05,
+  "after_tap_delay": 0.8,
+  "stable_frames": 1,
+  "wheel_tap_delay": 0.4,
+  "card_taps": 2,
+  "card_tap_gap": 0.15,
+  "auto_advance": false,
+  "advance_timeout": 90,
+  "result_wait": 5,
+  "result_check": 2,
+  "auto_ult": true,
+  "ult_slot": 2,
+  "ult_cd_th": 0.3,
+  "ult_lit_min": 0.2,
+  "ult_streak": 2,
+  "ult_ring": 0.25,
+  "ult_cooldown": 5,
+  "card_scores": {}
+}
