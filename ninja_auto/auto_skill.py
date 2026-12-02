@@ -639,10 +639,10 @@ class Detector:
             return {"kind": "fail", "battle": False, "battle_info": "任務失敗"}
 
         # 3. 關卡「?」畫面（「出現妖魔」標題；底部也有橘色確認，要在大廳/結算之前認）
-        if self.stage is not None and self.stage.is_info(s):
-            import stageinfo
+        lay = self.stage.info_layout(s) if self.stage is not None else None
+        if lay is not None:
             return {"kind": "stage_info", "battle": False, "s": s, "battle_info": "關卡資訊（?）",
-                    "tap": (stageinfo.INFO_CONFIRM[0] / k, stageinfo.INFO_CONFIRM[1] / k)}
+                    "tap": (lay["confirm"][0] / k, lay["confirm"][1] / k)}
 
         # 4. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
         btn = orange_button(s)
@@ -822,6 +822,8 @@ def run(cfg, adv_flag=False):
     watcher, pending = None, None  # 只紀錄模式：看使用者點了哪張；pending = 還沒確定選哪張的那組卡
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
+    # 只打一場（auto_enter）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、上一次的開關值（關了再開 = 再打一場）
+    enter_t, enter_tries, entered_once, once_prev = 0.0, 0, False, None
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     while True:
         try:  # 設定檔有變（例如用選擇器存了新順序）就自動重新載入
@@ -876,6 +878,9 @@ def run(cfg, adv_flag=False):
         if det.stage is not None and kind == "lobby" and time.time() - lobby_t > 10:
             lobby_t = time.time()
             try:
+                import ocr
+                if ocr._paddle is None and ocr._paddle_err is None:  # 第一次要載入 PaddleOCR，約 5~8 秒，先講一聲免得以為卡住
+                    print("[stage] 在關卡大廳：載入文字辨識中（第一次約 5~8 秒）…")
                 lobby = det.stage.read_lobby(res["s"])
                 print(f"[stage] 大廳：第 {lobby['stage']} 關，{lobby['buff_element'] or '?'}遁加成，"
                       f"配裝「{lobby['loadout']}」，主角 {lobby['char']}{'（新）' if lobby['char_new'] else ''}")
@@ -885,6 +890,8 @@ def run(cfg, adv_flag=False):
                 print(f"[warn] 讀大廳資訊失敗: {e}")
         if det.stage is not None and kind == "stage_info" and not handled:
             handled = True
+            # 先判斷是不是程式點開的：讀 Boss 一隻要 7 秒以上，讀完再算會超過 15 秒，以前就這樣沒關掉、卡在「?」畫面
+            ours = time.time() - info_tap_t < 15
             try:
                 info = det.stage.read_info(res["s"])
                 info_tries[info["stage"]] = 99  # 這關讀過了
@@ -897,9 +904,13 @@ def run(cfg, adv_flag=False):
                     rs.set_info(info)
             except Exception as e:
                 print(f"[warn] 讀關卡資訊失敗: {e}")
-            if time.time() - info_tap_t < 15:  # 是程式點開的：讀完就關掉，回大廳後再進關
+            if ours:  # 是程式點開的：讀完就關掉，回大廳後再進關
                 time.sleep(0.3)
-                adb.tap(*res["tap"])
+                now_res = det.analyze(adb.screencap())  # 讀 Boss 時畫面換過，按現在這張的確認
+                if now_res.get("kind") == "stage_info":
+                    adb.tap(*now_res["tap"])
+                else:
+                    print(f"[warn] 讀完關卡資訊後畫面不是「?」（{now_res.get('battle_info')}），沒按確認")
                 last_kind = kind  # 沒走到迴圈下面的 last_kind，不設的話下一張同一畫面會再讀一次
                 time.sleep(cfg.get("after_tap_delay", 0.8))
                 continue
@@ -981,12 +992,17 @@ def run(cfg, adv_flag=False):
             if kind == "lobby" and info_wait:
                 pass
             elif kind == "lobby" and stable and want_info:
-                print("[auto] 關卡大廳 → 先看關卡資訊（?）")
                 info_tries[lobby.get("stage")] = info_tries.get(lobby.get("stage"), 0) + 1
-                import stageinfo
-                adb.tap(*stageinfo.tap_point(screen, stageinfo.Q_BTN))
-                tapped = True
-                info_tap_t = last_tap_t = now
+                q = det.stage.find_q(res["s"])
+                if q is None:
+                    print("[auto] 關卡大廳：找不到「?」，這關不看關卡資訊")
+                    info_tries[lobby.get("stage")] = 99
+                else:
+                    print("[auto] 關卡大廳 → 先看關卡資訊（?）")
+                    import stageinfo
+                    adb.tap(*stageinfo.tap_point(screen, q))
+                    tapped = True
+                    info_tap_t = last_tap_t = now
             elif kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
                 print("[auto] 關卡大廳 → 進入關門")
                 adb.tap(*res["tap"]); tapped = True
@@ -1004,6 +1020,49 @@ def run(cfg, adv_flag=False):
                 where = "按了確認後沒回到關卡大廳" if phase == "to_lobby" else "按了進入關門後沒開始戰鬥"
                 notify("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒），已停止自動通關")
                 phase = "halted"
+
+        # 沒開自動通關（或自動通關停手了）：在大廳停住時也自己點「?」看這關的妖魔、讀還沒見過的 Boss，
+        # 讀完關掉回大廳，不按進入關門（使用者 2026-12-04：在大廳按開始、沒開自動通關，以前都不會讀 Boss）。
+        # 每關最多試 2 次；要先讀到這次大廳的關卡號碼，且大廳停住約 1 秒（別跟使用者的操作搶）
+        if not tapped and (not advance or phase == "halted") and kind == "lobby" and det.stage is not None \
+                and cfg.get("read_stage_info", True) and seen >= max(3, cfg.get("stable_frames", 2)) \
+                and lobby.get("stage") is not None and now - lobby_t < 12 \
+                and info_tries.get(lobby["stage"], 0) < 2 and now - info_tap_t > 8:
+            info_tries[lobby["stage"]] = info_tries.get(lobby["stage"], 0) + 1
+            q = det.stage.find_q(res["s"])
+            if q is None:
+                print(f"[stage] 在大廳：找不到第 {lobby['stage']} 關的「?」")
+                info_tap_t = now  # 8 秒後再找一次（最多 2 次）
+            else:
+                print(f"[stage] 在大廳：先點「?」看第 {lobby['stage']} 關的妖魔和 Boss（每關只看一次，讀完會關掉）")
+                import stageinfo
+                adb.tap(*stageinfo.tap_point(screen, q))
+                tapped = True
+                info_tap_t = now
+        # 只打一場（auto_enter，2026-12-03 使用者要求）：沒開「3星自動進下一關」時，讀完「?」自己按進入關門，
+        # 但這次按開始後只進一次關；打完（結算/失敗）就停在那個畫面，不按確認、不進下一關。面板把開關關掉再打開 = 再打一場
+        once = cfg.get("auto_enter", False) and not advance
+        if once != once_prev:
+            if once and once_prev is not None:
+                entered_once, enter_tries = False, 0
+            once_prev = once
+        if once and not entered_once and enter_t and battle:
+            entered_once = True
+            print("[auto] 已進關；這場打完就停，不會再自動進下一場")
+        if not tapped and once and not entered_once and kind == "lobby" \
+                and seen >= max(3, cfg.get("stable_frames", 2)) and now - info_tap_t > 2 and now - enter_t > 5:
+            st = lobby.get("stage")
+            tries = info_tries.get(st, 0)
+            info_done = (det.stage is None or not cfg.get("read_stage_info", True)
+                         or (st is None and lobby_t and now - lobby_t < 12)  # 讀過大廳但認不出關卡號碼：別一直等
+                         or tries >= 99 or (tries >= 2 and now - info_tap_t > 8))
+            if info_done and enter_tries >= 3:
+                print("[warn] 按了 3 次進入關門都沒開始戰鬥，不再自動進關")
+                entered_once = True
+            elif info_done:
+                print("[auto] 讀完關卡資訊 → 進入關門（只打這一場）")
+                adb.tap(*res["tap"]); tapped = True
+                enter_t, enter_tries = now, enter_tries + 1
         if tapped:
             seen = 0
             time.sleep(cfg.get("after_tap_delay", 0.8))
@@ -1235,7 +1294,7 @@ def read_boss_traits(dev, det, info):
             print("[warn] 關卡資訊（?）已經關掉了，Boss 特性下次再讀")
             return
         print(f"[stage] 第一次見到 Boss {m['id']}：點頭像讀它的免疫/弱點（只讀這一次）")
-        dev.tap(*S.tap_point(raw, (m["x"], S.MONSTER_Y)))
+        dev.tap(*S.tap_point(raw, (m["x"], m.get("y", S.MONSTER_Y))))
         time.sleep(1.0)
         pages, name, last = [], "", None
         for i in range(6):  # 說明框可能要捲好幾次；捲不動（內容一樣）就是到底了

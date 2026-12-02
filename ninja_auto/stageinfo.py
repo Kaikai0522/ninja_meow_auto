@@ -26,15 +26,16 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 BASE_W = 1440
 
-Q_BTN = (1196, 922)                 # 大廳關卡卡片右上角的「?」
+Q_BTN = (1196, 922)                 # 大廳關卡卡片右上角的「?」（下層任務；上層任務的關門造型不同，在 (1192, 1000)）
+Q_AREA = (780, 1200, 1000, 1400)    # 用 templates/q_btn.png 找「?」的範圍；兩種大廳 ≥ 0.99，其他畫面 ≤ 0.5
+Q_TH = 0.75
 INFO_CONFIRM = (720, 2030)          # 「?」畫面下方的確認（關掉）
 LOBBY_BUFF = (525, 600, 420, 1080)  # (y0, y1, x0, x1)「水遁屬性忍術傷害▲10% +9」
 LOBBY_TITLE = (745, 840, 480, 900)  # 「第 152 關門」
 LOBBY_LOADOUT = (1630, 1715, 440, 960)  # 配裝名稱下拉選單（10 套配裝＋角色設定，使用者自己取名，例如「閃電雲」）
 PORTRAIT = (1850, 2010, 640, 800)   # 主角頭像（MAIN）
-INFO_HEADER = (580, 740, 480, 960)  # 找「出現妖魔」樣板的範圍
-INFO_TITLE = (450, 560, 300, 1140)
-INFO_MULT = (700, 810, 190, 1260)
+INFO_HEADER = (500, 1250, 400, 1040)  # 找「出現妖魔」樣板的範圍（下層 y≈657、上層 y≈1044，見 info_layout）
+INFO_TITLE_AREA = (300, 600, 300, 1140)  # 「第 152 關門」：下層 y≈505、上層 y≈365
 MONSTER_X = [298, 511, 723, 937, 1150]  # 妖魔頭像框中心
 MONSTER_Y, MONSTER_R = 955, 72
 BOSS_Y = (1040, 1070)
@@ -133,6 +134,24 @@ class Gallery:
         tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.index)
         self._mt = self._mtime()
+
+    def align(self, big, r, pad):
+        """big = 頭像框中心附近多留 pad 像素的裁圖。在 ±pad 內找跟已知頭像最像的位置，回傳那個 2r×2r 的裁圖。
+        頭像底紋細，差 2 像素相似度就從 1.0 掉到 0.8（< MATCH_TH）；上層/下層任務的頭像列是量出來的，會差一兩像素"""
+        refs = list(self.vecs.values())
+        best, bs = big[pad:pad + 2 * r, pad:pad + 2 * r], -2.0
+        if not refs:
+            return best
+        M = np.stack(refs)
+        for dy in range(2 * pad + 1):
+            for dx in range(2 * pad + 1):
+                c = big[dy:dy + 2 * r, dx:dx + 2 * r]
+                if c.shape[:2] != (2 * r, 2 * r):
+                    continue
+                sc = float((M @ _vec(c)).max())
+                if sc > bs:
+                    best, bs = c, sc
+        return best
 
     def find(self, img, **extra):
         """回傳 (編號, 是不是新的)"""
@@ -268,13 +287,17 @@ class StageReader:
     def __init__(self):
         tpl = _imread(ROOT / "templates" / "stage_info.png")
         self.header = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY) if tpl is not None else None
+        q = _imread(ROOT / "templates" / "q_btn.png")
+        self.q_tpl = cv2.cvtColor(q, cv2.COLOR_BGR2GRAY) if q is not None else None
         self.monsters = Gallery("monsters", "m")
         self.chars = Gallery("characters", "p")
         self._reparse()
 
     def _reparse(self):
-        """解析規則改過（TRAITS_V）：用存下來的原文重新解析 Boss 特性"""
-        old = [k for k, e in self.monsters.data.items() if e.get("traits_raw") and e.get("traits_v") != TRAITS_V]
+        """解析規則改過（TRAITS_V）：用存下來的原文重新解析 Boss 特性。
+        traits 是 null 的不動：那是面板按了「讀錯了，重新讀取」，要回遊戲重點（以前會被這裡用舊原文還原，按了沒用）"""
+        old = [k for k, e in self.monsters.data.items()
+               if e.get("traits_raw") and e.get("traits") is not None and e.get("traits_v") != TRAITS_V]
         if not old:
             return
         import tree as treemod
@@ -284,15 +307,59 @@ class StageReader:
             e = self.monsters.data[k]
             self.monsters.update(k, traits=parse_traits([[x] for x in e["traits_raw"]], cats), traits_v=TRAITS_V)
 
+    def info_layout(self, s):
+        """s = 寬 1440 的畫面。關卡「?」畫面的版面，不是的話回 None。
+        下層任務：標題、「出現妖魔」(y≈657)、加成橫條、妖魔頭像 (y≈957)、確認 (y≈2030)；
+        上層任務多一欄「關門強化」，「出現妖魔」被推到 y≈1044、頭像 y≈1211、確認 y≈2175，沒有加成橫條
+        （2026-12-04 上層任務的「?」被當成大廳）。所以「出現妖魔」用樣板在大範圍找，
+        頭像列 = 下面米色頭像框的上下緣中間，確認 = 再下面的橘色按鈕"""
+        if self.header is None:
+            return None
+        y0, y1, x0, x1 = INFO_HEADER
+        g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        th, tw = self.header.shape
+        if g.shape[0] < th or g.shape[1] < tw:
+            return None
+        r = cv2.matchTemplate(g, self.header, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, loc = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
+        if mx < 0.7:
+            return None
+        hy = y0 + loc[1] + th // 2
+        hsv = cv2.cvtColor(s[hy:min(s.shape[0], hy + 1600)], cv2.COLOR_BGR2HSV)
+        h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        beige = ((h >= 10) & (h <= 30) & (sat >= 25) & (sat <= 110) & (v >= 170))[:, 200:1250].mean(1)
+        rows = np.flatnonzero(beige[:600] > 0.3)
+        if len(rows) < 20:
+            return None
+        my = hy + int(rows[0] + rows[-1]) // 2
+        orange = ((h >= 8) & (h <= 30) & (sat >= 120) & (v >= 190))[:, 520:920].mean(1)
+        cy = INFO_CONFIRM[1] + (my - MONSTER_Y)
+        i0 = my - hy + 300
+        o = np.flatnonzero(orange[i0:] > 0.6)
+        if len(o):  # 第一段連續的橘色列 = 確認鈕（下面還有幾列是視窗底邊）
+            a = b = i0 + int(o[0])
+            while b + 1 < len(orange) and orange[b + 1] > 0.6:
+                b += 1
+            cy = hy + (a + b) // 2
+        return {"header_y": hy, "mon_y": my, "confirm": (INFO_CONFIRM[0], cy)}
+
     def is_info(self, s):
         """s = 寬 1440 的畫面。是不是關卡「?」畫面（「出現妖魔」標題）"""
-        if self.header is None:
-            return False
-        g = cv2.cvtColor(_crop(s, INFO_HEADER), cv2.COLOR_BGR2GRAY)
-        if g.shape[0] < self.header.shape[0] or g.shape[1] < self.header.shape[1]:
-            return False
-        r = cv2.matchTemplate(g, self.header, cv2.TM_CCOEFF_NORMED)
-        return float(np.nan_to_num(r, nan=-1).max()) >= 0.7
+        return self.info_layout(s) is not None
+
+    def find_q(self, s):
+        """大廳的「?」在哪（寬 1440 座標），找不到回 None。下層/上層/極意任務的關門造型不一樣，「?」位置也不同，
+        所以用樣板找，不用固定座標（2026-12-04 上層任務固定點 Q_BTN 點不到）"""
+        if self.q_tpl is None:
+            return None
+        y0, y1, x0, x1 = Q_AREA
+        g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        th, tw = self.q_tpl.shape
+        if g.shape[0] < th or g.shape[1] < tw:
+            return None
+        r = cv2.matchTemplate(g, self.q_tpl, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, loc = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
+        return (x0 + loc[0] + tw // 2, y0 + loc[1] + th // 2) if mx >= Q_TH else None
 
     def read_lobby(self, s):
         buff = _ocr(_crop(s, LOBBY_BUFF))
@@ -305,20 +372,29 @@ class StageReader:
                 "char": char, "char_new": new}
 
     def read_info(self, s):
-        title = _ocr(_crop(s, INFO_TITLE))
+        lay = self.info_layout(s) or {"header_y": 657, "mon_y": MONSTER_Y, "confirm": INFO_CONFIRM}
+        hy, my = lay["header_y"], lay["mon_y"]
+        title = _ocr(_crop(s, INFO_TITLE_AREA))
         st = re.search(r"第(\d+)關", title)
-        mult = _ocr(_crop(s, INFO_MULT))
+        # 下層：「出現妖魔」和頭像中間的加成橫條；上層：標題和「出現妖魔」中間的「關門強化」清單（可捲動，只讀看得到的）
+        mult = _ocr(s[hy + 45:my - 85, 190:1260]) if my - hy > 200 else ""
+        if not mult and hy > 800:
+            mult = _ocr(s[hy - 560:hy - 90, 190:1260])
         mons = []
-        hsv = cv2.cvtColor(s[BOSS_Y[0]:BOSS_Y[1]], cv2.COLOR_BGR2HSV)
+        by = my + BOSS_Y[0] - MONSTER_Y
+        hsv = cv2.cvtColor(s[by:by + BOSS_Y[1] - BOSS_Y[0]], cv2.COLOR_BGR2HSV)
         red = ((hsv[..., 0] <= 8) | (hsv[..., 0] >= 170)) & (hsv[..., 1] >= 120) & (hsv[..., 2] >= 90)
         for x in MONSTER_X:
-            img = s[MONSTER_Y - MONSTER_R:MONSTER_Y + MONSTER_R, x - MONSTER_R:x + MONSTER_R]
+            img = s[my - MONSTER_R:my + MONSTER_R, x - MONSTER_R:x + MONSTER_R]
             hs = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
             if float((hs[..., 2] < 70).mean()) > 0.5:  # 空格（深藍底）
                 continue
             boss = float(red[:, x - 50:x + 50].mean()) >= 0.3
+            P = 6
+            img = self.monsters.align(s[my - MONSTER_R - P:my + MONSTER_R + P, x - MONSTER_R - P:x + MONSTER_R + P],
+                                      MONSTER_R, P)
             mid, _ = self.monsters.find(img, boss_seen=boss)
-            mons.append({"id": mid, "boss": boss, "x": x})
+            mons.append({"id": mid, "boss": boss, "x": x, "y": my})
         return {"stage": int(st.group(1)) if st else None, "mult_raw": mult, "monsters": mons}
 
     # ---------- 妖魔詳細 ----------

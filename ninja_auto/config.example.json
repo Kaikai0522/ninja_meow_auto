@@ -20,6 +20,7 @@
   "wheel_tap_delay": 0.4,
   "card_taps": 2,
   "card_tap_gap": 0.15,
+  "auto_enter": false,
   "auto_advance": false,
   "read_stage_info": true,
   "advance_timeout": 90,

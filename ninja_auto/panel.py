@@ -53,8 +53,10 @@ SECTIONS = [
         ("check", "auto_pick", "自動選技能卡", True, None, "關掉＝你自己選，程式只記錄。"),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動放角色技能", True, None, ""),
+        ("check", "auto_enter", "讀完關卡資訊自己進關（只打一場）", False, None,
+         "打完一場就停在結算畫面；要再打一場就把這個關掉再打開，或按停止再開始。"),
         ("check", "auto_advance", "3星自動進下一關", False, None, "沒3星或任務失敗會停手並通知你。"),
-        ("check", "read_stage_info", "進關前先看關卡資訊（?）", True, None, "記下這關的妖魔；第一次見到的Boss會點開讀它免疫什麼。"),
+        ("check", "read_stage_info", "在大廳先看關卡資訊（?）", True, None, "在大廳會自己點「?」記下這關的妖魔；第一次見到的Boss會點開讀它免疫什麼。"),
     ]),
     ("角色技能時機", [
         ("choice", "ult_slot", "看技能欄第幾格（由上往下）", 2, {"opts": [(i, str(i)) for i in range(1, 6)]},
