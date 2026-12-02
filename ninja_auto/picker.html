@@ -5,117 +5,380 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>忍者喵喵 技能卡偏好選擇器</title>
 <style>
-  :root { --bg:#1d1830; --panel:#2a2442; --panel2:#352d52; --line:#4a4068; --text:#f1eef8; --dim:#a69cc2;
-          --accent:#ffa726; --accent2:#ff8a00; --good:#4caf50; }
+  /* Material 3 深色，顏色跟控制面板（panel.py 的 C）同一套；右側排行榜用金銀銅獎牌 */
+  :root {
+    --bg: #111318; --rail: #191C20; --card: #1D2024; --muted: #282A2F; --hover: #33353A; --line: #3A3D44;
+    --text: #E2E2E9; --hint: #C4C6D0; --dim: #8E9099;
+    --primary: #A8C7FA; --primary-hi: #BCD3FB; --on-primary: #062E6F; --sel: #3E4759; --on-sel: #DCE2F9;
+    --tertiary: #D0BCFF; --ok: #8DD5A4; --err: #FFB4AB; --on-err: #690005;
+    --gold: #F5C04A; --on-gold: #3A2600; --silver: #C9CED6; --on-silver: #2A2E35; --bronze: #D39A66; --on-bronze: #3A1E08;
+    --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 28px;
+    --ease: cubic-bezier(.2, 0, 0, 1);
+  }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column;
-         font-family: "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
-  header { padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 18px; }
-  header h1 { font-size: 19px; margin: 0; }
-  .stat { color: var(--dim); font-size: 14px; }
-  .stat b { color: var(--text); }
-  .seg { display: flex; background: var(--panel); border-radius: 10px; padding: 3px; margin-left: auto; }
-  .seg button { border: 0; background: transparent; color: var(--dim); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 700; }
-  .seg button.on { background: var(--accent); color: #2a1a00; }
-  .wrap { flex: 1; display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
-  .stage { padding: 22px; display: flex; flex-direction: column; align-items: center; min-height: 0; }
-  .q { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
-  .sub { color: var(--dim); font-size: 13px; margin-bottom: 18px; }
-  .opts { display: flex; gap: 22px; justify-content: center; flex: 1; min-height: 0; align-items: flex-start; }
-  .opt { position: relative; cursor: pointer; border-radius: 18px; border: 3px solid transparent; padding: 6px;
-         background: var(--panel); transition: transform .08s, border-color .08s; }
-  .opt:hover { border-color: var(--accent); transform: translateY(-4px); }
-  .opt img { display: block; height: min(62vh, 560px); border-radius: 12px; }
-  .opt .k { position: absolute; top: -12px; left: -12px; width: 32px; height: 32px; border-radius: 50%;
-            background: var(--accent); color: #2a1a00; font-weight: 900; display: grid; place-items: center; }
-  .acts { display: flex; gap: 10px; margin-top: 18px; }
-  .btn { padding: 10px 20px; border-radius: 12px; border: 1px solid var(--line); cursor: pointer; font-size: 15px; font-weight: 700;
-         background: var(--panel2); color: var(--text); }
-  .btn.main { background: linear-gradient(#ffc04d, var(--accent2)); color: #2a1a00; border: 0; }
-  .btn.done { background: var(--good); color: #fff; border: 0; }
-  .btn:disabled { opacity: .4; cursor: default; }
-  aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-  aside .top { padding: 16px; border-bottom: 1px solid var(--line); }
-  aside h2 { font-size: 16px; margin: 0 0 6px; }
-  aside p { color: var(--dim); font-size: 12px; margin: 0 0 12px; line-height: 1.6; }
-  .rank { flex: 1; overflow-y: auto; padding: 8px 12px 16px; }
-  .row { display: grid; grid-template-columns: 26px 56px 1fr auto; gap: 10px; align-items: center;
-         padding: 6px 8px; border-radius: 10px; }
-  .row:nth-child(odd) { background: var(--panel); }
-  .row .no { color: var(--dim); font-weight: 700; text-align: right; font-size: 13px; }
-  .row .thumb { width: 56px; height: 40px; border-radius: 6px; background-size: 100% auto; background-position: 0 0; }
-  .row .t { font-size: 13px; font-weight: 700; line-height: 1.3; }
-  .row .d { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
-  .row .r { font-weight: 900; font-size: 15px; text-align: right; }
-  .row .r small { display: block; font-weight: 400; color: var(--dim); font-size: 11px; }
-  .row.new .r { color: var(--dim); }
-  .row { cursor: grab; border: 2px solid transparent; }
-  .row.cur { border-color: var(--accent); }
-  .row.dragging { opacity: .35; }
-  .row.drop-before { box-shadow: 0 -3px 0 var(--accent); }
-  .row.drop-after { box-shadow: 0 3px 0 var(--accent); }
-  .empty { color: var(--dim); text-align: center; margin-top: 30vh; line-height: 1.8; }
-  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--good); color: #fff;
-           padding: 10px 20px; border-radius: 10px; font-weight: 700; display: none; z-index: 9; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); overflow: hidden;
+         font: 15px/1.5 "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  svg.i { width: 22px; height: 22px; fill: currentColor; flex: none; }
+
+  .app { height: 100vh; display: grid; grid-template-columns: 88px minmax(0, 1fr) 340px; }
+
+  /* 左側導覽列 */
+  .rail { background: var(--rail); display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 12px; }
+  .logo { width: 48px; height: 48px; border-radius: var(--r-lg); background: var(--sel); color: var(--on-sel);
+          display: grid; place-items: center; margin-bottom: 12px; }
+  .nav { background: none; border: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px;
+         color: var(--hint); font-size: 12px; font-weight: 700; padding: 0; }
+  .nav .pill { width: 56px; height: 32px; border-radius: 16px; display: grid; place-items: center; transition: background .2s var(--ease); }
+  .nav:hover .pill { background: var(--hover); }
+  .nav.on { color: var(--text); }
+  .nav.on .pill { background: var(--sel); color: var(--on-sel); }
+  .rail .stat { margin-top: auto; text-align: center; color: var(--dim); font-size: 12px; line-height: 1.4; }
+  .rail .stat b { display: block; color: var(--text); font-size: 18px; }
+
+  /* 中間主區 */
+  main { min-width: 0; display: flex; flex-direction: column; padding: 24px 32px; overflow: hidden; }
+  .page { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .page.on { display: flex; }
+  .head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .head h1 { font-size: 24px; margin: 0; font-weight: 700; }
+  .head .sub { color: var(--hint); font-size: 14px; width: 100%; margin-top: 2px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; margin-left: auto; }
+  .seg button { border: 0; background: none; cursor: pointer; padding: 6px 16px; font-size: 14px; font-weight: 700; color: var(--hint);
+                display: flex; align-items: center; gap: 6px; min-height: 36px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--sel); color: var(--on-sel); }
+
+  .opts { flex: 1; min-height: 0; display: flex; gap: 28px; justify-content: center; align-items: center; padding: 24px 0 8px; }
+  /* 寬度同時受「主區寬度 / 張數」和「可用高度」限制，卡片才不會被切掉 */
+  .opt { position: relative; cursor: pointer; border: 0; padding: 8px; border-radius: var(--r-xl); background: var(--card); flex: none;
+         width: min(calc((100% - 28px * (var(--k) - 1)) / var(--k)), calc((100vh - 250px) * .43), 300px);
+         aspect-ratio: 430 / 1000; outline: 3px solid transparent;
+         transition: transform .18s var(--ease), outline-color .18s var(--ease), background .18s var(--ease); }
+  .opt:hover, .opt:focus-visible { outline-color: var(--primary); transform: translateY(-6px); background: var(--muted); }
+  .opt img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 20px; }
+  .opt .k { position: absolute; top: -10px; left: -10px; width: 34px; height: 34px; border-radius: 50%;
+            background: var(--primary); color: var(--on-primary); font-weight: 900; display: grid; place-items: center; }
+  .acts { display: flex; gap: 12px; justify-content: center; padding-top: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 20px; border-radius: 20px; cursor: pointer;
+         border: 1px solid var(--line); background: none; color: var(--primary); font-size: 14px; font-weight: 700;
+         transition: background .15s var(--ease); }
+  .btn:hover { background: #A8C7FA14; }
+  .btn.fill { background: var(--primary); color: var(--on-primary); border: 0; }
+  .btn.fill:hover { background: var(--primary-hi); }
+  .btn.ok { background: var(--ok); color: #00391C; border: 0; }
+  .btn.danger { background: var(--err); color: var(--on-err); border: 0; }
+  .btn svg.i { width: 18px; height: 18px; }
+  .kbd { color: var(--dim); font-size: 12px; text-align: center; margin-top: 8px; }
+  .empty { color: var(--hint); text-align: center; margin: auto; line-height: 1.8; }
+
+  /* 卡片頁 */
+  .tools { display: flex; gap: 12px; margin: 16px 0 12px; flex-wrap: wrap; }
+  .field { display: flex; align-items: center; gap: 8px; background: var(--muted); border-radius: 28px; padding: 0 16px; min-height: 44px; flex: 1; min-width: 200px; }
+  .field input { flex: 1; min-width: 0; background: none; border: 0; color: var(--text); font: inherit; outline: none; }
+  select { background: var(--muted); color: var(--text); border: 0; border-radius: 28px; padding: 0 16px; min-height: 44px; font: inherit; }
+  .grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+          gap: 12px; align-content: start; padding: 4px 4px 24px; }
+  .tile { background: var(--card); border: 0; border-radius: var(--r-lg); padding: 8px; cursor: pointer; text-align: left;
+          transition: background .15s var(--ease); }
+  .tile:hover { background: var(--muted); }
+  .tile img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: var(--r-md); display: block; }
+  .tile .t { font-weight: 700; font-size: 14px; margin-top: 6px; }
+  .tile .m { color: var(--hint); font-size: 12px; }
+
+  /* 排名頁 */
+  .list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 4px 24px; }
+  .lrow { display: grid; grid-template-columns: 36px 64px minmax(0, 1fr) 84px 152px; gap: 14px; align-items: center;
+          min-height: 76px; padding: 6px 12px; border-radius: var(--r-lg); border: 2px solid transparent; cursor: grab;
+          transition: background .15s var(--ease); }
+  .lrow:nth-child(odd) { background: var(--card); }
+  .lrow:hover { background: var(--muted); }
+  .lrow.cur { border-color: var(--primary); }
+  .lrow.flash { animation: flash 1.4s var(--ease); }
+  @keyframes flash { 0%, 40% { background: var(--sel); } }
+  .lrow .no { width: 32px; height: 32px; font-size: 14px; }
+  .lrow .thumb { width: 64px; height: 64px; border-radius: var(--r-md); }
+  .lrow .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lrow .t .lv { color: var(--dim); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .lrow .t .fam { font-size: 12px; font-weight: 700; color: var(--on-sel); background: var(--sel); border-radius: 8px; padding: 1px 8px; margin-left: 8px; }
+  .lrow .d { color: var(--hint); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .lrow .s { text-align: right; font-weight: 900; font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .lrow .s small { display: block; font-size: 12px; font-weight: 400; color: var(--hint); white-space: nowrap; }
+  .lrow .s small .adj { color: var(--tertiary); }
+  .lrow.new .s { color: var(--dim); font-weight: 400; }
+  .ctl { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+  .ctl input { width: 46px; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--text);
+               font: inherit; font-size: 13px; text-align: center; }
+  .ctl input:focus { outline: 2px solid var(--primary); border-color: transparent; }
+  .drop-before { box-shadow: 0 -3px 0 var(--primary); }
+  .drop-after { box-shadow: 0 3px 0 var(--primary); }
+  .dragging { opacity: .35; }
+
+  /* 右側排行榜 */
+  aside { background: var(--rail); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #00000040; }
+  aside .top { padding: 20px 16px 8px; }
+  aside h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  aside h2 small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--dim); }
+  aside .hint { color: var(--hint); font-size: 12px; margin: 4px 0 0; line-height: 1.6; }
+  .rank { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 8px 8px; }
+  .row { display: grid; grid-template-columns: 28px 40px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+         height: 56px; padding: 0 8px; border-radius: var(--r-md); cursor: pointer; border: 2px solid transparent;
+         transition: background .15s var(--ease); }
+  .row:hover { background: var(--card); }
+  .row.cur { border-color: var(--primary); background: #A8C7FA12; }
+  .no { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--dim); }
+  .no.g1 { background: var(--gold); color: var(--on-gold); }
+  .no.g2 { background: var(--silver); color: var(--on-silver); }
+  .no.g3 { background: var(--bronze); color: var(--on-bronze); }
+  .row.top1 { background: #F5C04A14; }
+  .thumb { width: 40px; height: 40px; border-radius: var(--r-sm); background-size: 250% auto; background-position: 50% 24%; background-color: var(--muted); }  /* 只露出技能圖示 */
+  .row .t, .row .d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .t { font-size: 14px; font-weight: 700; }
+  .row .t .lv { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  .row .d { font-size: 12px; color: var(--hint); }
+  .row .d .adj { color: var(--tertiary); }
+  .row .s { text-align: right; font-weight: 900; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row.top1 .s { color: var(--gold); }
+  .row.new .s { color: var(--dim); font-weight: 400; }
+  .more { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--hint); cursor: pointer; display: grid; place-items: center; }
+  .more:hover { background: var(--hover); color: var(--text); }
+  .more svg.i { width: 20px; height: 20px; }
+  aside .foot { padding: 12px 16px 16px; border-top: 1px solid var(--muted); }
+  aside .foot .btn { width: 100%; justify-content: center; min-height: 48px; font-size: 15px; border-radius: 24px; }
+
+  /* 對話框、提示 */
+  .scrim { position: fixed; inset: 0; background: #000000A0; display: none; place-items: center; z-index: 8; }
+  .scrim.on { display: grid; }
+  .dlg { background: var(--card); border-radius: var(--r-xl); padding: 24px; width: min(820px, 94vw); max-height: 92vh; overflow: auto;
+         display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; }
+  .dlg > img { width: 200px; border-radius: var(--r-lg); }
+  .dlg h3 { margin: 0 0 6px; font-size: 20px; }
+  .dlg p { color: var(--hint); font-size: 13px; line-height: 1.6; margin: 0 0 14px; }
+  .sims { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+  .sim { background: var(--muted); border-radius: var(--r-lg); padding: 6px; font-size: 12px; text-align: center; border: 2px solid transparent; }
+  .sim.same { border-color: var(--primary); }
+  .sim img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: var(--r-md); display: block; margin-bottom: 4px; }
+  .sim .p { color: var(--hint); }
+  .sim .btn { width: 100%; justify-content: center; min-height: 32px; padding: 0 8px; margin-top: 6px; font-size: 12px; }
+  .dlg .row2 { display: flex; gap: 12px; margin-top: 20px; }
+  .snack { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+           background: #E2E2E9; color: #2E3036; padding: 14px 20px; border-radius: var(--r-sm); font-size: 14px; font-weight: 700;
+           transition: opacity .2s var(--ease), transform .2s var(--ease); z-index: 9; }
+  .snack.on { opacity: 1; transform: translate(-50%, 0); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (max-width: 1100px) { .app { grid-template-columns: 80px minmax(0, 1fr) 300px; } main { padding: 20px; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>🐱 技能卡偏好選擇器</h1>
-  <span class="stat">卡片 <b id="nCards">0</b> 張・已回答 <b id="nAns">0</b> 題</span>
-  <div class="seg" id="kSeg"><button data-k="2">2 選 1</button><button data-k="3" class="on">3 選 1</button></div>
-</header>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-cards" viewBox="0 0 24 24"><path d="M4 6h2v14h12v2H6a2 2 0 0 1-2-2V6zm6-4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v12h10V4H10z"/></symbol>
+  <symbol id="i-quiz" viewBox="0 0 24 24"><path d="M11 18h2v-2h-2v2zm1-16a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-14a4 4 0 0 0-4 4h2a2 2 0 1 1 4 0c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm8-2h8v8h-8v-8zm2 2v4h4v-4h-4z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.9 7.9 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5a2 2 0 0 0-2 2v1a5 5 0 0 0 4.4 4.96A5 5 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5 5 0 0 0 3.6-2.94A5 5 0 0 0 21 8V7a2 2 0 0 0-2-2zM5 8V7h2v3.82A3 3 0 0 1 5 8zm14 0a3 3 0 0 1-2 2.82V7h2v1z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+</svg>
 
-<div class="wrap">
-  <section class="stage" id="stage">
-    <div class="q">如果遊戲跳出這幾張，你會選哪一張？</div>
-    <div class="sub">直接點卡片，或按鍵盤 1 / 2 / 3。選完自動出下一題。題目會挑「排名還不確定、選了最能分出先後」的卡。</div>
-    <div class="opts" id="opts"></div>
-    <div class="acts">
-      <button class="btn" id="undo">↶ 上一題重選</button>
-      <button class="btn" id="skip">跳過（分不出來）</button>
-    </div>
-  </section>
+<div class="app">
+  <nav class="rail" aria-label="頁面">
+    <div class="logo" aria-hidden="true"><svg class="i"><use href="#i-cards"/></svg></div>
+    <button class="nav on" data-page="quiz"><span class="pill"><svg class="i"><use href="#i-quiz"/></svg></span>出題</button>
+    <button class="nav" data-page="rank"><span class="pill"><svg class="i"><use href="#i-list"/></svg></span>排名</button>
+    <button class="nav" data-page="cards"><span class="pill"><svg class="i"><use href="#i-grid"/></svg></span>卡片</button>
+    <div class="stat"><b id="nAns">0</b>已回答<br><br><b id="nCards">0</b>張卡</div>
+  </nav>
 
-  <aside>
+  <main>
+    <section class="page on" id="page-quiz">
+      <div class="head">
+        <h1>你會選哪一張？</h1>
+        <div class="seg" id="kSeg" role="group" aria-label="每題幾張">
+          <button data-k="2">2 選 1</button><button data-k="3" class="on"><svg class="i" style="width:18px;height:18px"><use href="#i-check"/></svg>3 選 1</button>
+        </div>
+        <div class="sub">如果遊戲跳出這幾張，直接點你要的那張。題目會挑「排名還不確定、選了最能分出先後」的卡。</div>
+      </div>
+      <div class="opts" id="opts"></div>
+      <div class="acts">
+        <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>上一題重選</button>
+        <button class="btn" id="skip"><svg class="i"><use href="#i-skip"/></svg>跳過（分不出來）</button>
+      </div>
+      <div class="kbd">鍵盤：1 / 2 / 3 選卡・S 跳過・Z 重選</div>
+    </section>
+
+    <section class="page" id="page-rank">
+      <div class="head">
+        <h1>技能順序</h1>
+        <div class="sub">拖曳整列，或用 ↑ ↓、直接輸入名次來調整。調整會幫那張卡加減分放到新位置，之後的回答照常累積；「上一題重選」（Z）可以取消上一次調整。</div>
+      </div>
+      <div class="tools">
+        <label class="field"><svg class="i" style="color:var(--hint)"><use href="#i-search"/></svg>
+          <input id="rq" placeholder="搜尋卡名或效果，例如 月光" aria-label="搜尋排名"></label>
+        <select id="rfam" aria-label="依系列篩選排名"></select>
+      </div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <section class="page" id="page-cards">
+      <div class="head">
+        <h1>所有卡片</h1>
+        <div class="sub">點一張卡可以把重複的合併到另一張，或刪除截壞的卡。程式每次啟動自動選技能時也會自動合併明顯重複的卡。</div>
+      </div>
+      <div class="tools">
+        <label class="field"><svg class="i" style="color:var(--hint)"><use href="#i-search"/></svg>
+          <input id="q" placeholder="搜尋卡名或效果，例如 月光" aria-label="搜尋卡片"></label>
+        <select id="fam" aria-label="依系列篩選"></select>
+      </div>
+      <div class="grid" id="grid"></div>
+    </section>
+  </main>
+
+  <aside aria-label="偏好排行榜">
     <div class="top">
-      <h2>目前的偏好排名</h2>
-      <p>分數由你的選擇算出來，1500 是平均，越高越優先。灰色是還沒比較過的卡。
-         <b style="color:var(--text)">可以直接拖曳卡片調整順序</b>（會幫它加減分放到新位置，之後的回答照常累積；按「上一題重選」可取消）。
-         橘框是目前題目裡的卡。按「套用」後，自動選技能就會照這個分數挑卡（執行中的腳本會自動更新）。</p>
-      <button class="btn main" id="apply" style="width:100%">套用到自動選技能</button>
+      <h2><svg class="i" style="color:var(--gold)"><use href="#i-trophy"/></svg>排行榜<small>1500 = 平均</small></h2>
+      <p class="hint">即時排名，分數由你的選擇算出來，越高越優先。藍框是目前題目裡的卡；點一列會到「排名」頁調整它。</p>
     </div>
     <div class="rank" id="rank"></div>
+    <div class="foot"><button class="btn fill" id="apply">套用到自動選技能</button></div>
   </aside>
 </div>
-<div class="toast" id="toast"></div>
+
+<div class="scrim" id="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <img id="mImg" alt="">
+  <div>
+    <h3 id="mTitle"></h3>
+    <p>同一張卡被存成好幾筆時（截圖被東西蓋住、等級不同），按另一張卡下面的「合併到這張」：出現次數和比較紀錄會併過去，這張的圖會刪掉。
+       整張是錯的（不是技能卡、看不清楚）才用「刪除」，它的比較紀錄會一起拿掉。藍框 = 程式也認為是同一張。</p>
+    <div class="sims" id="mSims"></div>
+    <div class="row2"><button class="btn danger" id="mDel"><svg class="i"><use href="#i-trash"/></svg>刪除這張卡</button>
+      <button class="btn" id="mClose" style="margin-left:auto">關閉</button></div>
+  </div>
+</div></div>
+<div class="snack" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-let K = 3, cur = [], busy = false, st = { cards: [] }, past = [], dragId = null;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let K = 3, cur = [], busy = false, st = { cards: [] }, past = [], dragId = null, page = "quiz", toastT = 0;
 const img = id => `/card/${id}.png`;
 
-function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; setTimeout(() => t.style.display = "none", 2200); }
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2400);
+}
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  return r.json();
+}
 
+/* ---------- 頁面切換 ---------- */
+function go(p) {
+  page = p;
+  document.querySelectorAll(".nav").forEach(n => n.classList.toggle("on", n.dataset.page === p));
+  document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "page-" + p));
+  if (p === "cards") renderGrid();
+  if (p === "rank") renderList();
+}
+document.querySelectorAll(".nav").forEach(n => n.onclick = () => go(n.dataset.page));
+
+/* ---------- 排行榜 ---------- */
 function renderState(s) {
   st = s;
   $("nCards").textContent = s.cards.length;
   $("nAns").textContent = s.answered;
-  $("apply").textContent = s.applied ? "✓ 已套用（目前分數）" : "套用到自動選技能";
-  $("apply").className = "btn " + (s.applied ? "done" : "main");
-  $("rank").innerHTML = s.cards.map((c, i) => `
-    <div class="row ${c.n ? "" : "new"} ${cur.includes(c.id) ? "cur" : ""}" draggable="true" data-id="${c.id}" data-i="${i}">
-      <span class="no">${i + 1}</span>
+  $("apply").innerHTML = s.applied ? `<svg class="i"><use href="#i-check"/></svg>已套用（目前分數）` : "套用到自動選技能";
+  $("apply").className = "btn " + (s.applied ? "ok" : "fill");
+  $("rank").innerHTML = s.cards.map((c, i) => {
+    const medal = c.n && i < 3 ? ` g${i + 1}` : "";
+    const meta = [c.adj ? `<span class="adj">手動 ${c.adj > 0 ? "+" : ""}${c.adj}</span>` : "", c.n ? `比較 ${c.n} 次` : "還沒比較"].filter(Boolean).join("・");
+    return `<div class="row ${c.n ? "" : "new"} ${c.n && i === 0 ? "top1" : ""} ${cur.includes(c.id) ? "cur" : ""}" data-id="${c.id}" title="到排名頁調整">
+      <span class="no${medal}">${i + 1}</span>
       <span class="thumb" style="background-image:url(${img(c.id)})"></span>
-      <span><div class="t">${c.title || c.family} <span style="color:var(--dim);font-weight:400">${c.level || ""}</span></div>
-            <div class="d" title="${c.desc}">${c.desc || ""}</div></span>
-      <span class="r">${c.n ? Math.round(c.rating) : "—"}<small>${c.adj ? `手動 ${c.adj > 0 ? "+" : ""}${c.adj}・` : ""}比較 ${c.n} 次</small></span>
-    </div>`).join("");
-  $("rank").querySelectorAll(".row").forEach(bindDrag);
+      <span style="min-width:0"><div class="t" title="${esc(c.title || c.family)} ${esc(c.level)}">${esc(c.title || c.family)}<span class="lv">${esc(c.level)}</span></div>
+        <div class="d" title="${esc(c.desc)}">${meta}</div></span>
+      <span class="s">${c.n ? Math.round(c.rating) : "—"}</span>
+    </div>`;
+  }).join("");
+  $("rank").querySelectorAll(".row").forEach(r => r.onclick = () => jumpTo(r.dataset.id));
+  if (page === "cards") renderGrid();
+  if (page === "rank") renderList();
 }
 
-function clearDrop() { $("rank").querySelectorAll(".drop-before,.drop-after").forEach(x => x.classList.remove("drop-before", "drop-after")); }
+/* ---------- 排名頁 ---------- */
+const medalOf = (c, i) => c.n && i < 3 ? ` g${i + 1}` : "";
+function famOptions(sel, el) {
+  const fams = [...new Set(st.cards.map(c => c.family))].sort();
+  el.innerHTML = `<option value="">全部系列（${fams.length}）</option>` + fams.map(f => `<option ${f === sel ? "selected" : ""}>${esc(f)}</option>`).join("");
+}
+function visibleRank() {
+  const q = $("rq").value.trim(), fam = $("rfam").value;
+  return st.cards.map((c, i) => ({ c, i })).filter(({ c }) => (!fam || c.family === fam) && (!q || `${c.title} ${c.desc} ${c.family}`.includes(q)));
+}
+function renderList() {
+  famOptions($("rfam").value, $("rfam"));
+  const vis = visibleRank(), last = st.cards.length;
+  $("list").innerHTML = vis.map(({ c, i }, k) => `
+    <div class="lrow ${c.n ? "" : "new"} ${cur.includes(c.id) ? "cur" : ""}" draggable="true" data-id="${c.id}" data-i="${i}">
+      <span class="no${medalOf(c, i)}">${i + 1}</span>
+      <span class="thumb" style="background-image:url(${img(c.id)})"></span>
+      <span style="min-width:0"><div class="t">${esc(c.title || c.family)}<span class="lv">${esc(c.level)}</span><span class="fam">${esc(c.family)}</span></div>
+        <div class="d" title="${esc(c.desc)}">${esc(c.desc) || "（沒有讀到效果文字）"}</div></span>
+      <span class="s">${c.n ? Math.round(c.rating) : "—"}<small>${c.adj ? `<span class="adj">手動 ${c.adj > 0 ? "+" : ""}${c.adj}</span>・` : ""}${c.n ? `比較 ${c.n} 次` : "還沒比較"}</small></span>
+      <span class="ctl">
+        <button class="more" data-act="up" ${k === 0 ? "disabled style=opacity:.3" : ""} aria-label="往上移"><svg class="i"><use href="#i-up"/></svg></button>
+        <button class="more" data-act="down" ${k === vis.length - 1 ? "disabled style=opacity:.3" : ""} aria-label="往下移"><svg class="i"><use href="#i-down"/></svg></button>
+        <input type="number" min="1" max="${last}" value="${i + 1}" aria-label="移到第幾名" title="輸入名次後按 Enter">
+        <button class="more" data-act="manage" aria-label="合併或刪除 ${esc(c.title)}"><svg class="i"><use href="#i-more"/></svg></button>
+      </span>
+    </div>`).join("") || `<div class="empty">沒有符合的卡</div>`;
+  $("list").querySelectorAll(".lrow").forEach((el, k) => {
+    bindDrag(el);
+    const id = el.dataset.id, from = +el.dataset.i;
+    el.querySelector("[data-act=up]").onclick = () => k > 0 && moveTo(id, vis[k - 1].i);
+    el.querySelector("[data-act=down]").onclick = () => k < vis.length - 1 && moveTo(id, vis[k + 1].i);
+    el.querySelector("[data-act=manage]").onclick = () => manage(id);
+    const inp = el.querySelector("input");
+    inp.onkeydown = e => {
+      if (e.key !== "Enter") return;
+      const n = Math.min(Math.max(parseInt(inp.value) || from + 1, 1), last);
+      if (n - 1 !== from) moveTo(id, n - 1);
+    };
+  });
+}
+$("rq").oninput = renderList;
+$("rfam").onchange = renderList;
+function flash(id, block) {
+  const el = $("list").querySelector(`[data-id="${id}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+function jumpTo(id) {
+  $("rq").value = ""; $("rfam").value = "";
+  go("rank");
+  flash(id, "center");
+}
+/* 把 id 移到整體排名的第 to 個位置（0 起算，拿掉自己之後的位置） */
+async function moveTo(id, to) {
+  if (busy) return;
+  busy = true;
+  renderState(await api("/api/move", { id, index: to }));
+  past.push({ type: "move" });
+  const now = st.cards.findIndex(c => c.id === id);
+  toast(now === to ? `已移到第 ${to + 1} 名` : `已調整（目前第 ${now + 1} 名，和其他回答有衝突）`);
+  busy = false;
+  flash(id, "nearest");
+}
+
+function clearDrop() { document.querySelectorAll(".drop-before,.drop-after").forEach(x => x.classList.remove("drop-before", "drop-after")); }
 function bindDrag(el) {
   el.ondragstart = e => { dragId = el.dataset.id; el.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; };
   el.ondragend = () => { dragId = null; el.classList.remove("dragging"); clearDrop(); };
@@ -126,42 +389,34 @@ function bindDrag(el) {
     clearDrop();
     el.classList.add(after ? "drop-after" : "drop-before");
   };
-  el.ondrop = async e => {
+  el.ondrop = e => {
     e.preventDefault();
     const id = dragId, after = el.classList.contains("drop-after");
     clearDrop();
     if (!id || id === el.dataset.id || busy) return;
-    const order = st.cards.map(c => c.id), from = order.indexOf(id);
-    let to = +el.dataset.i + (after ? 1 : 0);
+    const from = st.cards.findIndex(c => c.id === id);
+    let to = +el.dataset.i + (after ? 1 : 0);   // data-i 是整體名次，篩選時也對
     if (to > from) to -= 1;          // 拿掉自己後的位置
-    if (to === from) return;
-    busy = true;
-    renderState(await api("/api/move", { id, index: to }));
-    past.push({ type: "move" });
-    const now = st.cards.findIndex(c => c.id === id);
-    toast(now === to ? `已移到第 ${to + 1} 名` : `已調整（目前第 ${now + 1} 名，和其他回答有衝突）`);
-    busy = false;
+    if (to !== from) moveTo(id, to);
   };
 }
 
-async function api(path, body) {
-  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-  return r.json();
-}
-
+/* ---------- 出題 ---------- */
 function showQ(options) {
   cur = options;
+  $("opts").style.setProperty("--k", Math.max(cur.length, 1));
   if (cur.length < 2) {
-    $("opts").innerHTML = `<div class="empty">卡片還不夠（至少要 2 張）。<br>先從控制面板啟動自動選技能玩幾場，自動選技能會把每張出現的卡存起來。</div>`;
+    $("opts").innerHTML = `<div class="empty">卡片還不夠（至少要 2 張）。<br>先從控制面板啟動自動選技能玩幾場，出現過的卡會自動存起來。</div>`;
     return;
   }
-  $("opts").innerHTML = cur.map((id, i) => `<div class="opt" data-i="${i}"><span class="k">${i + 1}</span><img src="${img(id)}"></div>`).join("");
+  $("opts").innerHTML = cur.map((id, i) => {
+    const c = st.cards.find(x => x.id === id) || {};
+    return `<button class="opt" data-i="${i}" aria-label="選 ${esc(c.title || id)}"><span class="k">${i + 1}</span><img src="${img(id)}" alt=""></button>`;
+  }).join("");
   $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => answer(cur[+el.dataset.i]));
   if (st.answered !== undefined) renderState(st);
 }
-
 async function nextQ() { showQ((await api(`/api/question?k=${K}`)).options); }
-
 async function answer(chosen) {
   if (busy || cur.length < 2) return;
   busy = true;
@@ -170,28 +425,88 @@ async function answer(chosen) {
   await nextQ();
   busy = false;
 }
-
-$("skip").onclick = () => answer(null);
-$("undo").onclick = async () => {
+async function undo() {
   if (!past.length) return toast("這次還沒有回答過");
   const a = past.pop();
   renderState(await api("/api/undo", {}));
-  if (a.type === "q") { showQ(a.options); toast("已取消上一題，請重選"); }
-  else toast("已取消上一次拖曳");
-};
-$("apply").onclick = async () => { renderState(await api("/api/apply", {})); toast("✅ 已套用！自動選技能會照新分數挑卡"); };
+  if (a.type === "q") { showQ(a.options); go("quiz"); toast("已取消上一題，請重選"); }
+  else toast("已取消上一次調整順序");
+}
+$("skip").onclick = () => answer(null);
+$("undo").onclick = undo;
+$("apply").onclick = async () => { renderState(await api("/api/apply", {})); toast("已套用，自動選技能會照新分數挑卡"); };
 $("kSeg").querySelectorAll("button").forEach(b => b.onclick = () => {
   K = +b.dataset.k;
-  $("kSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  $("kSeg").querySelectorAll("button").forEach(x => {
+    const on = x === b;
+    x.classList.toggle("on", on);
+    x.innerHTML = (on ? `<svg class="i" style="width:18px;height:18px"><use href="#i-check"/></svg>` : "") + `${x.dataset.k} 選 1`;
+  });
   nextQ();
 });
+
+/* ---------- 卡片頁 ---------- */
+function renderGrid() {
+  const sel = $("fam").value;
+  famOptions(sel, $("fam"));
+  const q = $("q").value.trim();
+  const list = st.cards.filter(c => (!sel || c.family === sel) && (!q || `${c.title} ${c.desc} ${c.family}`.includes(q)))
+    .sort((a, b) => a.family.localeCompare(b.family) || (a.title || "").localeCompare(b.title || ""));
+  $("grid").innerHTML = list.map(c => `
+    <button class="tile" data-id="${c.id}"><img src="${img(c.id)}" alt="" loading="lazy">
+      <div class="t" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title || c.family)}</div>
+      <div class="m">${c.id}・${esc(c.level) || "—"}・出現 ${c.seen} 次</div></button>`).join("")
+    || `<div class="empty">沒有符合的卡</div>`;
+  $("grid").querySelectorAll(".tile").forEach(t => t.onclick = () => manage(t.dataset.id));
+}
+$("q").oninput = renderGrid;
+$("fam").onchange = renderGrid;
+
+/* ---------- 合併／刪除 ---------- */
+const modalOn = () => $("modal").classList.contains("on");
+const closeModal = () => $("modal").classList.remove("on");
+async function manage(id) {
+  const c = st.cards.find(x => x.id === id); if (!c) return;
+  $("mImg").src = img(id);
+  $("mTitle").textContent = `${c.title || c.family} ${c.level || ""}（${id}・出現 ${c.seen} 次）`;
+  $("mSims").innerHTML = `<div class="sim">載入中…</div>`;
+  $("modal").classList.add("on");
+  $("mClose").focus();
+  const r = await api(`/api/similar?id=${id}`);
+  $("mSims").innerHTML = (r.similar || []).map(o => `
+    <div class="sim ${o.same ? "same" : ""}"><img src="${img(o.id)}" alt="">
+      <div>${esc(o.title)} ${esc(o.level)}</div><div class="p">${o.id}・像 ${Math.round(o.sim * 100)}%・${o.seen} 次</div>
+      <button class="btn" data-into="${o.id}">合併到這張</button></div>`).join("") || `<p>同系列沒有別的卡</p>`;
+  $("mSims").querySelectorAll("[data-into]").forEach(b => b.onclick = () =>
+    cardOp("/api/merge", { id, into: b.dataset.into }, `已把 ${id} 合併到 ${b.dataset.into}`));
+  $("mDel").onclick = () => confirm(`確定刪除 ${id}「${c.title}」？圖片和它的比較紀錄都會拿掉，無法復原。`) &&
+    cardOp("/api/delete", { id }, `已刪除 ${id}`);
+}
+async function cardOp(path, body, msg) {
+  if (busy) return;
+  busy = true;
+  const r = await api(path, body);
+  busy = false;
+  if (r.error) return toast(r.error);
+  closeModal();
+  renderState(r);
+  toast(msg);
+  if (cur.includes(body.id)) nextQ();
+}
+$("mClose").onclick = closeModal;
+$("modal").onclick = e => { if (e.target === $("modal")) closeModal(); };
+
 document.addEventListener("keydown", e => {
+  if (modalOn()) { if (e.key === "Escape") closeModal(); return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "z" || e.key === "Z") return undo();   // 出題、排名頁都能取消上一步
+  if (page !== "quiz") return;
   const n = parseInt(e.key);
   if (n >= 1 && n <= cur.length) answer(cur[n - 1]);
+  else if (e.key === "s" || e.key === "S") answer(null);
 });
 
-api("/api/state").then(renderState);
-nextQ();
+api("/api/state").then(s => { renderState(s); nextQ(); });
 </script>
 </body>
 </html>

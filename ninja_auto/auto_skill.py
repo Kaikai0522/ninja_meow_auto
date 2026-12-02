@@ -527,6 +527,9 @@ class Detector:
             import cards as cardmod
             self.db = cardmod.CardDB()
             self.db.refresh_families(identify, self.lib, cfg["icon_threshold"])
+            merged = self.db.merge_duplicates()  # 同一張卡被存成好幾筆的，開始前先合併
+            if merged:
+                print(f"[card] 合併重複卡片：{', '.join(f'{o}→{k}' for o, k in merged.items())}")
         except Exception as e:
             print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序: {e}")
             self.db = None
@@ -826,6 +829,7 @@ def run(cfg, adv_flag=False):
             # 點擊前只「查」卡片 id（三張平行查、不寫檔）；存檔、新增卡片、OCR 都等點完再做
             found = [None] * len(cards)
             if det.db is not None:
+                det.db.reload_if_changed()  # 選擇器裡手動合併/刪除過
                 def _lookup(c):
                     try:
                         return det.db.lookup(c["card"], c["name"])
@@ -847,8 +851,11 @@ def run(cfg, adv_flag=False):
                     return
                 for c, f in zip(cards, found):
                     try:
-                        c["id"], is_new = det.db.observe(c["card"], c["name"], c["icon"], found=f)
-                        if is_new:
+                        cid, is_new = det.db.observe(c["card"], c["name"], c["icon"], found=f)
+                        c["id"] = cid or ""
+                        if cid is None:
+                            print(f"[card] {c['name']} 的卡片被東西蓋住，不存成新卡")
+                        elif is_new:
                             print(f"[card] 新卡片 {c['id']}：{det.db.label(c['id'])}")
                     except Exception as e:
                         print(f"[warn] 卡片存檔失敗: {e}")

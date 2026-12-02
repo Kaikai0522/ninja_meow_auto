@@ -80,6 +80,14 @@ class Handler(BaseHTTPRequestHandler):
             seen = {cid: e.get("seen", 0) for cid, e in db.data.items()}
             return self._send(200, {"options": prefs.next_question(list(db.data), answers, ratings, k,
                                                                    history_sets(), seen)})
+        if path == "/api/similar":
+            cid = parse_qs(u.query).get("id", [""])[0]
+            db = cards.CardDB()
+            if cid not in db.data:
+                return self._send(404, {"error": "找不到這張卡"})
+            return self._send(200, {"similar": [{"id": o, "sim": v, "same": same, "title": db.data[o].get("title", ""),
+                                                 "level": db.data[o].get("level", ""), "seen": db.data[o].get("seen", 0)}
+                                                for o, v, same in db.similar(cid)]})
         if path.startswith("/card/"):
             cid = path[len("/card/"):].removesuffix(".png")
             p = cards.CARD_DIR / f"{cid}.png"
@@ -99,6 +107,18 @@ class Handler(BaseHTTPRequestHandler):
                 prefs.add_many([row])
         elif self.path == "/api/undo":
             prefs.undo()
+        elif self.path in ("/api/merge", "/api/delete"):
+            # 自動選技能執行中也可以：它下次查卡前會重讀資料庫
+            db = cards.CardDB()
+            try:
+                if self.path == "/api/merge":
+                    db.merge(b["id"], b["into"])
+                    print(f"[card] 已把 {b['id']} 合併到 {b['into']}")
+                else:
+                    db.delete(b["id"])
+                    print(f"[card] 已刪除 {b['id']}")
+            except KeyError:
+                return self._send(404, {"error": "找不到這張卡"})
         elif self.path == "/api/apply":
             _, _, _, st = state()
             scores = {i["id"]: round(i["rating"], 1) for i in st["cards"] if i["n"] > 0}
