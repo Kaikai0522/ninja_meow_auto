@@ -7,3 +7,6 @@ winrt-Windows.Globalization
 winrt-Windows.Graphics.Imaging
 winrt-Windows.Media.Ocr
 winrt-Windows.Storage.Streams
+# 讀 Boss 特性、關卡資訊用（比 Windows OCR 準很多；沒裝會退回 Windows OCR）。會把 opencv 降到 4.10、numpy 降到 2.3
+paddlepaddle>=3.3
+paddleocr>=3.7

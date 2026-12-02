@@ -11,6 +11,12 @@ ninja_auto/logs/
 ninja_auto/shots/
 ninja_auto/skills/_unknown/
 ninja_auto/skills/_cards/
+ninja_auto/skills/_bar/
+ninja_auto/monsters/
+ninja_auto/characters/
+# 技能樹資料是從粉絲網站 catshino.org 抓的，不放進版本庫（第一次執行會自動下載）
+ninja_auto/data/skill_tree.json
+ninja_auto/data/*.tmp
 
 # 編輯器 / 系統
 .vscode/

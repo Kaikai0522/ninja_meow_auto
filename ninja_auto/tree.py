@@ -1,0 +1,407 @@
+"""
+技能樹資料：前置、衝突、跨系列需求、技能等級解鎖（資料來源：非官方粉絲網站 catshino.org/skill-tree）
+
+用法:
+    python tree.py --update     # 重新從 catshino.org 抓技能樹，存成 data/skill_tree.json
+    python tree.py --check      # 列出 cards/index.json 每張卡對到的技能樹節點、對不到的
+    python tree.py --selftest   # 用幾個假狀態檢查前置/衝突規則
+
+規則（照網站「實戰模擬」的判定）：
+  - requires 全部都要選過（AND）；crossSkillReq 列的系列都要已經有
+  - 選了一個節點會封鎖它的 conflicts
+  - 技能卡會重複出現（使用者說明，選卡紀錄也一樣：網站寫上限 1 的「閃電雲擴張」一場會出好幾次），
+    所以網站的 maxLevel 不當上限；前置只要「點到過一次」，後面的選項就會開始出現
+  - unlockCondition 的「LVn解鎖」看「那個技能（系列）的等級」（貓莊園→忍術 頁面的 Lv，不是玩家等級），
+    config.json 的 skill_levels；沒讀過的系列當作全部解鎖
+  - 系列本身（「獲得X」）是根節點 id = "X:X"
+"""
+import argparse
+import difflib
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+TREE_FILE = DATA / "skill_tree.json"
+OVERRIDES = DATA / "node_overrides.json"
+SITE = "https://catshino.org"
+
+# 我們的系列名（skills/*.png 檔名）→ 網站的系列名
+ALIAS = {"冰霜監獄": "冰雪監獄"}
+# 系列的遁術屬性（網站技能列表）
+ELEMENT = {"苦無": "秘", "火球": "火", "冰矛": "水", "雷電": "雷", "木頭": "土", "太陽光線": "秘", "月光線": "秘",
+           "冰雪監獄": "水", "連鎖閃電": "雷", "隕石": "土", "颶風": "風", "閃電網": "雷", "沙暴": "土", "龍捲風": "風",
+           "閃電雲": "雷", "鬼火": "火", "靈魂矢": "光", "暗影之爪": "暗", "風手裏劍": "風"}
+MATCH_TH = 0.6       # 標題相似度門檻
+DESC_MATCH_TH = 0.5  # 標題對不到時，效果文字相似度門檻（只在同系列裡比）
+GLOBAL_MATCH_TH = 0.75  # 不在圖示認出的系列裡、改找全部節點時的標題門檻
+
+
+# ---------- 從網站匯入 ----------
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8")
+
+
+_S = r'"((?:[^"\\]|\\.)*)"'
+_ROW = re.compile(r"\{category:" + _S + r",name:" + _S + r",maxLevel:(\d+),description:" + _S +
+                  r",requires:" + _S + r",conflicts:" + _S + r",unlockCondition:" + _S +
+                  r",crossSkillReq:" + _S + r",notes:" + _S + r"\}")
+
+
+def _unesc(s):
+    return json.loads('"' + s + '"')
+
+
+def _split(s):
+    return [x.strip() for x in re.split(r"[,，、]", s) if x.strip()]
+
+
+def parse_bundle(js):
+    rows = []
+    for m in _ROW.finditer(js):
+        cat, name, lv, desc, req, conf, unl, cross, notes = m.groups()
+        cat, name, desc, req, conf, unl, cross, notes = map(_unesc, (cat, name, desc, req, conf, unl, cross, notes))
+        u = re.search(r"L[Vv]\.?\s*(\d+)\s*解鎖", unl)
+        rows.append({"category": cat, "name": name, "max_level": int(lv), "desc": desc,
+                     "requires": _split(req), "conflicts": _split(conf), "cross": _split(cross),
+                     "unlock_level": int(u.group(1)) if u else 0, "unlock_raw": unl, "notes": notes})
+    return rows
+
+
+def update():
+    html = _get(SITE + "/skill-tree/")
+    m = re.search(r"/assets/index-[\w-]+\.js", html)
+    if not m:
+        sys.exit("找不到網站的 JS 檔，網站可能改版了")
+    js = _get(SITE + m.group(0))
+    rows = parse_bundle(js)
+    if len(rows) < 100:
+        sys.exit(f"只解析到 {len(rows)} 個節點，網站可能改版了，沒有覆寫舊資料")
+    DATA.mkdir(exist_ok=True)
+    out = {"source": SITE + "/skill-tree/（非官方粉絲網站）", "bundle": m.group(0),
+           "fetched": time.strftime("%Y-%m-%d %H:%M"), "nodes": rows}
+    tmp = TREE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(TREE_FILE)
+    cats = sorted({r["category"] for r in rows})
+    print(f"已更新 {TREE_FILE.relative_to(ROOT)}：{len(rows)} 個節點、{len(cats)} 個系列")
+    print("系列：" + "、".join(cats))
+
+
+# ---------- 技能樹 ----------
+def _base(name):
+    """去掉結尾括號說明（網站同一個技能在兩棵樹時會寫成「名稱(xx)」）"""
+    return re.sub(r"[（(][^)）]*[)）]$", "", name).strip()
+
+
+class Node:
+    __slots__ = ("id", "category", "name", "max_level", "desc", "requires", "conflicts", "cross",
+                 "unlock_level", "notes", "root")
+
+    def __repr__(self):
+        return f"<{self.id}>"
+
+
+class Tree:
+    def __init__(self, path=TREE_FILE):
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.meta = {k: v for k, v in d.items() if k != "nodes"}
+        self.nodes = {}
+        self.categories = []
+        for r in d["nodes"]:
+            if r["category"] not in self.categories:
+                self.categories.append(r["category"])
+        for c in self.categories:  # 系列本身 = 根節點（「獲得X」）
+            self._add(c, c, 1, f"獲得{c}", [], [], [], 0, "", root=True)
+        for r in d["nodes"]:
+            self._add(r["category"], r["name"], r["max_level"], r["desc"], r["requires"], r["conflicts"],
+                      r["cross"], r["unlock_level"], r["notes"])
+        for n in self.nodes.values():  # 名稱 → id
+            n.requires = [self.resolve(x, n.category) for x in n.requires]
+            n.requires = [x for x in n.requires if x]
+            n.conflicts = [x for x in (self.resolve(c, n.category) for c in n.conflicts) if x]
+        self.children = {}
+        for n in self.nodes.values():
+            for r in n.requires:
+                self.children.setdefault(r, []).append(n.id)
+        self.same_name = {}
+        for n in self.nodes.values():
+            if not n.root:
+                self.same_name.setdefault(_base(n.name), []).append(n.id)
+
+    def _add(self, cat, name, lv, desc, req, conf, cross, unlock, notes, root=False):
+        n = Node()
+        nid = f"{cat}:{name}"
+        k = 2
+        while nid in self.nodes:  # 同系列同名（極少）
+            nid = f"{cat}:{name}#{k}"; k += 1
+        n.id, n.category, n.name, n.max_level, n.desc = nid, cat, name, lv, desc
+        n.requires, n.conflicts, n.cross = req, conf, cross
+        n.unlock_level, n.notes, n.root = unlock, notes, root
+        self.nodes[nid] = n
+
+    def resolve(self, name, cat):
+        """前置/衝突寫的是名稱：先找同系列，再找其他系列同名的，最後是系列本身"""
+        name = _base(name)  # 「焰爆術(LV25解除)」
+        if f"{cat}:{name}" in self.nodes:
+            return f"{cat}:{name}"
+        for n in self.nodes.values():
+            if not n.root and (n.name == name or _base(n.name) == name):
+                return n.id
+        if name in self.categories:
+            return f"{name}:{name}"
+        return None
+
+    def root(self, family):
+        c = ALIAS.get(family, family)
+        return f"{c}:{c}" if c in self.categories else None
+
+    def category_of(self, family):
+        c = ALIAS.get(family, family)
+        return c if c in self.categories else None
+
+    # ---------- 卡片 → 節點 ----------
+    def match_card(self, family, title, desc="", level=""):
+        """回傳 (節點 id 或 None, 相似度)。family 是圖示認出的系列（可能是合成卡自己的名字）"""
+        title_n, desc_n = _norm(title), _norm(desc)
+        cat = self.category_of(family)
+        if cat and (level.startswith("New") or re.match(r"^獲?得", title_n) or "獲得" + cat in desc_n):
+            return self.root(family), 1.0
+        pools = []
+        if cat:
+            pools.append([n for n in self.nodes.values() if n.category == cat and not n.root])
+        pools.append([n for n in self.nodes.values() if not n.root])
+        if not cat and family:  # 合成卡的圖示系列名本身就是節點名稱
+            title_n = title_n or _norm(family)
+        for k, pool in enumerate(pools):
+            best, bs = None, 0.0
+            for n in pool:
+                s = _sim(title_n, n.name) if title_n else 0.0
+                if s > bs:
+                    best, bs = n, s
+            if best and bs >= (MATCH_TH if k == 0 and cat else GLOBAL_MATCH_TH):
+                return best.id, round(bs, 2)
+            if desc_n and k == 0 and cat:  # 標題 OCR 壞掉：只在同系列裡比效果文字（跨系列比效果很容易對錯）
+                best, bs = None, 0.0
+                for n in pool:
+                    s = difflib.SequenceMatcher(None, desc_n, _norm(n.desc)).ratio()
+                    if s > bs:
+                        best, bs = n, s
+                if best and bs >= DESC_MATCH_TH:
+                    return best.id, round(bs, 2)
+        return None, 0.0
+
+
+_NORM_DROP = re.compile(r"[\s|!！·・,，。.:：+＋十△▲vV（）()《》【】\[\]A-Za-z0-9%\-—~»]")
+
+
+def _sim(title_n, name):
+    """遊戲卡名和網站寫法不一定一樣：「增幅太陽光傷害」↔「太陽光增幅」，所以也比去掉 增幅/傷害 後的"""
+    a = difflib.SequenceMatcher(None, title_n, _norm(name)).ratio()
+    ct, cn = _canon(title_n), _canon(_norm(name))
+    b = difflib.SequenceMatcher(None, ct, cn).ratio() if ct and cn else 0.0
+    return max(a, b * 0.99)
+
+
+def _canon(s):
+    return s.replace("增幅", "").replace("傷害", "")
+
+
+def _norm(s):
+    s = (s or "").replace("颱", "颶").replace("攻撃", "攻擊").replace("次数", "次數").replace("檩", "標").replace("爲", "為")
+    return _NORM_DROP.sub("", s)
+
+
+class TreeState:
+    """這一場目前學到的技能（在技能樹上的位置）"""
+
+    def __init__(self, tree, levels=None):
+        self.tree = tree
+        self.levels = levels or {}  # 系列 → 忍術等級（skill_levels）
+        self.taken = {}         # 節點 id → 已選次數
+        self.families = []      # 已有的系列（網站的系列名，照取得順序）
+        self.blocked = set()
+
+    def copy(self):
+        s = TreeState(self.tree, self.levels)
+        s.taken, s.families, s.blocked = dict(self.taken), list(self.families), set(self.blocked)
+        return s
+
+    def has_family(self, cat):
+        return cat in self.families
+
+    def add_family(self, cat):
+        cat = ALIAS.get(cat, cat)
+        if cat in self.tree.categories and cat not in self.families:
+            self.families.append(cat)
+            self.taken[f"{cat}:{cat}"] = 1
+
+    def level(self, nid):
+        return self.taken.get(nid, 0)
+
+    def done(self, nid):
+        return self.taken.get(nid, 0) > 0
+
+    def can_take(self, nid):
+        n = self.tree.nodes.get(nid)
+        if n is None:
+            return False
+        if n.root:
+            return n.category not in self.families
+        if n.category not in self.families or nid in self.blocked:
+            return False
+        if not self.unlocked(n):
+            return False
+        if any(c not in self.families for c in n.cross):
+            return False
+        return all(self.done(r) for r in n.requires)
+
+    def unlocked(self, n):
+        """忍術等級夠不夠（沒讀過等級的系列當作夠）"""
+        return not n.unlock_level or n.unlock_level <= self.levels.get(n.category, 99)
+
+    def available(self):
+        return [nid for nid in self.tree.nodes if self.can_take(nid)]
+
+    def would_block(self, nid):
+        """選了這個節點會封鎖哪些（還沒選過、還沒被封鎖的）節點；選過的再選一次不會多封鎖"""
+        n = self.tree.nodes[nid]
+        if self.done(nid):
+            return []
+        return [c for c in n.conflicts if c not in self.blocked and not self.done(c)]
+
+    def take(self, nid):
+        n = self.tree.nodes.get(nid)
+        if n is None:
+            return
+        if n.root:
+            self.add_family(n.category)
+            return
+        if n.category not in self.families:  # 狀態不完整（中途開始）：有這系列的升級卡就表示有這系列
+            self.add_family(n.category)
+        first = not self.done(nid)
+        self.taken[nid] = self.taken.get(nid, 0) + 1
+        if first:
+            self.blocked |= set(self.would_block(nid)) | set(n.conflicts)
+            for other in self.tree.same_name.get(_base(n.name), []):  # 同一技能出現在兩棵樹
+                if other != nid and all(c in self.families for c in self.tree.nodes[other].cross):
+                    self.taken.setdefault(other, 1)
+
+    def to_json(self):
+        return {"families": self.families, "taken": self.taken}
+
+
+_tree = None
+
+
+def load(path=TREE_FILE):
+    global _tree
+    if _tree is None and Path(path).exists():
+        _tree = Tree(path)
+    return _tree
+
+
+def overrides():
+    try:
+        return json.loads(OVERRIDES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def card_node(tree, cid, entry, ov=None):
+    """卡片資料庫的一筆 → 節點 id（node_overrides.json 優先）"""
+    ov = overrides() if ov is None else ov
+    if cid in ov:
+        return ov[cid] or None
+    nid, _ = tree.match_card(entry.get("family", ""), entry.get("title", ""), entry.get("desc", ""),
+                             entry.get("level", ""))
+    return nid
+
+
+# ---------- 指令 ----------
+def check():
+    tree = load()
+    idx = json.loads((ROOT / "cards" / "index.json").read_text(encoding="utf-8"))
+    ov = overrides()
+    miss = 0
+    for cid, e in sorted(idx.items()):
+        if cid in ov:
+            nid, s = ov[cid], "手動"
+        else:
+            nid, s = tree.match_card(e["family"], e["title"], e["desc"], e.get("level", ""))
+        if not nid:
+            miss += 1
+        mark = "  " if nid else "✗ "
+        print(f"{mark}{cid} {e['family']:<8} {e['title']:<12} → {nid or '（對不到）'} {s}")
+    n = len(idx)
+    print(f"\n對應率 {n - miss}/{n} = {(n - miss) / max(1, n):.0%}；對不到的可以在 "
+          f"{OVERRIDES.relative_to(ROOT)} 手動寫 {{\"卡片id\": \"系列:節點名\"}}")
+
+
+def selftest():
+    tree = load()
+    ok = True
+
+    def expect(cond, msg):
+        nonlocal ok
+        print(("  OK " if cond else "  NG ") + msg)
+        ok &= bool(cond)
+
+    print(f"節點 {len(tree.nodes)}（含 {len(tree.categories)} 個系列根節點）")
+    n = tree.nodes.get("閃電雲:奇點")
+    expect(n and set(n.requires) == {"閃電雲:閃電雲擴張", "閃電雲:閃電雲持續"} and n.unlock_level == 21,
+           "奇點 需要 閃電雲擴張＋閃電雲持續、LV21 解鎖")
+    s = TreeState(tree)
+    expect(not s.can_take("閃電雲:閃電雲擴張"), "沒有閃電雲時不會出閃電雲的升級卡")
+    expect(s.can_take("閃電雲:閃電雲"), "沒有閃電雲時可以出「獲得閃電雲」")
+    s.take("閃電雲:閃電雲")
+    expect(s.can_take("閃電雲:閃電雲擴張") and not s.can_take("閃電雲:奇點"), "有閃電雲後可出擴張、還不能出奇點")
+    s.take("閃電雲:閃電雲擴張"); s.take("閃電雲:閃電雲持續")
+    expect(s.can_take("閃電雲:奇點"), "擴張＋持續都有後可以出奇點")
+    s20 = s.copy(); s20.levels = {"閃電雲": 20}
+    expect(not s20.can_take("閃電雲:奇點"), "閃電雲 Lv.20 不會出 LV21 解鎖的奇點")
+    s20.levels = {"閃電雲": 20, "雷電": 5}
+    expect(not s20.can_take("閃電雲:奇點"), "看的是閃電雲自己的等級，不是別的系列")
+    s20.levels = {"閃電雲": 21}
+    expect(s20.can_take("閃電雲:奇點"), "閃電雲 Lv.21 就會出奇點")
+    expect(not s.can_take("閃電雲:雷電引導") or "雷電" in s.families, "雷電引導 要先有雷電系列")
+    s.take("閃電雲:增幅閃電雲傷害")
+    expect(not s.can_take("閃電雲:雷電引導"), "沒有雷電系列時不出雷電引導")
+    s.add_family("雷電")
+    expect(s.can_take("閃電雲:雷電引導"), "有雷電系列後可以出雷電引導")
+    s.take("閃電雲:閃電雲裂變")
+    expect("閃電雲:奇點" in s.blocked and not s.can_take("閃電雲:奇點"), "選了閃電雲裂變就封鎖奇點")
+    t = TreeState(tree)
+    t.take("太陽光線:太陽光線"); t.add_family("冰矛")
+    t.take("太陽光線:冰凍光線")
+    expect(not t.can_take("太陽光線:衰弱光線"), "選了冰凍光線後衰弱光線被封鎖")
+    t2 = TreeState(tree)
+    t2.take("閃電雲:閃電雲")
+    for _ in range(3):
+        t2.take("閃電雲:增幅閃電雲傷害")
+    expect(t2.can_take("閃電雲:增幅閃電雲傷害"), "技能卡會重複出現：增幅閃電雲傷害 選 3 次後還會出")
+    before = set(t2.available()); t2.take("閃電雲:增幅閃電雲傷害")
+    expect(set(t2.available()) == before, "再選一次已經點過的卡，不會開通新的選項")
+    print("全部通過" if ok else "有失敗")
+    return ok
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--update", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.update:
+        update()
+    if a.check:
+        check()
+    if a.selftest:
+        sys.exit(0 if selftest() else 1)

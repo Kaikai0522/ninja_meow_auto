@@ -16,6 +16,7 @@ config.json 的 "auto_pick": false → 只紀錄技能、不幫你點（蒐集�
 """
 import argparse
 import json
+import random
 import subprocess
 import sys
 import time
@@ -102,6 +103,9 @@ class Adb:
     def tap(self, x, y):
         self._run("shell", "input", "tap", str(int(x)), str(int(y)))
 
+    def swipe(self, x0, y0, x1, y1, dur=0.5):
+        self._run("shell", "input", "swipe", *(str(int(v)) for v in (x0, y0, x1, y1)), str(int(dur * 1000)))
+
 
 class Window:
     """
@@ -123,6 +127,7 @@ class Window:
         self.title = title
         self.top = self.game = None
         self.surf, self.surf_client, self.surf_t = None, None, 0.0  # 遊戲繪圖面大小（見 _probe）
+        self.last_tap = None  # 上一下點的視窗座標（見 tap）
 
     def _find(self):
         c, W, u = self.c, self.W, self.u
@@ -224,12 +229,29 @@ class Window:
             raise RuntimeError("擷取到全黑畫面（遊戲還在載入，或視窗被最小化）")
         return img
 
+    def diag(self):
+        """點擊沒作用時印出來，找原因用：游標在哪、遊戲是不是前景、視窗位置"""
+        c, W, u = self.c, self.W, self.u
+        p, r = W.POINT(), W.RECT()
+        u.GetCursorPos(c.byref(p))
+        u.GetWindowRect(self.game, c.byref(r))
+        return (f"（游標 {p.x},{p.y}；遊戲視窗 {r.left},{r.top}~{r.right},{r.bottom}；"
+                f"遊戲在前景: {u.GetForegroundWindow() == self.top}）")
+
     def tap(self, x, y):
         u, h = self.u, self._hwnd()
         cw, ch = self._client()
         if self.surf:  # (x, y) 是截圖（繪圖面）座標，換回視窗座標
             x, y = x * cw / self.surf[0], y * ch / self.surf[1]
-        x, y = min(max(int(x), 0), cw - 1), min(max(int(y), 0), ch - 1)
+        # 2026-12-03 實測：從工作列把遊戲叫到前景再切走後，按在「跟上一下完全相同的位置」會沒反應
+        # （看起來點到左上角、整場選不到卡），按在旁邊幾像素就點得到、之後也恢復正常；只先移到旁邊再按回原位沒用。
+        # 選卡位置每次都一樣，所以每下加 ±3 像素的隨機偏移，且一定跟上一下不同（上一下可能是上一個程序點的，所以用隨機）
+        while True:
+            jx, jy = random.randint(-3, 3), random.randint(-3, 3)
+            nx, ny = min(max(int(x) + jx, 0), cw - 1), min(max(int(y) + jy, 0), ch - 1)
+            if (nx, ny) != self.last_tap:
+                break
+        x, y = self.last_tap = nx, ny
         # 要送給 CROSVM_1（送給裡面的 subWin 沒反應）。遊戲被別的視窗蓋住後，點擊會跑到左上角
         # （使用者點一下遊戲視窗就恢復），所以先送一組「視窗被點擊啟用」的訊息，不會真的拉到最前面。
         u.PostMessageW(self.top, 0x001C, 1, 0)   # WM_ACTIVATEAPP
@@ -243,6 +265,28 @@ class Window:
         u.PostMessageW(h, 0x0201, 1, lp)  # WM_LBUTTONDOWN（MK_LBUTTON）
         time.sleep(0.06)
         u.PostMessageW(h, 0x0202, 0, lp)  # WM_LBUTTONUP
+
+    def swipe(self, x0, y0, x1, y1, dur=0.5):
+        """按住拖曳（捲動文字框用）；座標同 tap 是截圖座標"""
+        u, h = self.u, self._hwnd()
+        cw, ch = self._client()
+        if self.surf:
+            k = (cw / self.surf[0], ch / self.surf[1])
+            x0, y0, x1, y1 = x0 * k[0], y0 * k[1], x1 * k[0], y1 * k[1]
+        u.PostMessageW(self.top, 0x001C, 1, 0)
+        u.PostMessageW(self.top, 0x0086, 1, 0)
+        u.PostMessageW(self.top, 0x0006, 2, 0)
+        u.PostMessageW(h, 0x0007, 0, 0)
+        time.sleep(0.08)
+        n = 12
+        pts = [(int(x0 + (x1 - x0) * i / n), int(y0 + (y1 - y0) * i / n)) for i in range(n + 1)]
+        u.PostMessageW(h, 0x0200, 0, (pts[0][1] << 16) | pts[0][0])
+        u.PostMessageW(h, 0x0201, 1, (pts[0][1] << 16) | pts[0][0])
+        for x, y in pts[1:]:
+            time.sleep(dur / n)
+            u.PostMessageW(h, 0x0200, 1, (y << 16) | x)  # WM_MOUSEMOVE（按著左鍵）
+        time.sleep(0.15)  # 停一下再放開，不然會變成甩動慣性捲很遠
+        u.PostMessageW(h, 0x0202, 0, (pts[-1][1] << 16) | pts[-1][0])
 
 
 def make_device(cfg):
@@ -490,17 +534,29 @@ def bar_cooldown(icon):
     return float(((v < 175) & lo).sum() / n), float(((v >= 190) & lo).sum() / n)
 
 
-def bar_slots(s, lib):
-    """右側技能欄 5 格：[(系列名, 相似度, 變灰比例, 亮的比例), ...]。欄上的圖示比較小，相似度約 0.4~0.8，只拿來排名"""
+def bar_slots(s, lib, icons=None):
+    """右側技能欄 5 格：[(系列名, 相似度, 變灰比例, 亮的比例), ...]。欄上的圖示比較小，相似度約 0.4~0.8，只拿來排名。
+    lib 可以混進 skills/_bar/ 的技能欄樣板（runstate 自己學的，名稱是網站的系列名）。icons 給 list 就順便收 5 格圖示"""
     out = []
     for x, y in BAR_SLOTS:
         icon = s[y - BAR_R:y + BAR_R, x - BAR_R:x + BAR_R]
+        if icons is not None:
+            icons.append(icon.copy())
         if icon.shape[:2] != _bar_disc.shape:
             out.append(("?", 0.0, 0.0, 1.0))
             continue
         name, sc = identify(icon, lib)
         out.append((name, sc, *bar_cooldown(icon)))
     return out
+
+
+BAR_DIR = SKILL_DIR / "_bar"
+
+
+def load_bar_library():
+    """skills/_bar/系列_時間.png：技能欄上的圖示樣板（runstate 在選了「獲得X」後自己存的）"""
+    return [(p.stem.split("_")[0], norm_icon(img)) for p in sorted(BAR_DIR.glob("*.png"))
+            if (img := imread(p)) is not None]
 
 
 class Detector:
@@ -522,7 +578,14 @@ class Detector:
         self.fail = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
         _, m = cv2.threshold(self.fail, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         self.fail_mask = cv2.dilate(m, np.ones((5, 5), np.uint8))
+        try:
+            import stageinfo
+            self.stage = stageinfo.StageReader()
+        except Exception as e:
+            print(f"[warn] 關卡資訊辨識載入失敗: {e}")
+            self.stage = None
         self.lib = load_library()
+        self.bar_lib = load_bar_library() + self.lib  # 技能欄：先放自己學的欄樣板
         try:
             import cards as cardmod
             self.db = cardmod.CardDB()
@@ -575,13 +638,19 @@ class Detector:
         if float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max()) >= 0.6:
             return {"kind": "fail", "battle": False, "battle_info": "任務失敗"}
 
-        # 3. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
+        # 3. 關卡「?」畫面（「出現妖魔」標題；底部也有橘色確認，要在大廳/結算之前認）
+        if self.stage is not None and self.stage.is_info(s):
+            import stageinfo
+            return {"kind": "stage_info", "battle": False, "s": s, "battle_info": "關卡資訊（?）",
+                    "tap": (stageinfo.INFO_CONFIRM[0] / k, stageinfo.INFO_CONFIRM[1] / k)}
+
+        # 4. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
         btn = orange_button(s)
         if btn is not None:
             tap = (btn[0] / k, btn[1] / k)
             v = match(small, self.enter, (int(small.shape[1] * .4), int(ssh * .8), small.shape[1], ssh), (1.0,))[0]
             if v >= 0.8:
-                return {"kind": "lobby", "battle": False, "tap": tap, "battle_info": "關卡大廳"}
+                return {"kind": "lobby", "battle": False, "tap": tap, "battle_info": "關卡大廳", "s": s}
             present, lit = gold_stars(s)
             if present < 3:  # 底部有橘色按鈕但上方沒有三顆星星（主畫面「任務」按鈕之類）→ 不是結算
                 return {"kind": None, "battle": False, "battle_info": "有橘色按鈕但不是結算畫面"}
@@ -614,11 +683,15 @@ class Detector:
                 if score < self.cfg["icon_threshold"]:
                     name = "?"
                 cards.append({"name": name, "score": score, "icon": icon, "card": card,
-                              "tap": (cx / k, (cy + 200) / k)})  # 點卡片中間偏下
+                              "tap": (cx / k, (cy + 200) / k),  # 點卡片中間偏下
+                              "rect": ((cx - 215) / k, (cy - 285) / k, (cx + 215) / k, (cy + 700) / k)})
             return {"kind": "cards", "cards": cards}
         res = {"kind": None, "battle": True, "battle_info": info}
-        if self.cfg.get("auto_ult", True):  # 一般戰鬥畫面：順便看角色技能按鈕和右側技能欄的冷卻
-            res.update(ult=ult_ring(s, self.cfg.get("ult_hues", ULT_HUES)), lit=screen_lit(s), slots=bar_slots(s, self.lib),
+        if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
+            # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
+            icons = []
+            res.update(ult=ult_ring(s, self.cfg.get("ult_hues", ULT_HUES)), lit=screen_lit(s),
+                       slots=bar_slots(s, self.bar_lib, icons), bar_icons=icons,
                        ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
         return res
 
@@ -658,6 +731,74 @@ def choose(cards, priority):
     return None
 
 
+# ---------- 這一場的狀態 / 依局面選卡 / 只紀錄模式 ----------
+def setup_state(cfg, det):
+    """回傳 (RunState, Brain, brain 模組)；沒有技能樹資料或關掉 track_state 時都是 None"""
+    if not cfg.get("track_state", True):
+        return None, None, None
+    try:
+        import brain as brainmod
+        import runstate
+        import tree as treemod
+        t = treemod.load()
+        if t is None:  # 第一次執行：從 catshino.org 抓技能樹
+            print("[init] 沒有技能樹資料，從 catshino.org 下載…")
+            try:
+                treemod.update()
+                t = treemod.load()
+            except (Exception, SystemExit) as e:
+                print(f"[warn] 下載技能樹失敗（{e}），這次只看排序分數；之後可執行 python tree.py --update")
+                return None, None, None
+        rs = runstate.RunState(t, cfg, det.db)
+
+        def learn(cat, icon):
+            BAR_DIR.mkdir(parents=True, exist_ok=True)
+            imwrite(BAR_DIR / f"{cat}_{int(time.time() * 1000)}.png", icon)
+            det.bar_lib.insert(0, (cat, norm_icon(icon)))
+
+        rs.on_learn = learn
+        br = brainmod.Brain(t, cfg, det.db)
+        mode = "依局面" if cfg.get("pick_mode", "context") == "context" else "只看排序分數"
+        print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），選卡方式：{mode}")
+        return rs, br, brainmod
+    except Exception as e:
+        print(f"[warn] 技能樹/狀態追蹤載入失敗，只看排序分數: {e}")
+        return None, None, None
+
+
+def start_watcher(adb, screen):
+    import inputwatch
+    w = inputwatch.make_watcher(adb, (screen.shape[1], screen.shape[0]))
+    w.device = adb
+    if w.ok:
+        print("[rec ] 開始記錄你點了哪裡（只紀錄模式：用來知道你選了哪張卡）")
+    else:
+        print(f"[warn] 讀不到你的點擊，手動選卡只能記出了哪些卡: {w.error}")
+    return w
+
+
+def resolve_manual(p, watcher, rs):
+    """選卡畫面關掉後：最後一下落在哪張卡上 = 使用者選的那張"""
+    cards, i = p["cards"], None
+    taps = watcher.since(p["t"]) if watcher is not None else []
+    for t, x, y in reversed(taps):
+        for j, c in enumerate(cards):
+            x0, y0, x1, y1 = c["rect"]
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                i = j
+                break
+        if i is not None:
+            break
+    by = "manual" if i is not None else ("manual_reroll" if p.get("reroll") else "manual_unknown")
+    if i is not None:
+        lab = rs.tree.nodes[cards[i]["node"]].name if cards[i].get("node") else cards[i]["name"]
+        print(f"[rec ] 你選了第 {i + 1} 張：{lab}")
+    elif not p.get("reroll"):
+        print("[rec ] 沒看到你點哪張（可能點太快或點在卡片外）")
+    if rs is not None:
+        rs.on_pick(cards, i, by, "manual", p.get("before"))
+
+
 # ---------- 主程式 ----------
 def run(cfg, adv_flag=False):
     adb = make_device(cfg)
@@ -675,7 +816,12 @@ def run(cfg, adv_flag=False):
     last_kind, seen, handled = None, 0, False
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
+    tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
     slot_seen, cd_streak, last_ult_t = False, 0, 0.0  # 指定的那格這場看過亮著（有技能）、連續幾張變灰
+    rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
+    watcher, pending = None, None  # 只紀錄模式：看使用者點了哪張；pending = 還沒確定選哪張的那組卡
+    lobby = {}                     # 最近一次讀到的大廳資訊
+    lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     while True:
         try:  # 設定檔有變（例如用選擇器存了新順序）就自動重新載入
@@ -691,6 +837,8 @@ def run(cfg, adv_flag=False):
                     except (Exception, SystemExit) as e:
                         print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的: {e}")
                 auto_pick = cfg.get("auto_pick", True)
+                if rs is not None:
+                    rs.cfg = cfg
                 print(f"[cfg ] 已套用新設定，優先順序: {cfg['priority']}，不要: {cfg.get('avoid', [])}")
         except Exception as e:
             print(f"[warn] 讀取設定失敗: {e}")
@@ -715,10 +863,58 @@ def run(cfg, adv_flag=False):
         kind = res["kind"]
         if kind != last_kind:
             seen, handled = 0, False
+
+        # ---------- 這一場的狀態：開始/結束、技能欄 ----------
+        if rs is not None:
+            if kind in ("result", "fail", "lobby"):
+                rs.end(kind, res.get("stars"))
+            elif shown_battle and battle and (not rs.active or rs.outcome and time.time() - rs.outcome_t > 60):
+                rs.begin()
+            if kind is None and battle and res.get("slots"):
+                rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2))
+        # ---------- 關卡資訊：大廳（關卡、屬性加成、主角）、「?」畫面（出現的妖魔）----------
+        if det.stage is not None and kind == "lobby" and time.time() - lobby_t > 10:
+            lobby_t = time.time()
+            try:
+                lobby = det.stage.read_lobby(res["s"])
+                print(f"[stage] 大廳：第 {lobby['stage']} 關，{lobby['buff_element'] or '?'}遁加成，"
+                      f"配裝「{lobby['loadout']}」，主角 {lobby['char']}{'（新）' if lobby['char_new'] else ''}")
+                if rs is not None:
+                    rs.set_lobby(lobby)
+            except Exception as e:
+                print(f"[warn] 讀大廳資訊失敗: {e}")
+        if det.stage is not None and kind == "stage_info" and not handled:
+            handled = True
+            try:
+                info = det.stage.read_info(res["s"])
+                info_tries[info["stage"]] = 99  # 這關讀過了
+                mons = "、".join(m["id"] + ("(BOSS)" if m["boss"] else "") for m in info["monsters"])
+                print(f"[stage] 第 {info['stage']} 關妖魔：{mons}；{info['mult_raw']}")
+                read_boss_traits(adb, det, info)
+                for m in info["monsters"]:
+                    m["traits"] = det.stage.traits(m["id"])
+                if rs is not None:
+                    rs.set_info(info)
+            except Exception as e:
+                print(f"[warn] 讀關卡資訊失敗: {e}")
+            if time.time() - info_tap_t < 15:  # 是程式點開的：讀完就關掉，回大廳後再進關
+                time.sleep(0.3)
+                adb.tap(*res["tap"])
+                last_kind = kind  # 沒走到迴圈下面的 last_kind，不設的話下一張同一畫面會再讀一次
+                time.sleep(cfg.get("after_tap_delay", 0.8))
+                continue
+
+        if pending is not None and kind != "cards" and time.time() - last_cards_t > 1.0:
+            resolve_manual(pending, watcher, rs)  # 只紀錄模式：選卡畫面關掉了，看使用者點了哪張
+            pending = None
         if kind != "cards":
             prev_sig = None  # 判斷卡片「停住了沒」只比同一個選卡畫面裡的前後兩張
-        elif last_kind != "cards":
-            cards_since = time.time()
+            if time.time() - last_cards_t > 2:  # 點完卡片中間會有幾張認不出選卡畫面，別因此歸零
+                tap_key, tap_n = None, 0
+        else:
+            last_cards_t = time.time()
+            if last_kind != "cards":
+                cards_since = time.time()
         seen += 1
         last_kind = kind
 
@@ -778,7 +974,20 @@ def run(cfg, adv_flag=False):
             elif now - last_battle_t > timeout:
                 halt(f"超過 {timeout} 秒不在戰鬥畫面也沒看到 3 星結算（可能失敗或卡住），已停止自動通關")
         elif advance and phase in ("idle", "to_lobby", "entering"):
-            if kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
+            want_info = (det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
+                         and info_tries.get(lobby.get("stage"), 0) < 2 and now - info_tap_t > 5)
+            # 點了「?」還沒看到關卡資訊畫面（動畫中）：先別按進入關門
+            info_wait = now - info_tap_t < 5 and info_tries.get(lobby.get("stage"), 0) < 99
+            if kind == "lobby" and info_wait:
+                pass
+            elif kind == "lobby" and stable and want_info:
+                print("[auto] 關卡大廳 → 先看關卡資訊（?）")
+                info_tries[lobby.get("stage")] = info_tries.get(lobby.get("stage"), 0) + 1
+                import stageinfo
+                adb.tap(*stageinfo.tap_point(screen, stageinfo.Q_BTN))
+                tapped = True
+                info_tap_t = last_tap_t = now
+            elif kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
                 print("[auto] 關卡大廳 → 進入關門")
                 adb.tap(*res["tap"]); tapped = True
                 if phase != "entering":
@@ -800,6 +1009,12 @@ def run(cfg, adv_flag=False):
             time.sleep(cfg.get("after_tap_delay", 0.8))
             continue
 
+        rerolled = kind == "cards" and handled and pending is not None and \
+            all(c["name"] != "?" for c in res["cards"]) and tuple(c["name"] for c in res["cards"]) != pending["key"]
+        if rerolled:
+            pending["reroll"] = True  # 只紀錄模式：使用者按了重新抽出，換了一組卡
+            resolve_manual(pending, watcher, rs)
+            pending, handled = None, False
         if kind == "cards" and seen >= cfg.get("stable_frames", 2) and not handled:  # 連續兩張都看到才動作，避免卡片動畫還沒播完
             cards = res["cards"]
             # 卡片是一張張滑進來的，滑到一半時圖示和文字位置會偏掉。
@@ -817,6 +1032,11 @@ def run(cfg, adv_flag=False):
             # 停住的兩張 diff 約 0.25；卡片差 4 像素就約 3.4
             settled = diff < cfg.get("settle_diff", 3) or now_t - cards_since >= 3  # 一直沒停住也別卡死
             confirm_more = not settled
+            if confirm_more and isinstance(adb, Window):
+                # 視窗模式一張截圖只要 0.04 秒，第一張認得就點時卡片常常還在滑進來，遊戲不吃
+                # （2026-12-03 一場 35 次選卡有 15 次要 1 秒後重點）。等卡片停住再點，只多約 0.3 秒
+                time.sleep(cfg.get("interval", 0.05))
+                continue
             if confirm_more and any(c["name"] == "?" for c in cards):
                 time.sleep(cfg.get("interval", 0.05))
                 continue
@@ -860,20 +1080,40 @@ def run(cfg, adv_flag=False):
                     except Exception as e:
                         print(f"[warn] 卡片存檔失敗: {e}")
 
+            if rs is not None:  # 卡片 → 技能樹節點；出了某系列的升級卡 = 已經有那個系列
+                for c in cards:
+                    c["node"] = rs.node_of(c)
+                rs.on_offer(cards)
+            before = rs.snapshot() if rs is not None and rs.active else None
+
             if not auto_pick:
                 record()
                 labels = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
                 print(f"[rec ] {labels}")
                 log_pick(run_id, cards, None, "manual")
                 handled = True
+                if rs is not None and rs.active:
+                    for c in cards:
+                        c["node"] = c.get("node") or rs.node_of(c)
+                    if watcher is None or watcher.device is not adb:
+                        watcher = start_watcher(adb, screen)
+                    pending = {"cards": cards, "t": cards_since - 0.5, "before": before,
+                               "key": tuple(c["name"] for c in cards)}
                 continue
-            i, vals = choose_by_score(cards, cfg, det.db)  # 1. 選擇器算出的卡片分數
+            i = None
+            context = br is not None and rs is not None and rs.active and rs.state.families
+            if context and cfg.get("pick_mode", "context") == "context":  # 1. 依局面（技能樹＋這場狀態＋你的排序分數）
+                br.refresh(cfg)
+                i, out = br.choose(cards, rs.state, rs.start, rs.stage)
+                how, msg = "context", "依局面 " + brainmod.explain(out) + " →"
+            if i is None:  # 2. 選擇器算出的卡片分數
+                i, vals = choose_by_score(cards, cfg, det.db)
+                how, msg = "score", "分數 " + ", ".join(f"{v}({h})" for v, h in vals) + " →"
             if i is not None:
-                how = "score"
-                msg = "分數 " + ", ".join(f"{v}({h})" for v, h in vals) + " →"
-            elif (i := choose(cards, cfg["priority"])) is not None:  # 2. 系列優先順序
+                pass
+            elif (i := choose(cards, cfg["priority"])) is not None:  # 3. 系列優先順序
                 how, msg = "priority", "→"
-            else:  # 3. 都沒有：避開「不要」的技能，照 fallback 位置選
+            else:  # 4. 都沒有：避開「不要」的技能，照 fallback 位置選
                 avoid = set(cfg.get("avoid", []))
                 ok = [j for j, c in enumerate(cards) if c["name"] not in avoid]
                 if ok:
@@ -882,6 +1122,18 @@ def run(cfg, adv_flag=False):
                 else:
                     fb, i = "全部都是不要，選最左邊", 0
                 how, msg = "fallback", f"→ 沒有分數也不在優先清單（{fb}），"
+            key = tuple(c["name"] for c in cards)
+            tap_key, tap_n = key, (tap_n + 1 if key == tap_key else 1)
+            max_tries = cfg.get("card_max_tries", 3)
+            if tap_n > max_tries:
+                # 2026-12-03 Google Play 版整場點擊都跑到左上角，同一組卡狂點 18 次。點不到就別再點，通知使用者
+                if tap_n == max_tries + 1:
+                    info = adb.diag() if hasattr(adb, "diag") else ""
+                    print(f"[warn] 同一組卡點了 {max_tries} 次都沒選到，點擊可能沒作用，先停手 {info}")
+                    notify("忍者喵喵：點擊沒作用",
+                           "同一組技能卡點了好幾次都沒選到。請手動點一下遊戲視窗或自己選這張卡，之後會自動接手")
+                time.sleep(0.5)
+                continue
             t_tap = time.time()
             # 點兩下，避免載入時間不固定第一下沒吃到。但 Google Play 遊戲 0.15 秒內連點兩下
             # 會讓卡片一直選不到（2026-12-02 同一組卡重選十幾次），只點一下、沒吃到就靠下一輪再點
@@ -894,6 +1146,10 @@ def run(cfg, adv_flag=False):
             names = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
             print(f"[pick] {names} {msg} 選 {cards[i]['name']}[{cards[i].get('id', '')}]")
             log_pick(run_id, cards, i, how)
+            if rs is not None and tap_n == 1:  # 同一組卡重點（上一下沒吃到）不要重複算進這場的狀態
+                for c in cards:
+                    c["node"] = c.get("node") or rs.node_of(c)  # 新卡點完才有 id
+                rs.on_pick(cards, i, "auto", how, before)
             seen = 0
             time.sleep(max(0.0, cfg.get("after_tap_delay", 0.8) - (time.time() - t_tap)))
             continue
@@ -912,7 +1168,7 @@ def run(cfg, adv_flag=False):
             cd_streak = 0
             if kind in ("lobby", "result"):
                 slot_seen = False  # 換一場，要重新確認那格有技能
-        elif slots:
+        elif slots and cfg.get("auto_ult", True):
             th = cfg.get("ult_cd_th", 0.3)
             n = min(max(int(cfg.get("ult_slot", 2)), 1), len(slots))
             gray = slots[n - 1][2]
@@ -964,17 +1220,129 @@ def test(cfg, path):
             print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
 
 
+def read_boss_traits(dev, det, info):
+    """「?」畫面上還沒讀過特性的 Boss：點頭像 → 說明框邊讀邊往上捲到底 → 按確認回到「?」畫面。
+    每隻 Boss 只讀一次（存在 monsters/index.json），之後直接用"""
+    import stageinfo as S
+    import tree as treemod
+    t = treemod.load()
+    cats = t.categories if t else []
+    for m in info["monsters"]:
+        if not m["boss"] or det.stage.traits(m["id"]) is not None:
+            continue
+        raw = dev.screencap()
+        if not det.stage.is_info(S.scaled(raw)):
+            print("[warn] 關卡資訊（?）已經關掉了，Boss 特性下次再讀")
+            return
+        print(f"[stage] 第一次見到 Boss {m['id']}：點頭像讀它的免疫/弱點（只讀這一次）")
+        dev.tap(*S.tap_point(raw, (m["x"], S.MONSTER_Y)))
+        time.sleep(1.0)
+        pages, name, last = [], "", None
+        for i in range(6):  # 說明框可能要捲好幾次；捲不動（內容一樣）就是到底了
+            raw = dev.screencap()
+            s = S.scaled(raw)
+            if not det.stage.is_detail(s):
+                break
+            if i == 0:
+                name = det.stage.detail_name(s)
+            lines = det.stage.detail_lines(s)
+            key = tuple(lines[-1]) if lines else ()
+            if key == last:
+                break
+            last = key
+            pages += lines
+            (x0, y0), (x1, y1) = (S.tap_point(raw, p) for p in S.DETAIL_SWIPE)
+            dev.swipe(x0, y0, x1, y1, 0.6)
+            time.sleep(0.8)
+        if pages:
+            tr = S.parse_traits(pages, cats)
+            det.stage.save_traits(m["id"], name, tr, ["".join(p) for p in pages])
+            print(f"[stage] Boss {m['id']} {name}：{S.describe_traits(tr)}")
+        else:
+            print(f"[warn] Boss {m['id']} 的詳細畫面沒有出來，下次再讀")
+        raw = dev.screencap()
+        if det.stage.is_detail(S.scaled(raw)):
+            dev.tap(*S.tap_point(raw, S.DETAIL_CONFIRM))
+            time.sleep(0.8)
+
+
+def read_skill_levels(cfg):
+    """貓莊園→忍術 頁面：每格的技能圖示 + Lv，合併進 config.json 的 skill_levels（只改這個欄位）"""
+    import os
+    import skilllevels
+    import tree as treemod
+    t = treemod.load()
+    try:
+        screen = make_device(cfg).screencap()
+    except Exception as e:
+        print(f"[lvl ] 截圖失敗：{e}")
+        return
+    rows, bad = skilllevels.read_levels(screen, load_library(), identify)
+    got = {}
+    for name, lv, sim in rows:
+        cat = t.category_of(name) if t else name
+        if lv is None or not cat or sim < 0.3:
+            continue
+        got[cat] = lv
+    for b in bad:
+        print(f"[warn] {b}")
+    if not got:
+        print("[lvl ] 畫面上沒有讀到忍術等級：請在遊戲打開 貓莊園 → 忍術 再按一次")
+        return
+    c = load_config()
+    lv = dict(c.get("skill_levels") or {})
+    lv.update(got)
+    c["skill_levels"] = lv
+    tmp = ROOT / "config.json.tmp"
+    tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, ROOT / "config.json")
+    print("[lvl ] 讀到 " + "、".join(f"{k} Lv.{v}" for k, v in got.items()))
+    if t:
+        miss = [k for k in t.categories if k not in lv]
+        print(f"[lvl ] 還沒讀到：{'、'.join(miss)}（捲下去再讀一次）" if miss else "[lvl ] 全部技能的等級都有了")
+
+
+def train_brain(cfg):
+    import brain as brainmod
+    import cards as cardmod
+    import runstate
+    import tree as treemod
+    t = treemod.load()
+    if t is None:
+        print("[train] 沒有技能樹資料（第一次要連網下載），按一次「開始」讓它自動下載後再試")
+        return
+    br = brainmod.Brain(t, cfg, cardmod.CardDB())
+    w, by_char, report = brainmod.train(br, runstate.DECISIONS, cfg)
+    for line in report.splitlines():
+        print("[train] " + line)
+    if w is None:
+        return
+    import os
+    c = load_config()  # 只改這兩個欄位、重讀再寫（選擇器/面板可能剛寫過）
+    c["brain_weights"], c["brain_weights_by_char"] = w, by_char
+    tmp = ROOT / "config.json.tmp"
+    tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, ROOT / "config.json")
+    print("[train] 已套用：之後自動選卡會照你的選法（執行中的也會馬上換）")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--shot", action="store_true", help="存一張目前畫面")
     ap.add_argument("--test", metavar="IMG", help="用截圖測試辨識")
     ap.add_argument("--stats", action="store_true", help="統計 logs/picks.csv 的技能出現次數")
+    ap.add_argument("--levels", action="store_true", help="讀目前畫面（貓莊園→忍術）每個技能的等級，存到 skill_levels")
+    ap.add_argument("--train", action="store_true", help="用你自己選卡（只紀錄模式）的紀錄微調依局面選卡的權重")
     ap.add_argument("--advance", action="store_true",
                     help="自動通關：3 星就繼續下一關，沒 3 星就通知並停手（也可在 config.json 設 auto_advance）")
     a = ap.parse_args()
     cfg = load_config()
-    if a.stats:
+    if a.levels:
+        read_skill_levels(cfg)
+    elif a.train:
+        train_brain(cfg)
+    elif a.stats:
         stats()
     elif a.test:
         test(cfg, a.test)

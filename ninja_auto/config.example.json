@@ -21,6 +21,7 @@
   "card_taps": 2,
   "card_tap_gap": 0.15,
   "auto_advance": false,
+  "read_stage_info": true,
   "advance_timeout": 90,
   "result_wait": 5,
   "result_check": 2,
@@ -31,5 +32,9 @@
   "ult_streak": 2,
   "ult_ring": 0.25,
   "ult_cooldown": 5,
+  "track_state": true,
+  "pick_mode": "context",
+  "skill_levels": {},
+  "max_trees": 5,
   "card_scores": {}
 }
