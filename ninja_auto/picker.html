@@ -274,6 +274,13 @@ function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("on");
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2400);
 }
+/* 讓選擇器知道這個分頁還開著；分頁都關了它會自己結束 */
+const TAB = Math.random().toString(36).slice(2);
+const ping = () => fetch(`/api/ping?tab=${TAB}`).catch(() => {});
+ping(); setInterval(ping, 20000);
+addEventListener("pageshow", e => { if (e.persisted) ping(); });
+addEventListener("pagehide", () => navigator.sendBeacon(`/api/bye?tab=${TAB}`));
+
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   return r.json();

@@ -2,12 +2,13 @@
 技能卡偏好選擇器：用實際出現過的技能卡（完整名稱/等級/效果）出「2 選 1」或「3 選 1」，
 你選完後自動算出每張卡的分數，按「套用」寫進 config.json 給 auto_skill.py 使用。
 
-用法: python picker.py   （會自動開瀏覽器，關掉這個視窗就結束）
+用法: python picker.py   （會自動開瀏覽器，網頁都關掉後幾秒自己結束）
 """
 import csv
 import json
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +51,47 @@ def state():
                                   "applied": bool(applied) and applied == {i["id"]: round(i["rating"], 1) for i in items if i["n"] > 0}}
 
 
+class Tabs:
+    """
+    記錄開著的分頁，全部關掉就結束程式。面板用無視窗方式開選擇器，沒有「關掉視窗就結束」可用，
+    以前關了網頁程式還一直在背景跑（佔著 8765 埠），要等關面板才停。
+    - 每個分頁定時 /api/ping；關分頁（pagehide）送 /api/bye。最後一個分頁說 bye 後幾秒內沒有新分頁 → 結束
+      （重新整理會先 bye 再 ping，所以要等一下）。
+    - 瀏覽器整個被關掉或當掉、bye 沒送出去：背景分頁的計時器最慢約 1 分鐘一次，所以超過 STALE 秒沒 ping 才算關了。
+    """
+    GRACE, STALE = 5, 150
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seen = {}  # 分頁 id → 最後一次 ping 的時間
+        self.start = self.empty_since = time.time()
+
+    def ping(self, tab):
+        with self.lock:
+            self.seen[tab] = time.time()
+
+    def bye(self, tab):
+        with self.lock:
+            self.seen.pop(tab, None)
+            if not self.seen:
+                self.empty_since = time.time()
+
+    def should_exit(self):
+        now = time.time()
+        with self.lock:
+            for t in [t for t, v in self.seen.items() if now - v > self.STALE]:
+                del self.seen[t]
+                self.empty_since = now - self.GRACE  # 很久沒消息 = 早就關了，不用再等
+            if self.seen:
+                return False
+            # 還沒有任何分頁連上（剛啟動、瀏覽器還在開）時多等一下
+            wait = self.STALE if self.empty_since == self.start else self.GRACE
+            return now - self.empty_since > wait
+
+
+TABS = Tabs()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -72,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(u.path)
         if path == "/":
             return self._send(200, (ROOT / "picker.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/ping":
+            TABS.ping(parse_qs(u.query).get("tab", [""])[0])
+            return self._send(200, {"ok": True})
         if path == "/api/state":
             return self._send(200, state()[3])
         if path == "/api/question":
@@ -96,6 +141,10 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"", "text/plain")
 
     def do_POST(self):
+        u = urlparse(self.path)
+        if u.path == "/api/bye":  # navigator.sendBeacon，關分頁時送
+            TABS.bye(parse_qs(u.query).get("tab", [""])[0])
+            return self._send(200, {"ok": True})
         b = self._body()
         if self.path == "/api/answer":
             prefs.add(b["options"], b.get("chosen"))
@@ -143,13 +192,22 @@ def main():
         webbrowser.open(url)
         return
     url = f"http://127.0.0.1:{port}/"
-    print(f"選擇器已開啟: {url}  （關掉這個視窗就結束）")
+    print(f"選擇器已開啟: {url}  （關掉網頁就結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    def watch():
+        while not TABS.should_exit():
+            time.sleep(1)
+        print("[exit] 網頁都關了，選擇器結束")
+        srv.shutdown()
+
+    threading.Thread(target=watch, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    srv.server_close()
 
 
 if __name__ == "__main__":
