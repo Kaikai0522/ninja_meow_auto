@@ -1,5 +1,5 @@
 """
-忍者喵喵 自動選技能 / 自動按轉盤確認（雷電模擬器 + ADB）
+忍者喵喵 自動選技能 / 自動按轉盤確認（雷電模擬器 + ADB，或 Google Play 遊戲電腦版視窗）
 
 用法:
     python auto_skill.py                 # 開始自動執行（Ctrl+C 停止）
@@ -10,7 +10,7 @@
 config.json 的 "auto_pick": false → 只紀錄技能、不幫你點（蒐集資料用）；轉盤確認照樣自動按
 
 技能辨識靠 skills/ 資料夾裡的圖示：
-    skills/電磁雲.png  → 技能名稱就是檔名（可放多張: 電磁雲_2.png，底線後面會被忽略）
+    skills/閃電雲.png  → 技能名稱就是檔名（可放多張: 閃電雲_2.png，底線後面會被忽略）
     沒見過的圖示會自動存到 skills/_unknown/，把它改名成技能名稱再移到 skills/ 即可。
 優先順序寫在 config.json 的 "priority"。
 """
@@ -101,6 +101,160 @@ class Adb:
 
     def tap(self, x, y):
         self._run("shell", "input", "tap", str(int(x)), str(int(y)))
+
+
+class Window:
+    """
+    Google Play 遊戲電腦版（沒有 ADB）：
+    - 截圖：PrintWindow 擷取遊戲子視窗 CROSVM_*（只有遊戲畫面，不含 Google Play 的標題列/側欄），
+      視窗被其他視窗蓋住也抓得到，最小化就抓不到。抓到的是遊戲內部繪圖面（比視窗大），見 _probe。
+    - 點擊：PostMessage 把滑鼠訊息直接送給 CROSVM_* 子視窗，不搶前景、不動游標，被蓋住也點得到。
+    """
+
+    def __init__(self, title):
+        import ctypes
+        from ctypes import wintypes as W
+        try:  # 要拿實體像素座標，不然有開顯示縮放時座標會偏掉
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
+        self.c, self.W = ctypes, W
+        self.u, self.g = ctypes.windll.user32, ctypes.windll.gdi32
+        self.title = title
+        self.top = self.game = None
+        self.surf, self.surf_client, self.surf_t = None, None, 0.0  # 遊戲繪圖面大小（見 _probe）
+
+    def _find(self):
+        c, W, u = self.c, self.W, self.u
+        tops = []
+
+        @c.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def each_top(h, _):
+            n = u.GetWindowTextLengthW(h)
+            if n and u.IsWindowVisible(h):
+                b = c.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                if self.title in b.value:
+                    tops.append(h)
+            return True
+
+        u.EnumWindows(each_top, 0)
+        for top in tops:
+            kids = []
+
+            @c.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+            def each_kid(h, _):
+                b = c.create_unicode_buffer(64)
+                u.GetClassNameW(h, b, 64)
+                if b.value.startswith("CROSVM"):
+                    r = W.RECT()
+                    u.GetClientRect(h, c.byref(r))
+                    kids.append((r.right * r.bottom, h))
+                return True
+
+            u.EnumChildWindows(top, each_kid, 0)
+            if kids:
+                self.top, self.game = top, max(kids)[1]
+                print(f"[win ] 找到遊戲視窗（標題含「{self.title}」）")
+                return
+        raise RuntimeError(f"找不到 Google Play 遊戲的視窗（標題含「{self.title}」）。遊戲開了嗎？")
+
+    def _hwnd(self):
+        if self.game is None or not self.u.IsWindow(self.game):
+            self.top = self.game = self.surf = None
+            self._find()
+        return self.game
+
+    def _client(self):
+        r = self.W.RECT()
+        self.u.GetClientRect(self.game, self.c.byref(r))
+        return r.right, r.bottom
+
+    def _grab(self, w, hh):
+        c, u, g, h = self.c, self.u, self.g, self.game
+        hdc = u.GetDC(h)
+        mdc = g.CreateCompatibleDC(hdc)
+        bmp = g.CreateCompatibleBitmap(hdc, w, hh)
+        try:
+            g.SelectObject(mdc, bmp)
+            if not u.PrintWindow(h, mdc, 2):  # 2 = PW_RENDERFULLCONTENT，硬體加速的畫面要這個才抓得到
+                raise RuntimeError("PrintWindow 擷取失敗")
+            buf = c.create_string_buffer(w * hh * 4)
+            g.GetBitmapBits(bmp, len(buf), buf)
+        finally:
+            g.DeleteObject(bmp)
+            g.DeleteDC(mdc)
+            u.ReleaseDC(h, hdc)
+        return np.frombuffer(buf, np.uint8).reshape(hh, w, 4)[..., :3]
+
+    def _probe(self, cw, ch):
+        """
+        PrintWindow 給的是遊戲內部的繪圖面，不會縮放成視窗大小（2026-12-02 實測：視窗 1344×2389，
+        繪圖面 2011×3579）。畫布只開視窗大小的話只會抓到左上角。所以先用 2.5 倍大的畫布抓一張，
+        看有內容的範圍有多大，之後就用那個大小抓。
+        """
+        img = self._grab(int(cw * 2.5), int(ch * 2.5))
+        ys, xs = np.nonzero(img.max(2) > 0)
+        if len(xs) == 0:
+            return None
+        sw, sh = int(xs.max()) + 1, int(ys.max()) + 1
+        if abs(sw / sh - cw / ch) > 0.03 * cw / ch:  # 邊緣剛好是黑的（淡入淡出）就量不準，下次再量
+            return None
+        return sw, sh
+
+    def screencap(self):
+        self._hwnd()
+        if self.u.IsIconic(self.top):
+            raise RuntimeError("遊戲視窗被最小化了：最小化時抓不到畫面（被其他視窗蓋住沒關係）")
+        cw, ch = self._client()
+        if cw < 100 or ch < 100:
+            raise RuntimeError("遊戲視窗太小")
+        now = time.time()
+        if self.surf is None or self.surf_client != (cw, ch) or now - self.surf_t > 30:
+            surf = self._probe(cw, ch)
+            if surf is None and (self.surf is None or self.surf_client != (cw, ch)):
+                raise RuntimeError("量不到遊戲畫面大小（畫面全黑或正在轉場），稍後再試")
+            if surf is not None:
+                if surf != self.surf:
+                    print(f"[win ] 遊戲視窗 {cw}×{ch}，畫面實際大小 {surf[0]}×{surf[1]}")
+                self.surf = surf
+            self.surf_client, self.surf_t = (cw, ch), now
+        img = self._grab(*self.surf).copy()
+        if img.max() < 8:
+            raise RuntimeError("擷取到全黑畫面（遊戲還在載入，或視窗被最小化）")
+        return img
+
+    def tap(self, x, y):
+        u, h = self.u, self._hwnd()
+        cw, ch = self._client()
+        if self.surf:  # (x, y) 是截圖（繪圖面）座標，換回視窗座標
+            x, y = x * cw / self.surf[0], y * ch / self.surf[1]
+        x, y = min(max(int(x), 0), cw - 1), min(max(int(y), 0), ch - 1)
+        # 要送給 CROSVM_1（送給裡面的 subWin 沒反應）。遊戲被別的視窗蓋住後，點擊會跑到左上角
+        # （使用者點一下遊戲視窗就恢復），所以先送一組「視窗被點擊啟用」的訊息，不會真的拉到最前面。
+        u.PostMessageW(self.top, 0x001C, 1, 0)   # WM_ACTIVATEAPP
+        u.PostMessageW(self.top, 0x0086, 1, 0)   # WM_NCACTIVATE
+        u.PostMessageW(self.top, 0x0006, 2, 0)   # WM_ACTIVATE（WA_CLICKACTIVE）
+        u.PostMessageW(h, 0x0007, 0, 0)          # WM_SETFOCUS
+        time.sleep(0.08)
+        lp = (y << 16) | x
+        u.PostMessageW(h, 0x0200, 0, lp)  # WM_MOUSEMOVE
+        time.sleep(0.03)
+        u.PostMessageW(h, 0x0201, 1, lp)  # WM_LBUTTONDOWN（MK_LBUTTON）
+        time.sleep(0.06)
+        u.PostMessageW(h, 0x0202, 0, lp)  # WM_LBUTTONUP
+
+
+def make_device(cfg):
+    """config.json 的 "device"：adb（雷電模擬器）/ window（Google Play 遊戲電腦版）"""
+    if cfg.get("device", "adb") == "window":
+        print("[init] 截圖/點擊方式：Google Play 遊戲視窗（背景截圖 + 背景點擊）")
+        return Window(cfg.get("win_title") or "忍者喵喵")
+    print("[init] 截圖/點擊方式：ADB（雷電模擬器）")
+    return Adb(cfg["adb"], cfg.get("serial"))
+
+
+DEVICE_KEYS = ("device", "adb", "serial", "win_title")
 
 
 # ---------- 辨識 ----------
@@ -362,6 +516,12 @@ class Detector:
         self.hub_mask = np.zeros(self.hub.shape[:2], np.uint8)
         cv2.circle(self.hub_mask, (r, r), r - 2, 255, -1)
         cv2.circle(self.hub_mask, (r, r), r - 37, 0, -1)
+        # 「任務失敗」標題：比灰階 + 筆畫遮罩。失敗時常疊一個「成長的TIP」視窗把整個畫面壓暗，
+        # 確認鈕變暗認不出、暫停鈕又還在，以前會被當成戰鬥一直卡著。正規化相關不受明暗影響。
+        f = cv2.resize(imread(TPL_DIR / "fail_title.png"), None, fx=FAST, fy=FAST, interpolation=cv2.INTER_AREA)
+        self.fail = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+        _, m = cv2.threshold(self.fail, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        self.fail_mask = cv2.dilate(m, np.ones((5, 5), np.uint8))
         self.lib = load_library()
         try:
             import cards as cardmod
@@ -406,7 +566,13 @@ class Detector:
                 # 轉盤只會出現在戰鬥中：認出轉盤本身就代表在戰鬥，不必再過暫停鈕那道門檻
                 return {"kind": "wheel", "battle": True, "tap": (WHEEL_SKIP_TAP[0] / k, WHEEL_SKIP_TAP[1] / k)}
 
-        # 2. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
+        # 2. 任務失敗（標題「任務失敗...」，2026-12-02 樣本 1.0、其他畫面 ≤ 0.2）
+        g = cv2.cvtColor(small[int(ssh * .03):int(ssh * .2)], cv2.COLOR_BGR2GRAY)
+        r = cv2.matchTemplate(g, self.fail, cv2.TM_CCOEFF_NORMED, mask=self.fail_mask)
+        if float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max()) >= 0.6:
+            return {"kind": "fail", "battle": False, "battle_info": "任務失敗"}
+
+        # 3. 關卡大廳（「進入關門」樣板）/ 結算畫面（底部大顆橘色「確認」，且不是轉盤、不是大廳）
         btn = orange_button(s)
         if btn is not None:
             tap = (btn[0] / k, btn[1] / k)
@@ -491,7 +657,7 @@ def choose(cards, priority):
 
 # ---------- 主程式 ----------
 def run(cfg, adv_flag=False):
-    adb = Adb(cfg["adb"], cfg.get("serial"))
+    adb = make_device(cfg)
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
     from concurrent.futures import ThreadPoolExecutor
@@ -505,7 +671,7 @@ def run(cfg, adv_flag=False):
     print(f"[init] 模式: {'自動選技能' if auto_pick else '只紀錄，不點技能（你自己選）'}，按 Ctrl+C 停止")
     last_kind, seen, handled = None, 0, False
     shown_battle, flip = None, 0
-    prev_sig = None
+    prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
     slot_seen, cd_streak, last_ult_t = False, 0, 0.0  # 指定的那格這場看過亮著（有技能）、連續幾張變灰
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     while True:
@@ -514,8 +680,13 @@ def run(cfg, adv_flag=False):
             if m != cfg_mtime:
                 cfg_mtime = m
                 time.sleep(0.2)
-                cfg = load_config()
+                old, cfg = cfg, load_config()
                 det.cfg = cfg
+                if any(old.get(k) != cfg.get(k) for k in DEVICE_KEYS):  # 面板切換了截圖/點擊方式
+                    try:
+                        adb = make_device(cfg)
+                    except (Exception, SystemExit) as e:
+                        print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的: {e}")
                 auto_pick = cfg.get("auto_pick", True)
                 print(f"[cfg ] 已套用新設定，優先順序: {cfg['priority']}，不要: {cfg.get('avoid', [])}")
         except Exception as e:
@@ -543,6 +714,8 @@ def run(cfg, adv_flag=False):
             seen, handled = 0, False
         if kind != "cards":
             prev_sig = None  # 判斷卡片「停住了沒」只比同一個選卡畫面裡的前後兩張
+        elif last_kind != "cards":
+            cards_since = time.time()
         seen += 1
         last_kind = kind
 
@@ -594,6 +767,9 @@ def run(cfg, adv_flag=False):
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
                     halt(f"這場只拿到 {min(recent)} 星（或任務失敗），已停止自動通關")
+            elif kind == "fail" and stable:
+                save_result(0)
+                halt("任務失敗，已停止自動通關")
             elif kind == "lobby" and stable:
                 halt("戰鬥結束後直接回到大廳、沒看到 3 星結算，已停止自動通關")
             elif now - last_battle_t > timeout:
@@ -628,10 +804,15 @@ def run(cfg, adv_flag=False):
             # 慢速路徑：有沒見過的圖示/新卡 → 要等前後兩張截圖的卡片幾乎一樣（停住了）才存，免得存到動畫中的半成品。
             sig = np.hstack([cv2.resize(cv2.cvtColor(c["card"], cv2.COLOR_BGR2GRAY), (32, 72),
                                         interpolation=cv2.INTER_AREA) for c in cards]).astype(np.float32)
-            diff = float(np.abs(sig - prev_sig).mean()) if prev_sig is not None and prev_sig.shape == sig.shape else 999
-            prev_sig = sig
+            # 比的是至少 0.25 秒前的那張：視窗模式一張只要 0.04 秒，相鄰兩張太接近，滑動中的卡也會像停住
+            now_t = time.time()
+            diff = 999
+            if prev_sig is not None and prev_sig.shape == sig.shape and now_t - prev_sig_t >= 0.25:
+                diff = float(np.abs(sig - prev_sig).mean())
+            if prev_sig is None or prev_sig.shape != sig.shape or now_t - prev_sig_t >= 0.25:
+                prev_sig, prev_sig_t = sig, now_t
             # 停住的兩張 diff 約 0.25；卡片差 4 像素就約 3.4
-            settled = diff < cfg.get("settle_diff", 3) or seen >= 6  # 一直沒停住也別卡死
+            settled = diff < cfg.get("settle_diff", 3) or now_t - cards_since >= 3  # 一直沒停住也別卡死
             confirm_more = not settled
             if confirm_more and any(c["name"] == "?" for c in cards):
                 time.sleep(cfg.get("interval", 0.05))
@@ -695,7 +876,10 @@ def run(cfg, adv_flag=False):
                     fb, i = "全部都是不要，選最左邊", 0
                 how, msg = "fallback", f"→ 沒有分數也不在優先清單（{fb}），"
             t_tap = time.time()
-            for n in range(cfg.get("card_taps", 2)):  # 點兩下，避免載入時間不固定第一下沒吃到
+            # 點兩下，避免載入時間不固定第一下沒吃到。但 Google Play 遊戲 0.15 秒內連點兩下
+            # 會讓卡片一直選不到（2026-12-02 同一組卡重選十幾次），只點一下、沒吃到就靠下一輪再點
+            taps = 1 if isinstance(adb, Window) else cfg.get("card_taps", 2)
+            for n in range(taps):
                 if n:
                     time.sleep(cfg.get("card_tap_gap", 0.15))
                 adb.tap(*cards[i]["tap"])
@@ -790,7 +974,7 @@ def main():
     elif a.shot:
         SHOT_DIR.mkdir(exist_ok=True)
         p = SHOT_DIR / f"shot_{time.strftime('%H%M%S')}.png"
-        imwrite(p, Adb(cfg["adb"], cfg.get("serial")).screencap())
+        imwrite(p, make_device(cfg).screencap())
         print("已存:", p)
     else:
         # 只允許一個主迴圈：兩個同時跑會搶 ADB 截圖（變慢）、重複點擊、互相蓋掉卡片資料庫

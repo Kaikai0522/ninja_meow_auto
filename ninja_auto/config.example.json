@@ -1,11 +1,13 @@
 {
   "adb": "C:/LDPlayer/LDPlayer14/adb.exe",
   "serial": "",
+  "device": "adb",
+  "win_title": "忍者喵喵",
   "priority": [
-    "電磁雲",
-    "分裂光線",
-    "連鎖光線",
-    "吸力強化"
+    "閃電雲",
+    "太陽光線",
+    "月光線",
+    "颶風"
   ],
   "fallback": "left",
   "auto_pick": true,
