@@ -126,6 +126,11 @@ class Tree:
             n.requires = [self.resolve(x, n.category) for x in n.requires]
             n.requires = [x for x in n.requires if x]
             n.conflicts = [x for x in (self.resolve(c, n.category) for c in n.conflicts) if x]
+        for n in list(self.nodes.values()):  # 衝突是雙向的，網站常只寫在一邊（陽電磁砲寫了光線亂射，反過來沒寫）
+            for c in n.conflicts:
+                o = self.nodes[c]
+                if n.id not in o.conflicts:
+                    o.conflicts.append(n.id)
         self.children = {}
         for n in self.nodes.values():
             for r in n.requires:

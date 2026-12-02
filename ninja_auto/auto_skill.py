@@ -822,7 +822,9 @@ def run(cfg, adv_flag=False):
     watcher, pending = None, None  # 只紀錄模式：看使用者點了哪張；pending = 還沒確定選哪張的那組卡
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
-    # 只打一場（auto_enter）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、上一次的開關值（關了再開 = 再打一場）
+    info_for = None  # 程式點「?」時大廳的關卡號碼：讀完用這個記「看過了」（「?」視窗裡讀到的號碼可能讀錯）
+    # 只打一場（有勾看關卡資訊、沒勾 3 星自動下一關）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、
+    # 上一次是不是這個模式（勾選改了又改回來 = 再打一場）
     enter_t, enter_tries, entered_once, once_prev = 0.0, 0, False, None
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     while True:
@@ -865,6 +867,10 @@ def run(cfg, adv_flag=False):
         kind = res["kind"]
         if kind != last_kind:
             seen, handled = 0, False
+        if battle or kind in ("cards", "wheel", "result", "fail"):
+            # 離開大廳了：忘掉上次讀到的關卡號碼，回大廳時馬上重讀。3 星後大廳已經換成下一關，
+            # 以前沿用舊號碼（那關看過「?」了）就直接按進入關門，下一關的「?」要到第二輪才讀
+            lobby, lobby_t = {}, 0.0
 
         # ---------- 這一場的狀態：開始/結束、技能欄 ----------
         if rs is not None:
@@ -888,13 +894,20 @@ def run(cfg, adv_flag=False):
                     rs.set_lobby(lobby)
             except Exception as e:
                 print(f"[warn] 讀大廳資訊失敗: {e}")
-        if det.stage is not None and kind == "stage_info" and not handled:
+        # 「?」視窗彈出動畫中標題還沒顯示完整，第一張就讀會把關卡號碼讀錯：連續兩張都是「?」畫面才讀
+        if det.stage is not None and kind == "stage_info" and not handled and seen >= 1:
             handled = True
             # 先判斷是不是程式點開的：讀 Boss 一隻要 7 秒以上，讀完再算會超過 15 秒，以前就這樣沒關掉、卡在「?」畫面
             ours = time.time() - info_tap_t < 15
             try:
                 info = det.stage.read_info(res["s"])
                 info_tries[info["stage"]] = 99  # 這關讀過了
+                if ours and info_for is not None:
+                    # 2026-12-03 第 153 關：「?」裡的號碼讀錯，大廳那關沒記到看過，8 秒後又點了一次「?」
+                    info_tries[info_for] = 99
+                    if info["stage"] != info_for:
+                        print(f"[stage] 「?」裡讀到第 {info['stage']} 關，大廳是第 {info_for} 關，以大廳為準")
+                        info["stage"] = info_for
                 mons = "、".join(m["id"] + ("(BOSS)" if m["boss"] else "") for m in info["monsters"])
                 print(f"[stage] 第 {info['stage']} 關妖魔：{mons}；{info['mult_raw']}")
                 read_boss_traits(adb, det, info)
@@ -1003,6 +1016,7 @@ def run(cfg, adv_flag=False):
                     adb.tap(*stageinfo.tap_point(screen, q))
                     tapped = True
                     info_tap_t = last_tap_t = now
+                    info_for = lobby.get("stage")
             elif kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
                 print("[auto] 關卡大廳 → 進入關門")
                 adb.tap(*res["tap"]); tapped = True
@@ -1034,14 +1048,19 @@ def run(cfg, adv_flag=False):
                 print(f"[stage] 在大廳：找不到第 {lobby['stage']} 關的「?」")
                 info_tap_t = now  # 8 秒後再找一次（最多 2 次）
             else:
-                print(f"[stage] 在大廳：先點「?」看第 {lobby['stage']} 關的妖魔和 Boss（每關只看一次，讀完會關掉）")
+                n = info_tries[lobby["stage"]]
+                print(f"[stage] 在大廳：先點「?」看第 {lobby['stage']} 關的妖魔和 Boss（每關只看一次，讀完會關掉）"
+                      + (f"（第 {n} 次；已讀過的關：{sorted(k for k, v in info_tries.items() if v >= 99 and k)}）" if n > 1 else ""))
                 import stageinfo
                 adb.tap(*stageinfo.tap_point(screen, q))
                 tapped = True
                 info_tap_t = now
-        # 只打一場（auto_enter，2026-12-03 使用者要求）：沒開「3星自動進下一關」時，讀完「?」自己按進入關門，
-        # 但這次按開始後只進一次關；打完（結算/失敗）就停在那個畫面，不按確認、不進下一關。面板把開關關掉再打開 = 再打一場
-        once = cfg.get("auto_enter", False) and not advance
+                info_for = lobby["stage"]
+        # 進關由兩個勾選決定（2026-12-03 使用者規定，不要另外加開關）：
+        #   有勾「在大廳先看關卡資訊」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
+        #     打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）
+        #   兩個都勾 → 上面 advance 那段：看完資訊進關，3 星就確認回大廳、看下一關的資訊、再進關
+        once = cfg.get("read_stage_info", True) and not advance
         if once != once_prev:
             if once and once_prev is not None:
                 entered_once, enter_tries = False, 0

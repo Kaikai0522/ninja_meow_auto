@@ -7,6 +7,7 @@
   crowd       開新系列時，技能樹已經快滿（已有系列數 / 上限）
   depth       這個系列這場已經點了幾張（聚焦）
   start       角色自帶的系列
+  big         這張本身就是合成／進化卡（例如「陽電磁砲」= 太陽光線進化），這場還沒選過
   unlock      選了之後會解鎖的後續卡片價值（往下看 2 層）
   big_unlock  會解鎖合成／進化類的大卡
   merge       是某張合成／進化卡的前置，而且其他前置差不多齊了（差這張就成 = 1）
@@ -33,13 +34,13 @@ ROOT = Path(__file__).resolve().parent
 
 FEATURES = [
     ("pref", "排序分數"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
-    ("start", "角色自帶系列"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
+    ("start", "角色自帶系列"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
     ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("unknown", "技能樹沒有"),
     ("boss_immune", "Boss免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
-DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "unlock": 0.25,
+DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "big": 1.5, "unlock": 0.25,
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "unknown": 0.0,
              "boss_immune": -1.2, "boss_weak": 0.4, "boss_status": -0.4}
 # 投射體忍術（攻略 wiki「妖魔図鑑」：クナイ、火球、氷槍、木輪、螺旋、霊魂矢）；投射體遮斷會讓它們的穿透失效
@@ -179,6 +180,8 @@ class Brain:
         f["depth"] = min(1.0, sum(1 for k, v in s.taken.items()
                                   if v and k.split(":")[0] == n.category and not self.tree.nodes[k].root) / 6)
         f["repeat"] = float(s.level(nid) > 0)
+        # 進化卡自己：以前只有「前置」拿得到合成加分，進化卡本身反而因為封鎖另一條進化被扣分
+        f["big"] = float(is_big(n) and not s.done(nid))
         f["synergy"] = float(bool(n.cross))
         before = set(s.available())
         s2 = s.copy()
