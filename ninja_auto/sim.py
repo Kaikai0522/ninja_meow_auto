@@ -4,7 +4,8 @@
 你的選擇存在 logs/sim.jsonl，brain.train() 拿來學你的選法。
 
 一場怎麼來：
-  開場技能  你在面板「配裝」頁設定好的其中一組（loadout_skills），每場開始前由你選；一組都沒設定才用隨機 2~3 個
+  開場技能  你在面板「配裝」頁設定好的其中一組（loadout_skills；哪幾個是角色自帶的 = loadout_own），
+            每場開始前由你選；一組都沒設定才用隨機 2~3 個
   Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻；有時沒有 Boss 資料
   出卡      從「現在拿得到的卡」抽 3 張（tree.TreeState.can_take：前置都有、沒被封鎖、忍術等級夠；
             技能欄滿了（max_trees）就不出新技能；已經選過的升級卡也會再出，但比較少）
@@ -110,8 +111,10 @@ class Session:
                 continue
             i = int(k)
             name = names[i - 1] if 0 < i <= len(names) and names[i - 1] else ""
-            out.append({"slot": i, "name": name if name and name != str(i) else "",
-                        "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c)} for c in fams[:self.cap()]]})
+            own = brainmod.own_skills(self.cfg, slot=i)
+            out.append({"slot": i, "name": name if name and name != str(i) else "", "own": own,
+                        "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c),
+                                    "own": None if own is None else c in own} for c in fams[:self.cap()]]})
         return out
 
     def _boss_note(self, cat):
@@ -151,7 +154,7 @@ class Session:
         start = start[:self.cap()]
         bosses = self.run.get("bosses", []) if self.run.get("choosing") else self._draw_bosses()
         self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self._run_no(),
-                    "start": start, "picks": [], "bosses": bosses,
+                    "start": start, "own": lo["own"] if lo else None, "picks": [], "bosses": bosses,
                     "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None}
         self.stage = None
         self.state = treemod.TreeState(t, self.levels())
@@ -204,13 +207,13 @@ class Session:
         if not self.offer or br is None:
             return None
         cards = [{"node": n, "name": self.tree.nodes[n].category} for n in self.offer]
-        i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info())
+        i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info(), self.run.get("own"))
         return i
 
     # ---------- 選卡 ----------
     def snapshot(self):
-        return {"start": self.run["start"], "families": list(self.state.families), "taken": dict(self.state.taken),
-                "picks": len(self.run["picks"]), "stage": self.stage_info()}
+        return {"start": self.run["start"], "own": self.run.get("own"), "families": list(self.state.families),
+                "taken": dict(self.state.taken), "picks": len(self.run["picks"]), "stage": self.stage_info()}
 
     def pick(self, i, br=None):
         if self.run.get("done") or self.run.get("choosing") or not (0 <= i < len(self.offer)):
@@ -270,7 +273,7 @@ class Session:
             ups = [(t.nodes[k].name, v) for k, v in s.taken.items()
                    if v and not t.nodes[k].root and t.nodes[k].category == c]
             bar.append({"name": c, "icon": icon_of(c), "el": treemod.ELEMENT.get(c, ""),
-                        "lv": self.levels().get(c), "start": c in self.run["start"],
+                        "lv": self.levels().get(c), "start": c in self.run["start"], "own": self._own(c),
                         "ups": [{"name": n, "times": v} for n, v in ups]})
         stage = self.stage_info()
         offer = [self.card_view(n, stage) for n in self.offer]
@@ -278,11 +281,18 @@ class Session:
                         "total": RUN_PICKS, "done": self.run.get("done", False),
                         "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout")},
                 "loadouts": self.loadout_options(),
-                "start": [{"name": c, "icon": icon_of(c)} for c in self.run["start"]],
+                "start": [{"name": c, "icon": icon_of(c), "own": self._own(c)} for c in self.run["start"]],
                 "bar": bar, "cap": self.cap(), "bosses": bosses,
                 "picks": [{"name": card_name(t.nodes[n]), "family": t.nodes[n].category, "icon": icon_of(t.nodes[n].category),
                            "root": t.nodes[n].root} for n in self.run["picks"]],
                 "offer": offer, "last": self._last_view(), "can_undo": bool(self.history)}
+
+    def _own(self, cat):
+        """開場技能是角色自帶的 True、石頭給的 False、不知道（配裝頁沒標）None"""
+        own = self.run.get("own")
+        if cat not in self.run.get("start", []):
+            return None
+        return None if own is None else cat in own
 
     def _last_view(self):
         if not self.last:
@@ -300,6 +310,8 @@ class Session:
         tags = []
         if n.root:
             tags.append(("info", f"新技能・技能欄第 {len(s.families) + 1}／{self.cap()} 格"))
+        elif self._own(n.category):
+            tags.append(("info", "角色自帶的技能"))
         else:
             if brainmod.is_big(n):
                 tags.append(("good", "進化／合成"))

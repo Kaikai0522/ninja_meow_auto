@@ -6,7 +6,9 @@
   new_family  這張是「獲得X」（開新系列）
   crowd       開新系列時，技能樹已經快滿（已有系列數 / 上限）
   depth       這個系列這場已經點了幾張（聚焦）
-  start       角色自帶的系列
+  start       角色自帶的技能（面板「配裝」頁標的；角色技能通常有專屬強化，你可能特別偏好）
+  stone       石頭給的開場技能（這組配裝帶的、但不是角色自帶的）
+              不知道哪些是角色自帶的（配裝頁沒標）時，開場技能全部算 start（以前的做法）
   big         這張本身就是合成／進化卡（例如「陽電磁砲」= 太陽光線進化），這場還沒選過
   unlock      選了之後會解鎖的後續卡片價值（往下看 2 層）
   big_unlock  會解鎖合成／進化類的大卡
@@ -40,13 +42,13 @@ ROOT = Path(__file__).resolve().parent
 
 FEATURES = [
     ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
-    ("start", "角色自帶系列"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
+    ("start", "角色自帶技能"), ("stone", "石頭給的技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
     ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("unknown", "技能樹沒有"),
     ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
-DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "big": 1.5, "unlock": 0.25,
+DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "stone": 0.1, "big": 1.5, "unlock": 0.25,
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
@@ -96,6 +98,28 @@ def is_big(n):
     return ("合併前置" in n.notes or "變更為" in n.desc or "獨立忍法" in n.desc) and not n.root
 
 
+def own_skills(cfg, slot=None, start=None):
+    """角色自帶的技能（面板「配裝」頁標的 loadout_own = {"第幾組": [技能]}）；不知道回傳 None。
+    知道第幾組就看那組；不知道就找技能跟這場開場技能一樣的組（每組標的都一樣才算）"""
+    own = (cfg or {}).get("loadout_own") or {}
+    fix = lambda xs: [treemod.ALIAS.get(c, c) for c in xs]
+    if slot is not None:
+        return fix(own[str(slot)]) if str(slot) in own else None
+    if not start:
+        return None
+    want = set(fix(start))
+    got = {tuple(sorted(fix(own[k]))) for k, sk in ((cfg or {}).get("loadout_skills") or {}).items()
+           if k in own and set(fix(sk)) == want}
+    return list(got.pop()) if len(got) == 1 else None
+
+
+def opening(cat, start, own):
+    """(角色自帶, 石頭給的)：own 是 None（不知道哪些是角色的）就開場技能全算角色自帶"""
+    if own is None:
+        return float(bool(start and cat in start)), 0.0
+    return float(cat in own), float(bool(start and cat in start and cat not in own))
+
+
 def state_from_snapshot(tree, snap, levels=None):
     s = treemod.TreeState(tree, levels)
     for c in snap.get("families", []):
@@ -135,7 +159,7 @@ class Brain:
         return self.cat_pref.get(cat, 0.0) if cat else 0.0
 
     # ---------- 特徵 ----------
-    def features(self, card, s, start=None, stage=None):
+    def features(self, card, s, start=None, stage=None, own=None):
         f = dict.fromkeys(NAMES, 0.0)
         f["pref"] = self.pref(card)
         nid = card.get("node")
@@ -143,13 +167,13 @@ class Brain:
             f["unknown"] = 1.0
             cat = self.tree.category_of(card.get("name", ""))
             if cat:
-                f["start"] = float(bool(start and cat in start))
+                f["start"], f["stone"] = opening(cat, start, own)
                 f["boss_immune"], f["boss_weak"], f["boss_status"] = boss_features(cat, None, stage)
             return f
         n = self.tree.nodes[nid]
         f["boss_immune"], f["boss_weak"], f["boss_status"] = boss_features(n.category, n, stage)
         cap = max(1, int(self.cfg.get("max_trees", 5)))
-        f["start"] = float(bool(start and n.category in start))
+        f["start"], f["stone"] = opening(n.category, start, own)
         if n.root:
             f["new_family"] = 1.0
             f["crowd"] = 1.5 if len(s.families) >= cap else len(s.families) / cap
@@ -198,12 +222,12 @@ class Brain:
         w["pref"] = 1.0  # 偏好的大小已經學在 brain_taste 裡
         return w
 
-    def choose(self, cards, s, start=None, stage=None):
+    def choose(self, cards, s, start=None, stage=None, own=None):
         """回傳 (第幾張, [(總分, [(特徵, 貢獻), ...]), ...])"""
         w = self.weights(start, stage)
         out = []
         for c in cards:
-            f = self.features(c, s, start, stage)
+            f = self.features(c, s, start, stage, own)
             contrib = sorted(((k, w[k] * v) for k, v in f.items() if abs(w[k] * v) > 1e-6),
                              key=lambda kv: -abs(kv[1]))
             out.append((sum(v for _, v in contrib), contrib))
@@ -255,11 +279,15 @@ def _design(brain, rows, levels):
     for a, r in enumerate(rows):
         st = r["state"]
         s = state_from_snapshot(brain.tree, st, r.get("levels") or levels)
+        # 以前的紀錄沒有記角色自帶哪幾個：用現在配裝頁標的、技能一樣的那組補
+        own = st.get("own")
+        if own is None:
+            own = own_skills(brain.cfg, start=st.get("start"))
         for b, o in enumerate(r["options"]):
             nid = o.get("node")
             if nid not in nodes:
                 continue
-            f = brain.features({"node": nid, "name": o.get("family")}, s, st.get("start"), st.get("stage"))
+            f = brain.features({"node": nid, "name": o.get("family")}, s, st.get("start"), st.get("stage"), own)
             X[a, b] = [f[n] for n in FIT]
             M[a, b] = True
             ci[a, b] = cats.get(brain.tree.nodes[nid].category, 0)

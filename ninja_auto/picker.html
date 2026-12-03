@@ -146,6 +146,8 @@
   .lo .sk span { display: flex; align-items: center; gap: 4px; font-size: 13px; }
   .lo .sk img { width: 26px; height: 26px; border-radius: 50%; background: #D9D9D9; }
   .lo .sk .chip { margin-left: 2px; }
+  .lo .nt { color: var(--dim); font-size: 12px; margin-top: 6px; }
+  .opts:has(> .choose) { flex: 0 0 auto; }  /* 選配裝：照內容長高（整欄捲動），不要蓋到下面的鍵盤說明 */
 
   /* 卡片頁 */
   .tools { display: flex; gap: 12px; margin: 14px 0 12px; flex-wrap: wrap; }
@@ -407,7 +409,7 @@ function render(v) {
     const n = b.ups.reduce((a, u) => a + u.times, 0);
     const list = b.ups.map(u => u.name + (u.times > 1 ? `×${u.times}` : "")).join("、");
     return `<div class="slot ${prevFams.length && !prevFams.includes(b.name) ? "fresh" : ""}" title="${esc(b.name)}${list ? "：" + esc(list) : "：還沒有升級"}">
-      ${b.start ? `<span class="badge">開場</span>` : ""}
+      ${b.start ? `<span class="badge">${b.own === true ? "角色" : b.own === false ? "石頭" : "開場"}</span>` : ""}
       <img src="${skillImg(b.icon)}" alt="" onerror="this.style.visibility='hidden'">
       <div class="nm">${esc(b.name)}</div>
       <div class="sm">${esc(b.el ? b.el + "遁" : "")}${b.lv ? `・忍術 Lv${b.lv}` : ""}</div>
@@ -431,18 +433,20 @@ function render(v) {
   // 這場選過的卡
   $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>
     `<span class="chip ${p.root ? "info" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}</span>`).join("")
-    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name)).join("、")}</span>`;
+    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? "（角色）" : x.own === false ? "（石頭）" : "")).join("、")}</span>`;
 
   // 開場前：選配裝
   if (r.choosing) {
     $("howto").hidden = false;
     $("howto").innerHTML = `新的一場：先看下面這關的 Boss，再<b>選這場要帶哪一組配裝</b>（鍵盤 1～${Math.max(1, s.loadouts.length)}）。`;
     $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
-      <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。紅字＝這關 Boss 會吸收。</p>
+      <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。「角色」＝角色自帶的，其他是石頭給的。紅字＝這關 Boss 會吸收。</p>
       <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
         <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}</div>
         <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
+          k.own === true ? `<span class="chip info">角色</span>` : ""}${
           k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "打不到Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
+        ${o.own ? "" : `<div class="nt">還沒在控制面板標哪幾個是角色自帶的</div>`}
       </button>`).join("")}</div></div>`
       : `<div class="choose"><h2>還沒有設定好的配裝</h2>
       <p>到控制面板的「配裝」頁，替每一組填上開場技能（角色自帶＋石頭給的技能），這裡就能選。<br>填好後回到這頁按「重新整理」或 F5。</p>
@@ -629,7 +633,10 @@ document.addEventListener("keydown", e => {
 function fitCards() {
   const box = $("opts"), opts = [...box.querySelectorAll(".opt")];
   box.classList.remove("side");
+  box.style.minHeight = "";  // 先回到原本高度再量，不然上次撐高的會被當成可用高度
   if (!opts.length) return;
+  // 視窗太窄/太矮、卡片縮到最小還放不下：撐高選卡區讓整欄捲動，不要蓋到下面的鍵盤說明
+  const grow = () => { if (box.scrollHeight > box.clientHeight + 1) box.style.minHeight = box.scrollHeight + "px"; };
   const faces = opts.map(o => o.querySelector(".face"));
   faces.forEach(f => f.style.width = "");
   const cs = getComputedStyle(box);
@@ -647,6 +654,7 @@ function fitCards() {
       if (w - w2 < 1) break;
       w = w2;
     }
+    grow();
     return;
   }
   // 2. 視窗矮：卡面縮到剛好放得下高度，說明放右邊
@@ -654,6 +662,7 @@ function fitCards() {
   opts.forEach(o => o.style.width = Math.floor(W) + "px");
   const fw = Math.max(90, Math.min(W * 0.45, H * 430 / 760, 250));
   faces.forEach(f => f.style.width = Math.floor(fw) + "px");
+  grow();
 }
 let fitT = 0;
 addEventListener("resize", () => { cancelAnimationFrame(fitT); fitT = requestAnimationFrame(fitCards); });

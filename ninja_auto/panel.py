@@ -77,7 +77,7 @@ SIM_REPORT = ROOT / "logs" / "sim_model.json"  # 上次學習的結果
 MONSTERS = ROOT / "monsters" / "index.json"   # Boss 特性（stageinfo.Gallery 寫的）
 LOADOUTS = ROOT / "logs" / "loadouts.json"     # 從遊戲配裝選單讀到的名稱（loadouts.save_names 寫的）
 RUNS = ROOT / "logs" / "runs.jsonl"
-SLOTS, MAX_SKILLS = 10, 5  # 配裝 10 組、每組最多 5 個技能（角色 + 石頭給的開場技能）
+SLOTS, MAX_SKILLS, MAX_OWN = 10, 5, 2  # 配裝 10 組、每組最多 5 個技能（角色自帶 1~2 個 + 石頭給的開場技能）
 ADVANCED = [
     ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可用時約0.02"),
     ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可以放時約0.6~0.7"),
@@ -616,7 +616,7 @@ class Panel(tk.Tk):
                        "讀取配裝名稱", lambda: self._run_tool("loadouts", "--loadouts")).pack(fill="x")
         box = Box(right)
         box.pack(fill="both", expand=True)
-        tk.Label(box.inner, text="每一組帶的技能（最多5個，含角色和石頭給的）", bg=C["card"], fg=C["hint"],
+        tk.Label(box.inner, text="每一組帶的技能（最多5個，含角色和石頭給的；在「選技能」裡標哪幾個是角色自帶的）", bg=C["card"], fg=C["hint"],
                  font=(UI, 9, "bold")).pack(anchor="w", pady=(0, d(6)))
         tk.Label(box.inner, text="名稱可以直接改：讀錯了、或還沒讀過都能自己填（按 Enter 存，清空＝用遊戲讀到的）",
                  bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
@@ -658,6 +658,7 @@ class Panel(tk.Tk):
         read, edited = lo.get("names") or [], lo.get("edited") or {}
         names = [edited.get(str(i)) or (read[i - 1] if i <= len(read) else "") for i in range(1, SLOTS + 1)]
         manual = cfg.get("loadout_skills") or {}
+        owns = cfg.get("loadout_own") or {}
         guess = self._loadout_guess()
         cats = self._categories()
         bg = C["card"]
@@ -676,8 +677,14 @@ class Panel(tk.Tk):
             for ev in ("<FocusOut>", "<Return>"):
                 ent.bind(ev, lambda e, n=i, var=v, old=name: self._save_slot_name(n, var.get(), old))
             sk = manual.get(str(i)) or []
+            own = owns.get(str(i))
             if sk:
                 txt, fg = "、".join(sk), C["text"]
+                if own is not None:
+                    stone = [c for c in sk if c not in own]
+                    txt = "角色：" + ("、".join(own) or "無") + "　石頭：" + ("、".join(stone) or "無")
+                else:
+                    txt += "（還沒標哪幾個是角色自帶的）"
             else:
                 auto = list(guess.get(name, [])) + [c for c in cats if name and c in name and c not in guess.get(name, [])]
                 txt, fg = ("（沒填，程式猜：" + "、".join(auto) + "）") if auto else "（沒填：不會被自動選到）", C["hint"]
@@ -719,6 +726,8 @@ class Panel(tk.Tk):
         """小視窗：點技能切換選/不選（最多 5 個），按完成存到 config.json 的 loadout_skills"""
         cfg = load_cfg()
         cur = list((cfg.get("loadout_skills") or {}).get(str(slot)) or [])
+        own0 = (cfg.get("loadout_own") or {}).get(str(slot))
+        own = [c for c in own0 or [] if c in cur]
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
         win.title(f"第 {slot} 組配裝的技能")
         win.transient(self)
@@ -730,16 +739,41 @@ class Panel(tk.Tk):
         grid = tk.Frame(win, bg=C["bg"])
         grid.pack(fill="x")
         chips = {}
+        tk.Label(win, text=f"其中哪幾個是角色自帶的？（點一下標成角色，最多 {MAX_OWN} 個；其他的就是石頭給的）",
+                 bg=C["bg"], fg=C["text"], font=(UI, 10, "bold")).pack(anchor="w", pady=(d(12), d(4)))
+        own_row = tk.Frame(win, bg=C["bg"])
+        own_row.pack(fill="x")
 
         def paint():
             for c, b in chips.items():
                 on = c in cur
                 b.set(("✓ " if on else "") + c, "chip_on" if on else "chip")
             msg.configure(text=f"已選 {len(cur)}／{MAX_SKILLS}：" + ("、".join(cur) or "（沒有）"), fg=C["hint"])
+            for w in own_row.winfo_children():
+                w.destroy()
+            if not cur:
+                tk.Label(own_row, text="（先在上面選技能）", bg=C["bg"], fg=C["hint"]).pack(side="left")
+            for c in cur:
+                on = c in own
+                b = Btn(own_row, ("角色 " if on else "石頭 ") + c, "chip_on" if on else "chip",
+                        lambda c=c: flip_own(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+                b.pack(side="left", padx=(0, d(4)))
+
+        def flip_own(c):
+            if c in own:
+                own.remove(c)
+            elif len(own) >= MAX_OWN:
+                msg.configure(text=f"角色自帶最多 {MAX_OWN} 個，先取消一個", fg=C["warn"])
+                return
+            else:
+                own.append(c)
+            paint()
 
         def flip(c):
             if c in cur:
                 cur.remove(c)
+                if c in own:
+                    own.remove(c)
             elif len(cur) >= MAX_SKILLS:
                 msg.configure(text=f"最多 {MAX_SKILLS} 個，先取消一個", fg=C["warn"])
                 return
@@ -756,11 +790,17 @@ class Panel(tk.Tk):
             try:
                 c2 = load_cfg()
                 ls = dict(c2.get("loadout_skills") or {})
+                lo = dict(c2.get("loadout_own") or {})
                 if cur:
                     ls[str(slot)] = cur
                 else:
                     ls.pop(str(slot), None)
-                save_keys({"loadout_skills": ls})
+                # 一個都沒標 = 還不知道（不是「角色沒有自帶技能」）
+                if cur and own:
+                    lo[str(slot)] = [c for c in cur if c in own]
+                else:
+                    lo.pop(str(slot), None)
+                save_keys({"loadout_skills": ls, "loadout_own": lo})
             except Exception as e:
                 msg.configure(text=f"儲存失敗：{e}", fg=C["err"])
                 return
@@ -769,7 +809,7 @@ class Panel(tk.Tk):
         acts = tk.Frame(win, bg=C["bg"])
         acts.pack(fill="x", pady=(d(12), 0))
         Btn(acts, "完成", "go", done, padx=18, pady=6).pack(side="right")
-        Btn(acts, "全部清除", "ghost", lambda: (cur.clear(), paint()), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        Btn(acts, "全部清除", "ghost", lambda: (cur.clear(), own.clear(), paint()), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
         paint()
         self._center(win)
         dark_titlebar(win)

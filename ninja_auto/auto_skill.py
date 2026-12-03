@@ -1116,7 +1116,7 @@ def run(cfg, adv_flag=False):
             if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
                 if rs.active:
-                    i, out = br.choose(cards, rs.state, rs.start, rs.stage)
+                    i, out = br.choose(cards, rs.state, rs.start, rs.stage, rs.own())
                 else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
                     import tree as treemod
                     i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))

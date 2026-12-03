@@ -246,9 +246,18 @@ class RunState:
                     self.state.add_family(cat)
                     print(f"[state] 出了 {cat} 的升級卡 → 已有 {cat}")
 
+    def own(self):
+        """角色自帶的技能（面板「配裝」頁標的）：看這場帶第幾組配裝；不知道第幾組就找技能跟開場一樣的組；都不知道 None"""
+        import brain
+        import loadouts
+        lo = (self.stage or {}).get("loadout")
+        slot = loadouts.slot_of(lo) if lo else None
+        own = brain.own_skills(self.cfg, slot=slot) if slot else None
+        return own if own is not None else brain.own_skills(self.cfg, start=self.start)
+
     def snapshot(self):
         st = self.stage or {}
-        return {"start": self.start, "families": list(self.state.families), "taken": dict(self.state.taken),
+        return {"start": self.start, "own": self.own(), "families": list(self.state.families), "taken": dict(self.state.taken),
                 "picks": len(self.picks), "partial": self.partial,
                 "stage": {k: st.get(k) for k in ("stage", "buff_element", "char", "loadout", "monsters")} if st else None}
 
