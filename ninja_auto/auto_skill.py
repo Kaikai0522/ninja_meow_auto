@@ -7,7 +7,7 @@
     python auto_skill.py --test 圖.png    # 用一張截圖測試辨識結果（不會點擊）
     python auto_skill.py --stats         # 統計蒐集到的技能出現/被選次數
 
-config.json 的 "auto_pick": false → 只紀錄技能、不幫你點（蒐集資料用）；轉盤確認照樣自動按
+config.json 的 "auto_pick": false → 不幫你點技能卡（你自己選）；轉盤確認照樣自動按
 
 技能辨識靠 skills/ 資料夾裡的圖示：
     skills/閃電雲.png  → 技能名稱就是檔名（可放多張: 閃電雲_2.png，底線後面會被忽略）
@@ -696,33 +696,6 @@ class Detector:
         return res
 
 
-def choose_by_score(cards, cfg, db):
-    """
-    照選擇器算出的卡片分數挑：自己有分數用自己的，沒有就用同系列卡片的平均分數，
-    都沒有就當 1500（平均）。三張都沒有任何分數依據時回傳 None，改用系列優先順序。
-    """
-    scores = cfg.get("card_scores") or {}
-    if not scores or db is None:
-        return None, []
-    fam = {}
-    for cid, sc in scores.items():
-        f = db.data.get(cid, {}).get("family")
-        if f:
-            fam.setdefault(f, []).append(sc)
-    fam = {f: sum(v) / len(v) for f, v in fam.items()}
-    vals, known = [], False
-    for c in cards:
-        if c.get("id") in scores:
-            vals.append((scores[c["id"]], "卡")); known = True
-        elif c["name"] in fam:
-            vals.append((round(fam[c["name"]]), "系列")); known = True
-        else:
-            vals.append((1500, "預設"))
-    if not known:
-        return None, vals
-    return max(range(len(cards)), key=lambda j: vals[j][0]), vals
-
-
 def choose(cards, priority):
     for want in priority:
         for i, c in enumerate(cards):
@@ -731,7 +704,7 @@ def choose(cards, priority):
     return None
 
 
-# ---------- 這一場的狀態 / 依局面選卡 / 只紀錄模式 ----------
+# ---------- 這一場的狀態 / 依局面選卡 ----------
 def setup_state(cfg, det):
     """回傳 (RunState, Brain, brain 模組)；沒有技能樹資料或關掉 track_state 時都是 None"""
     if not cfg.get("track_state", True):
@@ -747,7 +720,7 @@ def setup_state(cfg, det):
                 treemod.update()
                 t = treemod.load()
             except (Exception, SystemExit) as e:
-                print(f"[warn] 下載技能樹失敗（{e}），這次只看排序分數；之後可執行 python tree.py --update")
+                print(f"[warn] 下載技能樹失敗（{e}），這次照優先順序選；之後可執行 python tree.py --update")
                 return None, None, None
         rs = runstate.RunState(t, cfg, det.db)
 
@@ -758,45 +731,12 @@ def setup_state(cfg, det):
 
         rs.on_learn = learn
         br = brainmod.Brain(t, cfg, det.db)
-        mode = "依局面" if cfg.get("pick_mode", "context") == "context" else "只看排序分數"
-        print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），選卡方式：{mode}")
+        learned = "照你在模擬選卡學到的選法" if cfg.get("brain_taste") or cfg.get("brain_weights") else "預設選法（還沒在模擬選卡學過）"
+        print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），依局面選卡：{learned}")
         return rs, br, brainmod
     except Exception as e:
-        print(f"[warn] 技能樹/狀態追蹤載入失敗，只看排序分數: {e}")
+        print(f"[warn] 技能樹/狀態追蹤載入失敗，照優先順序選: {e}")
         return None, None, None
-
-
-def start_watcher(adb, screen):
-    import inputwatch
-    w = inputwatch.make_watcher(adb, (screen.shape[1], screen.shape[0]))
-    w.device = adb
-    if w.ok:
-        print("[rec ] 開始記錄你點了哪裡（只紀錄模式：用來知道你選了哪張卡）")
-    else:
-        print(f"[warn] 讀不到你的點擊，手動選卡只能記出了哪些卡: {w.error}")
-    return w
-
-
-def resolve_manual(p, watcher, rs):
-    """選卡畫面關掉後：最後一下落在哪張卡上 = 使用者選的那張"""
-    cards, i = p["cards"], None
-    taps = watcher.since(p["t"]) if watcher is not None else []
-    for t, x, y in reversed(taps):
-        for j, c in enumerate(cards):
-            x0, y0, x1, y1 = c["rect"]
-            if x0 <= x <= x1 and y0 <= y <= y1:
-                i = j
-                break
-        if i is not None:
-            break
-    by = "manual" if i is not None else ("manual_reroll" if p.get("reroll") else "manual_unknown")
-    if i is not None:
-        lab = rs.tree.nodes[cards[i]["node"]].name if cards[i].get("node") else cards[i]["name"]
-        print(f"[rec ] 你選了第 {i + 1} 張：{lab}")
-    elif not p.get("reroll"):
-        print("[rec ] 沒看到你點哪張（可能點太快或點在卡片外）")
-    if rs is not None:
-        rs.on_pick(cards, i, by, "manual", p.get("before"))
 
 
 # ---------- 主程式 ----------
@@ -812,16 +752,16 @@ def run(cfg, adv_flag=False):
     auto_pick = cfg.get("auto_pick", True)
     run_id = time.strftime("%m%d-%H%M%S")
     print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序: {cfg['priority']}")
-    print(f"[init] 模式: {'自動選技能' if auto_pick else '只紀錄，不點技能（你自己選）'}，按 Ctrl+C 停止")
+    print(f"[init] 模式: {'自動選技能' if auto_pick else '不點技能卡（你自己選）'}，按 Ctrl+C 停止")
     last_kind, seen, handled = None, 0, False
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
     tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
     slot_seen, cd_streak, last_ult_t = False, 0, 0.0  # 指定的那格這場看過亮著（有技能）、連續幾張變灰
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
-    watcher, pending = None, None  # 只紀錄模式：看使用者點了哪張；pending = 還沒確定選哪張的那組卡
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
+    stage_bosses, loadout_done = {}, set()  # 關卡號碼 → 讀過特性的 Boss；這關換過（或看過不用換）配裝了
     info_for = None  # 程式點「?」時大廳的關卡號碼：讀完用這個記「看過了」（「?」視窗裡讀到的號碼可能讀錯）
     # 只打一場（有勾看關卡資訊、沒勾 3 星自動下一關）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、
     # 上一次是不是這個模式（勾選改了又改回來 = 再打一場）
@@ -913,6 +853,8 @@ def run(cfg, adv_flag=False):
                 read_boss_traits(adb, det, info)
                 for m in info["monsters"]:
                     m["traits"] = det.stage.traits(m["id"])
+                if info.get("stage") is not None:
+                    stage_bosses[info["stage"]] = [m["traits"] for m in info["monsters"] if m["boss"] and m.get("traits")]
                 if rs is not None:
                     rs.set_info(info)
             except Exception as e:
@@ -928,9 +870,6 @@ def run(cfg, adv_flag=False):
                 time.sleep(cfg.get("after_tap_delay", 0.8))
                 continue
 
-        if pending is not None and kind != "cards" and time.time() - last_cards_t > 1.0:
-            resolve_manual(pending, watcher, rs)  # 只紀錄模式：選卡畫面關掉了，看使用者點了哪張
-            pending = None
         if kind != "cards":
             prev_sig = None  # 判斷卡片「停住了沒」只比同一個選卡畫面裡的前後兩張
             if time.time() - last_cards_t > 2:  # 點完卡片中間會有幾張認不出選卡畫面，別因此歸零
@@ -948,6 +887,15 @@ def run(cfg, adv_flag=False):
         timeout = cfg.get("advance_timeout", 90)
         stable = seen >= cfg.get("stable_frames", 2)
         tapped = False
+
+        # ---------- 依這關 Boss 的免疫換配裝：讀完「?」回到大廳、進關前，每關一次 ----------
+        st_now = lobby.get("stage")
+        if kind == "lobby" and det.stage is not None and cfg.get("read_stage_info", True) and stable                 and st_now in stage_bosses and st_now not in loadout_done and lobby.get("loadout")                 and now - info_tap_t > 2:
+            loadout_done.add(st_now)
+            if stage_bosses[st_now] and choose_loadout(adb, det, lobby["loadout"], stage_bosses[st_now], cfg):
+                lobby_t = 0.0  # 換了配裝：重讀大廳（配裝名稱、主角）
+                seen = 0
+                continue
 
         # 結算畫面：星星是一顆顆彈出來的，動畫中的金色光芒可能被多算成一顆星。
         # 所以不管幾星都先等 result_wait 秒，最後 result_check 秒內「每一張」都是 3 星才算 3 星。
@@ -1087,12 +1035,6 @@ def run(cfg, adv_flag=False):
             time.sleep(cfg.get("after_tap_delay", 0.8))
             continue
 
-        rerolled = kind == "cards" and handled and pending is not None and \
-            all(c["name"] != "?" for c in res["cards"]) and tuple(c["name"] for c in res["cards"]) != pending["key"]
-        if rerolled:
-            pending["reroll"] = True  # 只紀錄模式：使用者按了重新抽出，換了一組卡
-            resolve_manual(pending, watcher, rs)
-            pending, handled = None, False
         if kind == "cards" and seen >= cfg.get("stable_frames", 2) and not handled:  # 連續兩張都看到才動作，避免卡片動畫還沒播完
             cards = res["cards"]
             # 卡片是一張張滑進來的，滑到一半時圖示和文字位置會偏掉。
@@ -1164,34 +1106,26 @@ def run(cfg, adv_flag=False):
                 rs.on_offer(cards)
             before = rs.snapshot() if rs is not None and rs.active else None
 
-            if not auto_pick:
+            if not auto_pick:  # 你自己選：只把卡存進資料庫（模擬選卡的卡面截圖用），不點
                 record()
                 labels = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
-                print(f"[rec ] {labels}")
-                log_pick(run_id, cards, None, "manual")
+                print(f"[card] {labels}（自動選技能卡關著，你自己選）")
                 handled = True
-                if rs is not None and rs.active:
-                    for c in cards:
-                        c["node"] = c.get("node") or rs.node_of(c)
-                    if watcher is None or watcher.device is not adb:
-                        watcher = start_watcher(adb, screen)
-                    pending = {"cards": cards, "t": cards_since - 0.5, "before": before,
-                               "key": tuple(c["name"] for c in cards)}
                 continue
             i = None
-            context = br is not None and rs is not None and rs.active and rs.state.families
-            if context and cfg.get("pick_mode", "context") == "context":  # 1. 依局面（技能樹＋這場狀態＋你的排序分數）
+            if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
-                i, out = br.choose(cards, rs.state, rs.start, rs.stage)
+                if rs.active:
+                    i, out = br.choose(cards, rs.state, rs.start, rs.stage)
+                else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
+                    import tree as treemod
+                    i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))
                 how, msg = "context", "依局面 " + brainmod.explain(out) + " →"
-            if i is None:  # 2. 選擇器算出的卡片分數
-                i, vals = choose_by_score(cards, cfg, det.db)
-                how, msg = "score", "分數 " + ", ".join(f"{v}({h})" for v, h in vals) + " →"
             if i is not None:
                 pass
-            elif (i := choose(cards, cfg["priority"])) is not None:  # 3. 系列優先順序
+            elif (i := choose(cards, cfg["priority"])) is not None:  # 2. 系列優先順序
                 how, msg = "priority", "→"
-            else:  # 4. 都沒有：避開「不要」的技能，照 fallback 位置選
+            else:  # 3. 都沒有：避開「不要」的技能，照 fallback 位置選
                 avoid = set(cfg.get("avoid", []))
                 ok = [j for j, c in enumerate(cards) if c["name"] not in avoid]
                 if ok:
@@ -1199,7 +1133,7 @@ def run(cfg, adv_flag=False):
                     i = ok[-1] if fb == "right" else ok[len(ok) // 2] if fb == "middle" else ok[0]
                 else:
                     fb, i = "全部都是不要，選最左邊", 0
-                how, msg = "fallback", f"→ 沒有分數也不在優先清單（{fb}），"
+                how, msg = "fallback", f"→ 沒有技能樹資料也不在優先清單（{fb}），"
             key = tuple(c["name"] for c in cards)
             tap_key, tap_n = key, (tap_n + 1 if key == tap_key else 1)
             max_tries = cfg.get("card_max_tries", 3)
@@ -1298,6 +1232,93 @@ def test(cfg, path):
             print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
 
 
+def choose_loadout(dev, det, current, bosses, cfg=None):
+    """這關 Boss 會吸收目前配裝的技能時，打開大廳的配裝選單換到沒有技能被吸收的那套。回傳有沒有換"""
+    import loadouts
+    import tree as treemod
+    t = treemod.load()
+    cats = t.categories if t else []
+    cfg = cfg if cfg is not None else load_config()
+    ch = loadouts.Chooser(dev, det, cats)
+    names = loadouts.load_names()
+    scanned = False
+    if loadouts.slot_of(current, names) is None:  # 還不知道目前這套是第幾組：先讀一次選單
+        got = ch.scan()
+        if not got:
+            print("[load] 配裝選單沒有打開，這關不換")
+            return False
+        loadouts.save_names(got)
+        names = loadouts.load_names()
+        scanned = True
+    slot = loadouts.slot_of(current, names)
+    cur_fam = loadouts.families(current, cats, cfg=cfg, names=names)
+    if not cur_fam:
+        print(f"[load] 配裝第 {slot or '?'} 組「{current}」不知道帶了哪些技能，不依 Boss 換配裝"
+              "（到面板「配裝」頁填上它的技能）")
+        if scanned:
+            ch.close()
+        return False
+    sc, why = loadouts.score(cur_fam, bosses)
+    bad = loadouts.absorbed(cur_fam, bosses)
+    if not bad:  # 只有吸收才換：免疫還打得到（石頭 75% 機率無視免疫）
+        print(f"[load] 配裝第 {slot or '?'} 組「{current}」（{'、'.join(cur_fam)}）沒有技能被這關的 Boss 吸收，不換"
+              + (f"：{'、'.join(why)}" if why else ""))
+        if scanned:
+            ch.close()
+        return False
+    print(f"[load] 配裝第 {slot or '?'} 組「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
+    if not scanned:  # 遊戲裡的名稱可能改過：重讀一次（面板改過的名稱優先）
+        got = ch.scan()
+        if not got:
+            print("[load] 配裝選單沒有打開，這關不換")
+            return False
+        loadouts.save_names(got)
+        names = loadouts.load_names()
+    target, table, notes = loadouts.decide(current, bosses, names, cats, cfg)
+    for n in notes:
+        print(f"[load] {n}")
+    for n, v, fam, w, _ in sorted(table, key=lambda r: -r[1]):
+        print(f"[load]   第 {loadouts.slot_of(n, names)} 組 {n}：{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
+    if target is None:
+        print("[load] 沒有不會被吸收的配裝，維持原本的")
+        ch.close()
+        return False
+    slot_t = loadouts.slot_of(target, names)
+    if not slot_t or not ch.pick_slot(slot_t):
+        print(f"[warn] 不知道「{target}」是第幾組，維持原本的配裝")
+        ch.close()
+        return False
+    got = det.stage.read_lobby(S_scaled(dev.screencap())).get("loadout")
+    ok = loadouts.slot_of(got, names) == slot_t
+    print(f"[load] 換成配裝第 {slot_t} 組「{target}」"
+          + ("" if ok else f"（但大廳現在顯示「{got}」，可能沒換成功；名稱讀錯可以到面板「配裝」頁改）"))
+    return True
+
+
+def read_loadout_names(cfg):
+    """面板「配裝」頁的「讀取配裝名稱」：在大廳打開配裝選單讀全部名稱，存到 logs/loadouts.json"""
+    import loadouts
+    dev = make_device(cfg)
+    det = Detector(cfg)
+    if det.stage is None:
+        print("[load] 沒有關卡資訊模組，讀不了")
+        return
+    ch = loadouts.Chooser(dev, det, [])
+    print("[load] 讀取配裝名稱中（約 10 秒）…")
+    names = ch.scan()
+    if not names:
+        print("[warn] 配裝選單沒有打開：請在遊戲停在任務大廳（看得到「進入關門」）再按一次")
+        return
+    ch.close()
+    loadouts.save_names(names)
+    print("[load] 讀到 " + "、".join(f"{i + 1}.{n}" for i, n in enumerate(names)))
+
+
+def S_scaled(raw):
+    import stageinfo
+    return stageinfo.scaled(raw)
+
+
 def read_boss_traits(dev, det, info):
     """「?」畫面上還沒讀過特性的 Boss：點頭像 → 說明框邊讀邊往上捲到底 → 按確認回到「?」畫面。
     每隻 Boss 只讀一次（存在 monsters/index.json），之後直接用"""
@@ -1380,30 +1401,6 @@ def read_skill_levels(cfg):
         print(f"[lvl ] 還沒讀到：{'、'.join(miss)}（捲下去再讀一次）" if miss else "[lvl ] 全部技能的等級都有了")
 
 
-def train_brain(cfg):
-    import brain as brainmod
-    import cards as cardmod
-    import runstate
-    import tree as treemod
-    t = treemod.load()
-    if t is None:
-        print("[train] 沒有技能樹資料（第一次要連網下載），按一次「開始」讓它自動下載後再試")
-        return
-    br = brainmod.Brain(t, cfg, cardmod.CardDB())
-    w, by_char, report = brainmod.train(br, runstate.DECISIONS, cfg)
-    for line in report.splitlines():
-        print("[train] " + line)
-    if w is None:
-        return
-    import os
-    c = load_config()  # 只改這兩個欄位、重讀再寫（選擇器/面板可能剛寫過）
-    c["brain_weights"], c["brain_weights_by_char"] = w, by_char
-    tmp = ROOT / "config.json.tmp"
-    tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, ROOT / "config.json")
-    print("[train] 已套用：之後自動選卡會照你的選法（執行中的也會馬上換）")
-
-
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
@@ -1411,15 +1408,15 @@ def main():
     ap.add_argument("--test", metavar="IMG", help="用截圖測試辨識")
     ap.add_argument("--stats", action="store_true", help="統計 logs/picks.csv 的技能出現次數")
     ap.add_argument("--levels", action="store_true", help="讀目前畫面（貓莊園→忍術）每個技能的等級，存到 skill_levels")
-    ap.add_argument("--train", action="store_true", help="用你自己選卡（只紀錄模式）的紀錄微調依局面選卡的權重")
+    ap.add_argument("--loadouts", action="store_true", help="在任務大廳打開配裝選單，讀全部配裝名稱（第幾組）")
     ap.add_argument("--advance", action="store_true",
                     help="自動通關：3 星就繼續下一關，沒 3 星就通知並停手（也可在 config.json 設 auto_advance）")
     a = ap.parse_args()
     cfg = load_config()
     if a.levels:
         read_skill_levels(cfg)
-    elif a.train:
-        train_brain(cfg)
+    elif a.loadouts:
+        read_loadout_names(cfg)
     elif a.stats:
         stats()
     elif a.test:

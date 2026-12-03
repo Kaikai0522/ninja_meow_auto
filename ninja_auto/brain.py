@@ -2,7 +2,7 @@
 依局面選卡：分數 = Σ 權重 × 特徵（線性、看得懂為什麼選）
 
 特徵都從技能樹（tree.py）和這場狀態（runstate.py）算：
-  pref        你在選擇器排出來的卡片分數（(分數-1500)/400；沒有就用同系列平均）
+  pref        你對這張卡的偏好（模擬選卡學出來的：系列偏好 + 這張卡自己的偏好；沒學過 = 0）
   new_family  這張是「獲得X」（開新系列）
   crowd       開新系列時，技能樹已經快滿（已有系列數 / 上限）
   depth       這個系列這場已經點了幾張（聚焦）
@@ -15,15 +15,21 @@
   synergy     跨系列加成（需要另一個系列才會出的卡）
   repeat      這張這場已經選過（技能卡會重複出現；再選一次不會開通新的路徑）
   unknown     技能樹上找不到這張（角色招式、屏障修復等）
-  boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）：Boss 平均
+  boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）。
+              取最糟的那隻 Boss：吸收 = 1.5（打了反而幫 Boss 回血，這技能完全沒用）；
+              免疫 = 0.25（使用者 2026-12-04：石頭的效果 75% 機率無視免疫，還打得到）；會飛打不到土遁 = 1。2026-12-04 第 156 關兩隻 Boss 一隻吸收太陽光線，
+              以前取平均只扣 0.6，被聚焦/解鎖加分蓋過，整場一直升級太陽光線輸掉
   boss_weak   Boss 弱點 − 耐性（%/100），看這張的屬性、技能名、投射體
   boss_status 這張附帶的效果（冰凍、麻痺、燃燒…）Boss 免疫，或這張是穿透升級但 Boss 會投射體遮斷
   Boss 特性是關卡「?」裡點 Boss 頭像讀的（stageinfo.parse_traits），存在 state.stage.monsters[].traits
 
 預設權重是照規則手寫的（聚焦、技能樹快滿別亂開新的、補完合成）；
-面板「學我的選法」（= `python auto_skill.py --train`）會用你自己玩（「自動選技能卡」關掉時）的選擇微調權重，存到 config.json 的 brain_weights。
+模擬選卡（picker.py / sim.py）收集你在模擬戰鬥裡的選擇，train() 用條件 logit 同時學
+「特徵權重」（brain_weights）和「每個系列、每張卡的偏好」（brain_taste = pref），存到 config.json。
 """
 import json
+import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -33,16 +39,17 @@ import tree as treemod
 ROOT = Path(__file__).resolve().parent
 
 FEATURES = [
-    ("pref", "排序分數"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
+    ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
     ("start", "角色自帶系列"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
     ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("unknown", "技能樹沒有"),
-    ("boss_immune", "Boss免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
+    ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
 DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "big": 1.5, "unlock": 0.25,
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "unknown": 0.0,
-             "boss_immune": -1.2, "boss_weak": 0.4, "boss_status": -0.4}
+             "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
+ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
 # 投射體忍術（攻略 wiki「妖魔図鑑」：クナイ、火球、氷槍、木輪、螺旋、霊魂矢）；投射體遮斷會讓它們的穿透失效
 PROJECTILE = {"苦無", "火球", "冰矛", "木頭", "龍捲風", "靈魂矢"}
 # 卡片說明文字裡的效果 → 統一名稱（跟 stageinfo.STATUS_WORDS 同一套）
@@ -57,7 +64,7 @@ def bosses(stage):
 
 
 def boss_features(cat, node, stage):
-    """回傳 (boss_immune, boss_weak, boss_status)，Boss 平均"""
+    """回傳 (boss_immune, boss_weak, boss_status)：免疫取最糟的那隻 Boss，其他取平均"""
     bs = bosses(stage)
     if not bs or not cat:
         return 0.0, 0.0, 0.0
@@ -66,28 +73,27 @@ def boss_features(cat, node, stage):
     pierce = node is not None and not node.root and cat in PROJECTILE and ("穿透" in node.desc or "貫穿" in node.desc)
     imm = weak = bad = 0.0
     for t in bs:
-        imm += float(el in t.get("immune_el", []) or el in t.get("absorb_el", []) or cat in t.get("absorb_skill", [])
-                     or (t.get("flying") and el == "土"))
+        imm = max(imm, boss_block(t, el, cat))
         keys = [el, cat, "全部"] + (["投射體"] if cat in PROJECTILE else [])
         weak += (sum(t.get("weak", {}).get(k, 0) for k in keys) - sum(t.get("resist", {}).get(k, 0) for k in keys)) / 100
         bad += float(bool(sts and (t.get("all_status") or sts & set(t.get("immune_status", []))))
                      or (pierce and t.get("projectile_block")))
     n = len(bs)
-    return imm / n, max(-1.0, min(2.0, weak / n)), bad / n
+    return imm, max(-1.0, min(2.0, weak / n)), bad / n
+
+
+def boss_block(t, el, cat):
+    """這隻 Boss 對這個屬性/技能：吸收 1.5（完全沒用）、會飛打不到土遁 1、免疫 0.25（石頭 75% 無視免疫）、正常 0"""
+    if el in t.get("absorb_el", []) or cat in t.get("absorb_skill", []):
+        return ABSORB
+    if t.get("flying") and el == "土":
+        return 1.0
+    return IMMUNE if el in t.get("immune_el", []) or cat in t.get("immune_skill", []) else 0.0
 
 
 def is_big(n):
     """合成／進化類的大卡"""
     return ("合併前置" in n.notes or "變更為" in n.desc or "獨立忍法" in n.desc) and not n.root
-
-
-def build_key(start=None, stage=None):
-    """專屬權重的分組：大廳主角頭像（角色）優先，沒讀到才用開場技能組合。
-    不用配裝名稱（隨時會改），也不只看開場技能（不同角色可能技能一樣）"""
-    char = (stage or {}).get("char")
-    if char:
-        return "角色:" + char
-    return "技能:" + "+".join(start) if start else ""
 
 
 def state_from_snapshot(tree, snap, levels=None):
@@ -110,52 +116,23 @@ class Brain:
         self._key = None
         self.refresh(cfg)
 
-    # ---------- 卡片偏好 ----------
+    # ---------- 偏好（模擬選卡學出來的） ----------
     def refresh(self, cfg, force=False):
-        """card_scores 或卡片資料庫變了才重算節點價值"""
         self.cfg = cfg
-        scores = cfg.get("card_scores") or {}
-        mt = (getattr(self.db, "_mtime", None), len(self.db.data)) if self.db is not None else None
-        key = (json.dumps(scores, sort_keys=True), mt, json.dumps(treemod.overrides(), sort_keys=True))
-        if key == self._key and not force:
-            return
-        self._key = key
-        data = self.db.data if self.db is not None else {}
-        self.card_pref = {cid: (sc - 1500) / 400 for cid, sc in scores.items()}
-        fam = {}
-        for cid, v in self.card_pref.items():
-            f = data.get(cid, {}).get("family")
-            if f:
-                fam.setdefault(f, []).append(v)
-        self.fam_pref = {f: sum(v) / len(v) for f, v in fam.items()}
-        self.cat_pref = {}
-        ov = treemod.overrides()
-        node_vals = {}
-        self.card_node = {}
-        for cid, e in data.items():
-            nid = treemod.card_node(self.tree, cid, e, ov)
-            self.card_node[cid] = nid
-            if nid and cid in self.card_pref:
-                node_vals.setdefault(nid, []).append(self.card_pref[cid])
-        for nid, vs in node_vals.items():
-            c = self.tree.nodes[nid].category
-            self.cat_pref.setdefault(c, []).extend(vs)
-        self.cat_pref = {c: sum(v) / len(v) for c, v in self.cat_pref.items()}
-        self.node_val = {nid: sum(v) / len(v) for nid, v in node_vals.items()}
+        taste = cfg.get("brain_taste") or {}
+        self.cat_pref = dict(taste.get("fam") or {})
+        self.node_bias = dict(taste.get("node") or {})
 
     def value(self, nid):
-        if nid in self.node_val:
-            return self.node_val[nid]
-        return self.cat_pref.get(self.tree.nodes[nid].category, 0.0)
+        """這個節點的偏好 = 系列偏好 + 這張卡自己的偏好"""
+        return self.cat_pref.get(self.tree.nodes[nid].category, 0.0) + self.node_bias.get(nid, 0.0)
 
     def pref(self, card):
-        cid = card.get("id")
-        if cid in self.card_pref:
-            return self.card_pref[cid]
-        if card.get("name") in self.fam_pref:
-            return self.fam_pref[card["name"]]
         nid = card.get("node")
-        return self.value(nid) if nid else 0.0
+        if nid and nid in self.tree.nodes:
+            return self.value(nid)
+        cat = self.tree.category_of(card.get("name", "") or "")
+        return self.cat_pref.get(cat, 0.0) if cat else 0.0
 
     # ---------- 特徵 ----------
     def features(self, card, s, start=None, stage=None):
@@ -218,9 +195,7 @@ class Brain:
     def weights(self, start=None, stage=None):
         w = dict(DEFAULT_W)
         w.update(self.cfg.get("brain_weights") or {})
-        key = build_key(start, stage)
-        if key:
-            w.update((self.cfg.get("brain_weights_by_char") or {}).get(key, {}))
+        w["pref"] = 1.0  # 偏好的大小已經學在 brain_taste 裡
         return w
 
     def choose(self, cards, s, start=None, stage=None):
@@ -244,8 +219,15 @@ def explain(out):
     return ", ".join(parts)
 
 
-# ---------- 學使用者的玩法 ----------
-def _load_decisions(path):
+
+
+# ---------- 從模擬選卡學你的選法 ----------
+FIT = [k for k in NAMES if k != "pref"]  # pref 不學權重：直接學每個系列 / 每張卡的偏好（brain_taste）
+LAM_W, LAM_FAM, LAM_NODE = 2.0, 1.0, 2.0  # L2：權重拉回預設、偏好拉回 0（卡比系列拉得更緊，要更多資料才會動）
+
+
+def load_answers(path):
+    """模擬選卡的回答（logs/sim.jsonl）：有選、至少 2 個選項的"""
     out = []
     try:
         for line in Path(path).read_text(encoding="utf-8").splitlines():
@@ -253,85 +235,129 @@ def _load_decisions(path):
                 d = json.loads(line)
             except ValueError:
                 continue
-            if d.get("chosen") is not None and str(d.get("by", "")).startswith("manual") and len(d["options"]) >= 2:
+            if isinstance(d.get("chosen"), int) and len(d.get("options") or []) >= 2:
                 out.append(d)
     except OSError:
         pass
     return out
 
 
-def _matrix(brain, decisions, levels):
-    X, y, groups, chars = [], [], [], []
-    for d in decisions:
-        s = state_from_snapshot(brain.tree, d["state"], levels)
-        start = d["state"].get("start")
-        rows = []
-        for o in d["options"]:
-            card = {"id": o.get("id"), "name": o.get("family"), "node": o.get("node")}
-            if card["id"] and card["id"] in brain.card_node:  # 用目前的對應（可能修正過）
-                card["node"] = brain.card_node[card["id"]]
-            f = brain.features(card, s, start, d["state"].get("stage"))
-            rows.append([f[k] for k in NAMES])
-        X.append(np.array(rows, float))
-        y.append(int(d["chosen"]))
-        groups.append(d.get("run", ""))
-        chars.append(build_key(start, d["state"].get("stage")))
-    return X, y, groups, chars
+def _design(brain, rows, levels):
+    """特徵張量：X (題數, 選項數, 特徵)、遮罩、每個選項的系列/節點編號、選了第幾個、哪一場"""
+    k = max(len(r["options"]) for r in rows)
+    cats = {c: i for i, c in enumerate(brain.tree.categories)}
+    nodes = {n: i for i, n in enumerate(brain.tree.nodes)}
+    X = np.zeros((len(rows), k, len(FIT)))
+    M = np.zeros((len(rows), k), bool)
+    ci = np.zeros((len(rows), k), int)
+    ni = np.zeros((len(rows), k), int)
+    y = np.zeros(len(rows), int)
+    for a, r in enumerate(rows):
+        st = r["state"]
+        s = state_from_snapshot(brain.tree, st, r.get("levels") or levels)
+        for b, o in enumerate(r["options"]):
+            nid = o.get("node")
+            if nid not in nodes:
+                continue
+            f = brain.features({"node": nid, "name": o.get("family")}, s, st.get("start"), st.get("stage"))
+            X[a, b] = [f[n] for n in FIT]
+            M[a, b] = True
+            ci[a, b] = cats.get(brain.tree.nodes[nid].category, 0)
+            ni[a, b] = nodes[nid]
+        y[a] = r["chosen"]
+    ok = M[np.arange(len(rows)), y]
+    return {"X": X[ok], "M": M[ok], "ci": ci[ok], "ni": ni[ok], "y": y[ok],
+            "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": len(cats), "N": len(nodes)}
 
 
-def _fit(X, y, w0, lam, iters=400, lr=0.1):
-    w = w0.copy()
-    for _ in range(iters):
-        g = -2 * lam * (w - w0)
-        for x, c in zip(X, y):
-            z = x @ w
-            p = np.exp(z - z.max())
-            p /= p.sum()
-            g += x[c] - p @ x
-        w += lr * g / max(1, len(X))
-    return w
+def _util(D, w, bc, bn, idx=None):
+    sl = slice(None) if idx is None else idx
+    u = D["X"][sl] @ w + bc[D["ci"][sl]] + bn[D["ni"][sl]]
+    return np.where(D["M"][sl], u, -1e9)
 
 
-def _acc(X, y, w):
-    return sum(int(np.argmax(x @ w) == c) for x, c in zip(X, y)) / max(1, len(X))
+def _fit(D, idx, w0, iters=400, lr=0.05):
+    """條件 logit（每題是「在這幾張裡選一張」的 softmax），Adam 最大化 平均對數概似 − L2"""
+    X, M, ci, ni, y = (D[k][idx] for k in ("X", "M", "ci", "ni", "y"))
+    n = max(1, len(y))
+    Y = np.zeros(M.shape)
+    Y[np.arange(len(y)), y] = 1
+    params = [w0.copy(), np.zeros(D["C"]), np.zeros(D["N"])]
+    m1 = [np.zeros_like(p) for p in params]
+    m2 = [np.zeros_like(p) for p in params]
+    for t in range(1, iters + 1):
+        w, bc, bn = params
+        u = np.where(M, X @ w + bc[ci] + bn[ni], -1e9)
+        p = np.exp(u - u.max(1, keepdims=True))
+        p /= p.sum(1, keepdims=True)
+        R = (Y - p) * M
+        g = [np.einsum("nk,nkf->f", R, X) - 2 * LAM_W * (w - w0),
+             np.bincount(ci[M], R[M], D["C"]) - 2 * LAM_FAM * bc,
+             np.bincount(ni[M], R[M], D["N"]) - 2 * LAM_NODE * bn]
+        for j in range(3):
+            gj = g[j] / n
+            m1[j] = 0.9 * m1[j] + 0.1 * gj
+            m2[j] = 0.999 * m2[j] + 0.001 * gj * gj
+            params[j] = params[j] + lr * (m1[j] / (1 - 0.9 ** t)) / (np.sqrt(m2[j] / (1 - 0.999 ** t)) + 1e-8)
+    return params
 
 
-def train(brain, decisions_path, cfg, lam=0.3):
-    """回傳 (新權重 dict, 角色專屬權重 dict, 報告文字)"""
-    dec = _load_decisions(decisions_path)
-    if not dec:
-        return None, None, "還沒有你自己選卡的紀錄，先照上面的步驟自己玩幾場。"
-    X, y, groups, chars = _matrix(brain, dec, cfg.get("skill_levels") or {})
-    w0 = np.array([DEFAULT_W[k] for k in NAMES], float)
-    pref_only = np.array([1.0 if k == "pref" else 0.0 for k in NAMES])
-    # 以「場」為單位留一法：拿掉一場訓練、預測那一場
-    runs = sorted(set(groups))
-    hit_ctx = hit_pref = hit_def = n = 0
+def _hits(D, idx, params):
+    u = _util(D, *params, idx=idx)
+    return (u.argmax(1) == D["y"][idx]).astype(int)
+
+
+def train(brain, path, cfg):
+    """回傳 (權重 dict, 偏好 dict, 報告 dict)；沒有資料時前兩個是 None"""
+    rows = load_answers(path)
+    if not rows:
+        return None, None, {"n": 0, "text": "還沒有回答，先在模擬選卡裡選幾題。"}
+    levels = cfg.get("skill_levels") or {}
+    w0 = np.array([DEFAULT_W[k] for k in FIT], float)
+    zero = Brain(brain.tree, {**cfg, "brain_taste": {}}, None)  # 驗證時不用已經學過的偏好算特徵，免得偷看答案
+    D0 = _design(zero, rows, levels)
+    allidx = np.arange(len(D0["y"]))
+    runs = sorted(set(D0["g"]))
+    rep = {"time": time.strftime("%Y-%m-%d %H:%M"), "n": len(D0["y"]), "runs": len(runs)}
+    rep["random"] = round(float(np.mean(1 / D0["M"].sum(1))), 3) if len(allidx) else 0
     if len(runs) >= 2:
-        for r in runs:
-            tr = [j for j, g in enumerate(groups) if g != r]
-            te = [j for j, g in enumerate(groups) if g == r]
-            w = _fit([X[j] for j in tr], [y[j] for j in tr], w0, lam)
-            for j in te:
-                hit_ctx += int(np.argmax(X[j] @ w) == y[j])
-                hit_pref += int(np.argmax(X[j] @ pref_only) == y[j])
-                hit_def += int(np.argmax(X[j] @ w0) == y[j])
-                n += 1
-    w = _fit(X, y, w0, lam)
-    by_char = {}
-    for sig in sorted(set(chars)):
-        idx = [j for j, c in enumerate(chars) if c == sig]
-        if sig and len(idx) >= 30:  # 這個角色紀錄夠多才給它專屬權重，且拉回整體權重的力道更強
-            wc = _fit([X[j] for j in idx], [y[j] for j in idx], w, lam * 4)
-            by_char[sig] = {k: round(float(v), 3) for k, v in zip(NAMES, wc)}
-    lines = [f"手動選卡紀錄 {len(dec)} 筆、{len(runs)} 場"]
-    if n:
-        lines.append(f"留一場驗證命中率：依局面（微調後）{hit_ctx / n:.0%}、預設權重 {hit_def / n:.0%}、"
-                     f"只看排序分數 {hit_pref / n:.0%}（{n} 次選卡）")
+        # 以「場」為單位交叉驗證（最多 10 份）：拿沒看過的場次來考，才知道是不是真的學到你的選法
+        rnd = random.Random(0)
+        order = runs[:]
+        rnd.shuffle(order)
+        fold = {r: i % min(10, len(runs)) for i, r in enumerate(order)}
+        learned, default = [], []
+        zeros = (w0, np.zeros(D0["C"]), np.zeros(D0["N"]))
+        for f in sorted(set(fold.values())):
+            te = np.array([j for j, g in enumerate(D0["g"]) if fold[g] == f])
+            tr = np.array([j for j, g in enumerate(D0["g"]) if fold[g] != f])
+            if not len(te) or not len(tr):
+                continue
+            learned += list(_hits(D0, te, _fit(D0, tr, w0)))
+            default += list(_hits(D0, te, zeros))
+        rep["cv"] = {"learned": round(float(np.mean(learned)), 3), "default": round(float(np.mean(default)), 3),
+                     "n": len(learned)}
+    D = _design(brain, rows, levels)
+    w, bc, bn = _fit(D, np.arange(len(D["y"])), w0)
+    rep["train_acc"] = round(float(np.mean(_hits(D, np.arange(len(D["y"])), (w, bc, bn)))), 3)
+    weights = {k: round(float(v), 3) for k, v in zip(FIT, w)}
+    nodes = list(brain.tree.nodes)
+    taste = {"fam": {c: round(float(v), 3) for c, v in zip(brain.tree.categories, bc) if abs(v) > 1e-3},
+             "node": {nodes[i]: round(float(v), 3) for i, v in enumerate(bn) if abs(v) > 1e-3}}
+    rep["weights"] = weights
+    rep["text"] = report_text(rep, taste)
+    return weights, taste, rep
+
+
+def report_text(rep, taste):
+    lines = [f"模擬選卡 {rep['n']} 題、{rep['runs']} 場"]
+    cv = rep.get("cv")
+    if cv:
+        lines.append(f"拿沒學過的場次考：學到的 {cv['learned']:.0%}、預設 {cv['default']:.0%}、"
+                     f"亂猜 {rep['random']:.0%}（{cv['n']} 題）")
     else:
-        lines.append("只有 1 場，先不做驗證（至少要 2 場）")
-    lines.append(f"全部資料上的命中率：{_acc(X, y, w):.0%}")
-    lines.append("權重：" + "、".join(f"{LABEL[k]} {DEFAULT_W[k]:+.2f}→{v:+.2f}" for k, v in zip(NAMES, w)))
-    if by_char:
-        lines.append("角色專屬權重：" + "、".join(by_char))
-    return {k: round(float(v), 3) for k, v in zip(NAMES, w)}, by_char, "\n".join(lines)
+        lines.append("至少要 2 場才能拿沒學過的場次考")
+    fam = sorted((taste.get("fam") or {}).items(), key=lambda kv: -kv[1])
+    if fam:
+        lines.append("最想要：" + "、".join(c for c, v in fam[:4] if v > 0))
+    return "\n".join(lines)

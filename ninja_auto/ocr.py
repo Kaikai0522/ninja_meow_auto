@@ -108,3 +108,13 @@ def read_accurate(img):
     with _plock:
         r = eng.predict(np.ascontiguousarray(img))[0]
     return [t.strip() for t in r["rec_texts"] if t.strip()]
+
+
+def read_boxes(img):
+    """PaddleOCR 讀每一行，回傳 [(文字, (x0, y0, x1, y1)), ...]（座標是 img 裡的）；不能用時回傳 []"""
+    eng = _load_paddle()
+    if eng is None:
+        return []
+    with _plock:
+        r = eng.predict(np.ascontiguousarray(img))[0]
+    return [(t.strip(), tuple(int(v) for v in b)) for t, b in zip(r["rec_texts"], r["rec_boxes"]) if t.strip()]

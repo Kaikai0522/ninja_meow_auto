@@ -55,7 +55,7 @@ STATUS_WORDS = {"燃燒": "燃燒", "點燃": "燃燒", "點火": "燃燒", "冰
 ALL_STATUS = ("所有狀態", "所有異常", "狀態異常", "異常狀態", "全部狀態")
 # 給「別的妖魔」的效果（例：麒麟復活時「範圍內怪物…所有異常狀態免疫」），不是這隻自己的免疫
 OTHERS = ("範圍內", "周圍", "其他妖魔", "其他怪物", "召喚")
-TRAITS_V = 2  # 解析規則改了就加 1：StageReader 會用存下來的原文（traits_raw）重新解析，不用再去遊戲裡點
+TRAITS_V = 3  # 解析規則改了就加 1：StageReader 會用存下來的原文（traits_raw）重新解析，不用再去遊戲裡點
 
 ELEMENTS = "火水雷土風秘光暗"
 _lock = threading.Lock()
@@ -199,7 +199,7 @@ _ARROW_UP, _ARROW_DOWN = "▲A△ΔＡ", "▼vV▽ｖＶ"
 
 def _norm_text(t):
     t = t.replace(" ", "").replace("：", ":").replace("遯", "遁").replace("盾", "遁").replace("祕", "秘")
-    t = t.replace("屬牲", "屬性").replace("特黴", "特徵")
+    t = t.replace("屬牲", "屬性").replace("特黴", "特徵").replace("特征", "特徵")
     # 各行直接接起來（一句話可能被折成兩行），但「弱點:」「特徵:」這些欄位前面要斷開，不然上一欄的屬性會算進下一欄
     return re.sub(r"(速度|弱點|耐性|特徵|特性|技能|免疫|吸收)(?=:)", lambda m: "，" + m.group(1), t)
 
@@ -245,7 +245,9 @@ def parse_traits(screens, categories=()):
                     tr["all_status"] = True
             if ("恢復" in clause or "回復" in clause) and ("擊中" in clause or "攻擊" in clause) \
                     and not any(w in clause for w in OTHERS):  # 「被水遁術&火遁術擊中時恢復體力」= 吸收
-                els, skills = _targets(clause, categories)
+                # 只看「被」和「擊中」中間：OCR 把「特征」讀成簡體時沒斷開，前面弱點那句的「風遁/火遁」被算成吸收（赤舌大怪）
+                m = re.search(r"被([^被]*?)(擊中|攻擊)", clause)
+                els, skills = _targets(m.group(1) if m else clause, categories)
                 tr["absorb_el"] |= els
                 tr["absorb_skill"] |= skills
             if "吸收" in clause:
@@ -295,9 +297,10 @@ class StageReader:
 
     def _reparse(self):
         """解析規則改過（TRAITS_V）：用存下來的原文重新解析 Boss 特性。
-        traits 是 null 的不動：那是面板按了「讀錯了，重新讀取」，要回遊戲重點（以前會被這裡用舊原文還原，按了沒用）"""
+        traits_manual（面板「手動修改」存的）不動；traits 是 null 的也不動：那是面板按了「讀錯了，重新讀取」，要回遊戲重點（以前會被這裡用舊原文還原，按了沒用）"""
         old = [k for k, e in self.monsters.data.items()
-               if e.get("traits_raw") and e.get("traits") is not None and e.get("traits_v") != TRAITS_V]
+               if e.get("traits_raw") and e.get("traits") is not None and e.get("traits_v") != TRAITS_V
+               and not e.get("traits_manual")]  # 使用者在面板手動改過的不動
         if not old:
             return
         import tree as treemod
@@ -431,7 +434,8 @@ class StageReader:
 
     def save_traits(self, mid, name, traits, raw):
         self.monsters.update(mid, name=name or self.monsters.data.get(mid, {}).get("name", ""), traits=traits,
-                             traits_raw=raw, traits_v=TRAITS_V, traits_t=time.strftime("%Y-%m-%d %H:%M:%S"))
+                             traits_raw=raw, traits_v=TRAITS_V, traits_manual=False,
+                             traits_t=time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def tap_point(screen, p):

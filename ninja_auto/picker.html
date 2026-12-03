@@ -3,19 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>忍者喵喵 技能卡偏好選擇器</title>
+<title>忍者喵喵 模擬選卡</title>
 <style>
-  /* Material 3 深色，顏色跟控制面板（panel.py 的 C）同一套；右側排行榜用金銀銅獎牌 */
+  /* Material 3 深色，顏色跟控制面板（panel.py 的 C）同一套 */
   :root {
     --bg: #111318; --rail: #191C20; --card: #1D2024; --muted: #282A2F; --hover: #33353A; --line: #3A3D44;
     --text: #E2E2E9; --hint: #C4C6D0; --dim: #8E9099;
     --primary: #A8C7FA; --primary-hi: #BCD3FB; --on-primary: #062E6F; --sel: #3E4759; --on-sel: #DCE2F9;
-    --tertiary: #D0BCFF; --ok: #8DD5A4; --err: #FFB4AB; --on-err: #690005;
-    --gold: #F5C04A; --on-gold: #3A2600; --silver: #C9CED6; --on-silver: #2A2E35; --bronze: #D39A66; --on-bronze: #3A1E08;
+    --tertiary: #D0BCFF; --ok: #8DD5A4; --on-ok: #00391C; --warn: #F5D58A; --err: #FFB4AB; --on-err: #690005;
+    --gold: #F5C04A;
     --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 28px;
     --ease: cubic-bezier(.2, 0, 0, 1);
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); overflow: hidden;
          font: 15px/1.5 "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; }
@@ -23,7 +24,7 @@
   :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   svg.i { width: 22px; height: 22px; fill: currentColor; flex: none; }
 
-  .app { height: 100vh; display: grid; grid-template-columns: 88px minmax(0, 1fr) 340px; }
+  .app { height: 100vh; display: grid; grid-template-columns: 88px minmax(0, 1fr) 320px; }
 
   /* 左側導覽列 */
   .rail { background: var(--rail); display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 12px; }
@@ -39,114 +40,156 @@
   .rail .stat b { display: block; color: var(--text); font-size: 18px; }
 
   /* 中間主區 */
-  main { min-width: 0; display: flex; flex-direction: column; padding: 24px 32px; overflow: hidden; }
+  main { min-width: 0; display: flex; flex-direction: column; padding: 18px 28px 14px; overflow: hidden auto; }
   .page { display: none; flex: 1; min-height: 0; flex-direction: column; }
   .page.on { display: flex; }
-  .head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .head h1 { font-size: 24px; margin: 0; font-weight: 700; }
-  .head .sub { color: var(--hint); font-size: 14px; width: 100%; margin-top: 2px; }
-  .seg { display: flex; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; margin-left: auto; }
-  .seg button { border: 0; background: none; cursor: pointer; padding: 6px 16px; font-size: 14px; font-weight: 700; color: var(--hint);
-                display: flex; align-items: center; gap: 6px; min-height: 36px; }
-  .seg button + button { border-left: 1px solid var(--line); }
-  .seg button.on { background: var(--sel); color: var(--on-sel); }
-
-  .opts { flex: 1; min-height: 0; display: flex; gap: 28px; justify-content: center; align-items: center; padding: 24px 0 8px; }
-  /* 寬度同時受「主區寬度 / 張數」和「可用高度」限制，卡片才不會被切掉 */
-  .opt { position: relative; cursor: pointer; border: 0; padding: 8px; border-radius: var(--r-xl); background: var(--card); flex: none;
-         width: min(calc((100% - 28px * (var(--k) - 1)) / var(--k)), calc((100vh - 250px) * .43), 300px);
-         aspect-ratio: 430 / 1000; outline: 3px solid transparent;
-         transition: transform .18s var(--ease), outline-color .18s var(--ease), background .18s var(--ease); }
-  .opt:hover, .opt:focus-visible { outline-color: var(--primary); transform: translateY(-6px); background: var(--muted); }
-  .opt img { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: 20px; }
-  .opt .k { position: absolute; top: -10px; left: -10px; width: 34px; height: 34px; border-radius: 50%;
-            background: var(--primary); color: var(--on-primary); font-weight: 900; display: grid; place-items: center; }
-  .acts { display: flex; gap: 12px; justify-content: center; padding-top: 12px; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 20px; border-radius: 20px; cursor: pointer;
+  .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .head h1 { font-size: 22px; margin: 0; font-weight: 700; }
+  .head .acts { margin-left: auto; display: flex; gap: 8px; }
+  .prog { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; margin: 8px 0 0; }
+  .prog i { display: block; height: 100%; background: var(--primary); border-radius: 3px; transition: width .3s var(--ease); }
+  .howto { margin: 10px 0 0; padding: 10px 16px; border-radius: var(--r-md); background: #A8C7FA14; color: var(--on-sel);
+           font-size: 14px; display: flex; align-items: center; gap: 10px; }
+  .howto b { color: var(--primary); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 18px; border-radius: 20px; cursor: pointer;
          border: 1px solid var(--line); background: none; color: var(--primary); font-size: 14px; font-weight: 700;
-         transition: background .15s var(--ease); }
+         transition: background .15s var(--ease); white-space: nowrap; }
   .btn:hover { background: #A8C7FA14; }
+  .btn:disabled { opacity: .4; cursor: default; background: none; }
   .btn.fill { background: var(--primary); color: var(--on-primary); border: 0; }
   .btn.fill:hover { background: var(--primary-hi); }
-  .btn.ok { background: var(--ok); color: #00391C; border: 0; }
   .btn.danger { background: var(--err); color: var(--on-err); border: 0; }
   .btn svg.i { width: 18px; height: 18px; }
-  .kbd { color: var(--dim); font-size: 12px; text-align: center; margin-top: 8px; }
+  .kbd { color: var(--dim); font-size: 12px; text-align: center; margin-top: 6px; }
   .empty { color: var(--hint); text-align: center; margin: auto; line-height: 1.8; }
 
+  /* 這場的狀況 */
+  .board { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .panel { background: var(--card); border-radius: var(--r-lg); padding: 10px 14px 12px; min-width: 0; }
+  .panel h2 { font-size: 13px; color: var(--hint); margin: 0 0 8px; font-weight: 700; display: flex; gap: 8px; align-items: baseline; }
+  .panel h2 small { font-weight: 400; color: var(--dim); }
+  .slots { display: grid; grid-template-columns: repeat(var(--cap, 5), minmax(0, 1fr)); gap: 8px; }
+  .slot { background: var(--muted); border-radius: var(--r-md); padding: 8px 6px 6px; text-align: center; min-width: 0; position: relative; }
+  .slot.emptyslot { background: none; border: 1px dashed var(--line); color: var(--dim); font-size: 12px; display: grid; place-items: center; min-height: 96px; }
+  .slot.fresh { animation: pop 1.2s var(--ease); }
+  @keyframes pop { 0%, 30% { background: var(--sel); } }
+  .slot img { width: 40px; height: 40px; border-radius: 50%; background: #D9D9D9; display: block; margin: 0 auto 2px; }
+  .slot .nm { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .slot .sm { font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .slot .badge { position: absolute; top: 4px; left: 4px; font-size: 10px; font-weight: 700; background: var(--sel); color: var(--on-sel);
+                 border-radius: 6px; padding: 0 5px; }
+  .slot .ups { font-size: 11px; color: var(--hint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .boss { display: flex; gap: 10px; align-items: flex-start; }
+  .boss + .boss { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--muted); }
+  .boss img { width: 40px; height: 40px; border-radius: var(--r-sm); background: var(--muted); flex: none; }
+  .boss .nm { font-weight: 700; font-size: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .chip { font-size: 12px; border-radius: 6px; padding: 0 6px; background: var(--muted); color: var(--hint); white-space: nowrap; }
+  .chip.bad { background: #FFB4AB24; color: var(--err); }
+  .chip.warn { background: #F5D58A1F; color: var(--warn); }
+  .chip.good { background: #8DD5A424; color: var(--ok); }
+  .chip.info { background: var(--sel); color: var(--on-sel); }
+  .none { color: var(--dim); font-size: 13px; }
+  .trail { display: flex; gap: 4px; flex-wrap: wrap; max-height: 48px; overflow: hidden; }
+
+  /* 三張卡 */
+  .opts { flex: 1; min-height: 210px; display: flex; gap: 20px; justify-content: center; align-items: flex-start; padding: 14px 0 4px; }
+  /* 視窗太矮、直的放不下時：說明放卡面右邊（fitCards 切換） */
+  .opts.side .opt { flex-direction: row; align-items: flex-start; gap: 10px; }
+  .opts.side .meta { flex: 1; width: auto; }
+  /* 卡面固定比例（截圖 430×985 只留上面 760，下面是空的）；寬度跟著剩下的高度縮放 */
+  .opt { position: relative; cursor: pointer; border: 0; padding: 0; background: none; text-align: left; min-width: 0;
+         flex: 0 0 auto; width: clamp(110px, calc((100vh - 600px) * .566), 250px);  /* 實際寬度由 fitCards() 依剩下的高度算 */
+         display: flex; flex-direction: column; gap: 6px; border-radius: var(--r-xl); }
+  .opt .face { position: relative; aspect-ratio: 430 / 760; flex: none; border-radius: 22px; outline: 3px solid transparent; overflow: hidden;
+               background: var(--card); transition: transform .18s var(--ease), outline-color .18s var(--ease); }
+  .opt:hover .face, .opt:focus-visible .face { outline-color: var(--primary); transform: translateY(-4px); }
+  .opt .face img.shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+  /* 截圖上的等級（例如 1»2）是當時那場的，蓋掉換成這場的 */
+  .opt .lvband { position: absolute; left: 0; right: 0; top: 61.7%; transform: translateY(-50%); text-align: center;
+                 font-weight: 900; font-size: 14px; color: #fff; background: #23262E; padding: 3px 0; }
+  .opt .lvband.new { color: var(--gold); }
+  .opt .k { position: absolute; top: 8px; left: 8px; width: 30px; height: 30px; border-radius: 50%; z-index: 2;
+            background: var(--primary); color: var(--on-primary); font-weight: 900; display: grid; place-items: center; }
+  /* 沒有截圖時的文字卡 */
+  .tcard { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 14px;
+           background: linear-gradient(#3A3F4E 0 34%, #23262E 34%); text-align: center; }
+  .tcard .tt { font-size: 20px; font-weight: 900; color: #fff; }
+  .tcard img { width: 46%; aspect-ratio: 1; border-radius: 50%; background: #D9D9D9; margin: 14px 0 0; border: 4px solid #fff; }
+  .tcard .lvband { position: static; transform: none; margin: 12px -14px; align-self: stretch; }
+  .tcard .dd { color: #fff; font-weight: 700; font-size: 15px; line-height: 1.5; }
+  /* 卡片下方：寬度跟卡面一樣，標籤太長就換行，不能超出去蓋到隔壁 */
+  .meta { padding: 0 4px; min-height: 0; width: 100%; min-width: 0; overflow: hidden; }
+  .meta .nm { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+  .meta .nm small { display: block; color: var(--dim); font-weight: 400; font-size: 12px;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta .chips { margin: 4px 0 2px; }
+  .meta .chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; line-height: 1.45; padding: 1px 6px; }
+  .meta .ln { font-size: 12px; color: var(--hint); line-height: 1.5; margin-top: 2px; overflow-wrap: anywhere; }
+  .meta .ln b { color: var(--dim); font-weight: 400; }
+  .done { margin: auto; text-align: center; }
+  .done h2 { margin: 0 0 6px; }
+  .done p { color: var(--hint); margin: 0 0 16px; }
+  /* 開場前選配裝 */
+  .choose { margin: auto; width: min(900px, 100%); }
+  .choose h2 { margin: 0 0 4px; font-size: 18px; }
+  .choose > p { color: var(--hint); margin: 0 0 14px; font-size: 14px; }
+  .los { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .lo { background: var(--card); border: 2px solid transparent; border-radius: var(--r-lg); padding: 12px 14px; cursor: pointer;
+        text-align: left; transition: background .15s var(--ease), border-color .15s var(--ease); }
+  .lo:hover, .lo:focus-visible { background: var(--muted); border-color: var(--primary); }
+  .lo .hd { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+  .lo .hd .k { width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 13px;
+               font-weight: 900; display: grid; place-items: center; flex: none; }
+  .lo .hd small { color: var(--dim); font-weight: 400; }
+  .lo .sk { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .lo .sk span { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  .lo .sk img { width: 26px; height: 26px; border-radius: 50%; background: #D9D9D9; }
+  .lo .sk .chip { margin-left: 2px; }
+
   /* 卡片頁 */
-  .tools { display: flex; gap: 12px; margin: 16px 0 12px; flex-wrap: wrap; }
+  .tools { display: flex; gap: 12px; margin: 14px 0 12px; flex-wrap: wrap; }
   .field { display: flex; align-items: center; gap: 8px; background: var(--muted); border-radius: 28px; padding: 0 16px; min-height: 44px; flex: 1; min-width: 200px; }
   .field input { flex: 1; min-width: 0; background: none; border: 0; color: var(--text); font: inherit; outline: none; }
   select { background: var(--muted); color: var(--text); border: 0; border-radius: 28px; padding: 0 16px; min-height: 44px; font: inherit; }
+  .sub { color: var(--hint); font-size: 14px; width: 100%; margin-top: 2px; }
   .grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
           gap: 12px; align-content: start; padding: 4px 4px 24px; }
   .tile { background: var(--card); border: 0; border-radius: var(--r-lg); padding: 8px; cursor: pointer; text-align: left;
           transition: background .15s var(--ease); }
   .tile:hover { background: var(--muted); }
   .tile img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: var(--r-md); display: block; }
-  .tile .t { font-weight: 700; font-size: 14px; margin-top: 6px; }
+  .tile .t { font-weight: 700; font-size: 14px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile .m { color: var(--hint); font-size: 12px; }
 
-  /* 排名頁 */
-  .list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 4px 24px; }
-  .lrow { display: grid; grid-template-columns: 36px 64px minmax(0, 1fr) 84px 152px; gap: 14px; align-items: center;
-          min-height: 76px; padding: 6px 12px; border-radius: var(--r-lg); border: 2px solid transparent; cursor: grab;
-          transition: background .15s var(--ease); }
-  .lrow:nth-child(odd) { background: var(--card); }
-  .lrow:hover { background: var(--muted); }
-  .lrow.cur { border-color: var(--primary); }
-  .lrow.flash { animation: flash 1.4s var(--ease); }
-  @keyframes flash { 0%, 40% { background: var(--sel); } }
-  .lrow .no { width: 32px; height: 32px; font-size: 14px; }
-  .lrow .thumb { width: 64px; height: 64px; border-radius: var(--r-md); }
-  .lrow .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lrow .t .lv { color: var(--dim); font-weight: 400; font-size: 13px; margin-left: 6px; }
-  .lrow .t .fam { font-size: 12px; font-weight: 700; color: var(--on-sel); background: var(--sel); border-radius: 8px; padding: 1px 8px; margin-left: 8px; }
-  .lrow .d { color: var(--hint); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .lrow .s { text-align: right; font-weight: 900; font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1.2; }
-  .lrow .s small { display: block; font-size: 12px; font-weight: 400; color: var(--hint); white-space: nowrap; }
-  .lrow .s small .adj { color: var(--tertiary); }
-  .lrow.new .s { color: var(--dim); font-weight: 400; }
-  .ctl { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
-  .ctl input { width: 46px; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--text);
-               font: inherit; font-size: 13px; text-align: center; }
-  .ctl input:focus { outline: 2px solid var(--primary); border-color: transparent; }
-  .drop-before { box-shadow: 0 -3px 0 var(--primary); }
-  .drop-after { box-shadow: 0 3px 0 var(--primary); }
-  .dragging { opacity: .35; }
-
-  /* 右側排行榜 */
-  aside { background: var(--rail); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #00000040; }
-  aside .top { padding: 20px 16px 8px; }
-  aside h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
-  aside h2 small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--dim); }
-  aside .hint { color: var(--hint); font-size: 12px; margin: 4px 0 0; line-height: 1.6; }
-  .rank { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 8px 8px; }
-  .row { display: grid; grid-template-columns: 28px 40px minmax(0, 1fr) auto; gap: 10px; align-items: center;
-         height: 56px; padding: 0 8px; border-radius: var(--r-md); cursor: pointer; border: 2px solid transparent;
-         transition: background .15s var(--ease); }
-  .row:hover { background: var(--card); }
-  .row.cur { border-color: var(--primary); background: #A8C7FA12; }
-  .no { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--dim); }
-  .no.g1 { background: var(--gold); color: var(--on-gold); }
-  .no.g2 { background: var(--silver); color: var(--on-silver); }
-  .no.g3 { background: var(--bronze); color: var(--on-bronze); }
-  .row.top1 { background: #F5C04A14; }
-  .thumb { width: 40px; height: 40px; border-radius: var(--r-sm); background-size: 250% auto; background-position: 50% 24%; background-color: var(--muted); }  /* 只露出技能圖示 */
-  .row .t, .row .d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row .t { font-size: 14px; font-weight: 700; }
-  .row .t .lv { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
-  .row .d { font-size: 12px; color: var(--hint); }
-  .row .d .adj { color: var(--tertiary); }
-  .row .s { text-align: right; font-weight: 900; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .row.top1 .s { color: var(--gold); }
-  .row.new .s { color: var(--dim); font-weight: 400; }
-  .more { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--hint); cursor: pointer; display: grid; place-items: center; }
-  .more:hover { background: var(--hover); color: var(--text); }
-  .more svg.i { width: 20px; height: 20px; }
-  aside .foot { padding: 12px 16px 16px; border-top: 1px solid var(--muted); }
-  aside .foot .btn { width: 100%; justify-content: center; min-height: 48px; font-size: 15px; border-radius: 24px; }
+  /* 右側：程式學得怎樣 */
+  aside { background: var(--rail); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #00000040;
+          overflow-y: auto; padding: 18px 16px; gap: 14px; }
+  aside h2 { margin: 0; font-size: 17px; }
+  aside .lead { color: var(--hint); font-size: 12px; margin: 2px 0 0; line-height: 1.6; }
+  .big { font-size: 40px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 14px; font-weight: 400; color: var(--hint); margin-left: 6px; }
+  .meter { position: relative; height: 10px; border-radius: 5px; background: var(--muted); margin: 8px 0 4px; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--ok); transition: width .3s var(--ease); }
+  .meter u { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--hint); }
+  .note { color: var(--dim); font-size: 12px; line-height: 1.6; }
+  .box { background: var(--card); border-radius: var(--r-lg); padding: 12px 14px; }
+  .box h3 { margin: 0 0 6px; font-size: 13px; color: var(--hint); }
+  .state { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.on { background: var(--ok); }
+  .dot.busy { background: var(--warn); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  .fam { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 0; }
+  .fam img { width: 22px; height: 22px; border-radius: 50%; background: #D9D9D9; }
+  .fam .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; }
+  .fam .bar i { display: block; height: 100%; background: var(--ok); }
+  .fam.neg .bar i { background: var(--err); }
+  .wl { font-size: 13px; color: var(--hint); margin: 2px 0; }
+  .wl b { color: var(--text); }
+  .last { font-size: 13px; border-radius: var(--r-md); padding: 8px 12px; background: var(--card); }
+  .last.hit { background: #8DD5A41A; }
+  .last.miss { background: #FFB4AB14; }
 
   /* 對話框、提示 */
   .scrim { position: fixed; inset: 0; background: #000000A0; display: none; place-items: center; z-index: 8; }
@@ -163,74 +206,78 @@
   .sim .p { color: var(--hint); }
   .sim .btn { width: 100%; justify-content: center; min-height: 32px; padding: 0 8px; margin-top: 6px; font-size: 12px; }
   .dlg .row2 { display: flex; gap: 12px; margin-top: 20px; }
-  .snack { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
-           background: #E2E2E9; color: #2E3036; padding: 14px 20px; border-radius: var(--r-sm); font-size: 14px; font-weight: 700;
+  .guide { background: var(--card); border-radius: var(--r-xl); padding: 28px 32px; width: min(640px, 94vw); max-height: 92vh; overflow: auto; }
+  .guide h3 { margin: 0 0 4px; font-size: 22px; }
+  .guide .lead2 { color: var(--hint); margin: 0 0 18px; }
+  .step { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; margin-bottom: 14px; }
+  .step .n { width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-weight: 900;
+             display: grid; place-items: center; }
+  .step b { display: block; }
+  .step span { color: var(--hint); font-size: 14px; }
+  .guide .tip { background: var(--muted); border-radius: var(--r-md); padding: 10px 14px; color: var(--hint); font-size: 13px; margin: 4px 0 18px; }
+  .snack { position: fixed; bottom: 24px; left: calc(50% - 120px); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+           background: #E2E2E9; color: #2E3036; padding: 12px 20px; border-radius: var(--r-sm); font-size: 14px; font-weight: 700;
            transition: opacity .2s var(--ease), transform .2s var(--ease); z-index: 9; }
   .snack.on { opacity: 1; transform: translate(-50%, 0); }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-  @media (max-width: 1100px) { .app { grid-template-columns: 80px minmax(0, 1fr) 300px; } main { padding: 20px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  @media (max-width: 1150px) { .app { grid-template-columns: 76px minmax(0, 1fr) 280px; } main { padding: 14px 16px; } .board { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
   <symbol id="i-cards" viewBox="0 0 24 24"><path d="M4 6h2v14h12v2H6a2 2 0 0 1-2-2V6zm6-4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v12h10V4H10z"/></symbol>
-  <symbol id="i-quiz" viewBox="0 0 24 24"><path d="M11 18h2v-2h-2v2zm1-16a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-14a4 4 0 0 0-4 4h2a2 2 0 1 1 4 0c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><path d="M11 18h2v-2h-2v2zm1-16a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-14a4 4 0 0 0-4 4h2a2 2 0 1 1 4 0c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm8-2h8v8h-8v-8zm2 2v4h4v-4h-4z"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.9 7.9 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></symbol>
-  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></symbol>
-  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
-  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5a2 2 0 0 0-2 2v1a5 5 0 0 0 4.4 4.96A5 5 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5 5 0 0 0 3.6-2.94A5 5 0 0 0 21 8V7a2 2 0 0 0-2-2zM5 8V7h2v3.82A3 3 0 0 1 5 8zm14 0a3 3 0 0 1-2 2.82V7h2v1z"/></symbol>
-  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></symbol>
-  <symbol id="i-up" viewBox="0 0 24 24"><path d="M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 3a3 3 0 0 0-3 3 3 3 0 0 0-3 3c0 1.1.6 2.1 1.5 2.6A3 3 0 0 0 6 16.9 3 3 0 0 0 9 21a3 3 0 0 0 2-.8V3.8A3 3 0 0 0 9 3zm6 0a3 3 0 0 0-2 .8v16.4a3 3 0 0 0 2 .8 3 3 0 0 0 3-4.1 3 3 0 0 0 1.5-5.3A3 3 0 0 0 21 9a3 3 0 0 0-3-3 3 3 0 0 0-3-3z"/></symbol>
 </svg>
 
 <div class="app">
   <nav class="rail" aria-label="頁面">
     <div class="logo" aria-hidden="true"><svg class="i"><use href="#i-cards"/></svg></div>
-    <button class="nav on" data-page="quiz"><span class="pill"><svg class="i"><use href="#i-quiz"/></svg></span>出題</button>
-    <button class="nav" data-page="rank"><span class="pill"><svg class="i"><use href="#i-list"/></svg></span>排名</button>
+    <button class="nav on" data-page="play"><span class="pill"><svg class="i"><use href="#i-play"/></svg></span>模擬戰鬥</button>
     <button class="nav" data-page="cards"><span class="pill"><svg class="i"><use href="#i-grid"/></svg></span>卡片</button>
-    <div class="stat"><b id="nAns">0</b>已回答<br><br><b id="nCards">0</b>張卡</div>
+    <button class="nav" id="helpBtn"><span class="pill"><svg class="i"><use href="#i-help"/></svg></span>怎麼用</button>
+    <div class="stat"><b id="nAns">0</b>已回答</div>
   </nav>
 
   <main>
-    <section class="page on" id="page-quiz">
+    <section class="page on" id="page-play">
       <div class="head">
-        <h1>你會選哪一張？</h1>
-        <div class="seg" id="kSeg" role="group" aria-label="每題幾張">
-          <button data-k="2">2 選 1</button><button data-k="3" class="on"><svg class="i" style="width:18px;height:18px"><use href="#i-check"/></svg>3 選 1</button>
+        <h1 id="title">模擬戰鬥</h1>
+        <div class="acts">
+          <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>上一題重選</button>
+          <button class="btn" id="newrun"><svg class="i"><use href="#i-next"/></svg>換一場</button>
         </div>
-        <div class="sub">如果遊戲跳出這幾張，直接點你要的那張。題目會挑「排名還不確定、選了最能分出先後」的卡。</div>
+      </div>
+      <div class="prog" aria-hidden="true"><i id="prog" style="width:0"></i></div>
+      <div class="howto" id="howto">假裝你正在打這一場：先看下面的技能欄和 Boss，再<b>點你在遊戲裡會選的那張卡</b>（鍵盤 1／2／3）。</div>
+      <div class="board">
+        <div class="panel">
+          <h2>技能欄<small id="barNote"></small></h2>
+          <div class="slots" id="slots"></div>
+        </div>
+        <div class="panel">
+          <h2>這關的 Boss<small>選卡時要不要避開</small></h2>
+          <div id="bosses"></div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:12px;padding:8px 14px">
+        <h2 style="margin:0 0 4px">這場選過的卡<small>由舊到新</small></h2>
+        <div class="trail" id="trail"></div>
       </div>
       <div class="opts" id="opts"></div>
-      <div class="acts">
-        <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>上一題重選</button>
-        <button class="btn" id="skip"><svg class="i"><use href="#i-skip"/></svg>跳過（分不出來）</button>
-      </div>
-      <div class="kbd">鍵盤：1 / 2 / 3 選卡・S 跳過・Z 重選</div>
-    </section>
-
-    <section class="page" id="page-rank">
-      <div class="head">
-        <h1>技能順序</h1>
-        <div class="sub">拖曳整列，或用 ↑ ↓、直接輸入名次來調整。調整會幫那張卡加減分放到新位置，之後的回答照常累積；「上一題重選」（Z）可以取消上一次調整。</div>
-      </div>
-      <div class="tools">
-        <label class="field"><svg class="i" style="color:var(--hint)"><use href="#i-search"/></svg>
-          <input id="rq" placeholder="搜尋卡名或效果，例如 月光" aria-label="搜尋排名"></label>
-        <select id="rfam" aria-label="依系列篩選排名"></select>
-      </div>
-      <div class="list" id="list"></div>
+      <div class="kbd">鍵盤：1 / 2 / 3 選卡・Z 上一題重選・選完一場按 N 開下一場</div>
     </section>
 
     <section class="page" id="page-cards">
       <div class="head">
         <h1>所有卡片</h1>
-        <div class="sub">點一張卡可以把重複的合併到另一張，或刪除截壞的卡。程式每次啟動自動選技能時也會自動合併明顯重複的卡。</div>
+        <div class="sub">自動選技能在遊戲裡截到的技能卡。同一張被存成好幾筆時，點它合併到另一張；截壞的可以刪除。</div>
       </div>
       <div class="tools">
         <label class="field"><svg class="i" style="color:var(--hint)"><use href="#i-search"/></svg>
@@ -241,22 +288,55 @@
     </section>
   </main>
 
-  <aside aria-label="偏好排行榜">
-    <div class="top">
-      <h2><svg class="i" style="color:var(--gold)"><use href="#i-trophy"/></svg>排行榜<small>1500 = 平均</small></h2>
-      <p class="hint">即時排名，分數由你的選擇算出來，越高越優先。藍框是目前題目裡的卡；點一列會到「排名」頁調整它。</p>
+  <aside aria-label="程式學得怎樣">
+    <div>
+      <h2><svg class="i" style="width:20px;height:20px;vertical-align:-4px;color:var(--tertiary)"><use href="#i-brain"/></svg> 程式學你的選法</h2>
+      <p class="lead">你每選一張之前，程式都先偷偷猜一次。猜中越多，自動選技能就越像你。</p>
     </div>
-    <div class="rank" id="rank"></div>
-    <div class="foot"><button class="btn fill" id="apply">套用到自動選技能</button></div>
+    <div class="box">
+      <h3>程式猜中你的選擇</h3>
+      <div class="big" id="hit">—</div>
+      <div class="meter" title="直線 = 亂猜的程度"><i id="hitBar" style="width:0"></i><u id="randMark" style="left:33%"></u></div>
+      <div class="note" id="hitNote">還沒有回答。</div>
+    </div>
+    <div class="last" id="last" hidden></div>
+    <div class="box">
+      <div class="state"><span class="dot" id="applyDot"></span><span id="applyText"></span></div>
+      <div class="note" id="trainNote" style="margin-top:4px"></div>
+      <div class="note" id="cvNote" style="margin-top:4px"></div>
+      <button class="btn" id="train" style="margin-top:10px">現在就學習並套用</button>
+    </div>
+    <div class="box" id="likeBox" hidden>
+      <h3>學到你最想要的技能</h3>
+      <div id="likes"></div>
+      <h3 style="margin-top:10px" id="dislikeH">比較不想要</h3>
+      <div id="dislikes"></div>
+    </div>
+    <div class="box" id="wBox" hidden>
+      <h3>跟預設選法比，你比較…</h3>
+      <div id="weights"></div>
+    </div>
   </aside>
 </div>
+
+<div class="scrim" id="guide"><div class="guide" role="dialog" aria-modal="true" aria-labelledby="gTitle">
+  <h3 id="gTitle">模擬選卡怎麼用</h3>
+  <p class="lead2">在這裡選卡，就是在教「自動選技能」照你的想法選卡。不用開遊戲。</p>
+  <div class="step"><span class="n">1</span><div><b>先選這場帶哪一組配裝</b><span>跟進關前一樣：先看這關的 Boss，再從你在控制面板「配裝」頁設定好技能的組裡選一組，那組的技能就是這場的開場技能。</span></div></div>
+  <div class="step"><span class="n">2</span><div><b>看這場的狀況</b><span>上面是你的技能欄（開場技能＋這場學到的，最多 5 格）和這關的 Boss（紅字＝會吸收、黃字＝免疫、綠字＝弱點）。</span></div></div>
+  <div class="step"><span class="n">3</span><div><b>點你會選的那張</b><span>每次升級跳出 3 張卡，就像遊戲裡一樣。點你真的會選的那張（或按 1／2／3）。選完技能欄會更新，下一組卡也跟著變。</span></div></div>
+  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>選完一場會換 Boss，再選一組配裝來一場。點錯了按「上一題重選」（Z）。</span></div></div>
+  <div class="step"><span class="n">5</span><div><b>程式會自己學</b><span>每答 10 題，程式學一次你的選法，自動套用到「自動選技能」（執行中的也會馬上換）。右邊看它猜中你幾成。</span></div></div>
+  <div class="tip">卡片下面的小標籤只是事實（例如「Boss 會吸收」「選了會封鎖某張卡」），不是建議。照你自己的判斷選就好；分不出來就選你比較順手的。</div>
+  <button class="btn fill" id="gOk">開始選卡</button>
+</div></div>
 
 <div class="scrim" id="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <img id="mImg" alt="">
   <div>
     <h3 id="mTitle"></h3>
-    <p>同一張卡被存成好幾筆時（截圖被東西蓋住、等級不同），按另一張卡下面的「合併到這張」：出現次數和比較紀錄會併過去，這張的圖會刪掉。
-       整張是錯的（不是技能卡、看不清楚）才用「刪除」，它的比較紀錄會一起拿掉。藍框 = 程式也認為是同一張。</p>
+    <p>同一張卡被存成好幾筆時（截圖被東西蓋住、等級不同），按另一張卡下面的「合併到這張」：出現次數會併過去，這張的圖會刪掉。
+       整張是錯的（不是技能卡、看不清楚）才用「刪除」。藍框 = 程式也認為是同一張。</p>
     <div class="sims" id="mSims"></div>
     <div class="row2"><button class="btn danger" id="mDel"><svg class="i"><use href="#i-trash"/></svg>刪除這張卡</button>
       <button class="btn" id="mClose" style="margin-left:auto">關閉</button></div>
@@ -267,12 +347,13 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let K = 3, cur = [], busy = false, st = { cards: [] }, past = [], dragId = null, page = "quiz", toastT = 0;
-const img = id => `/card/${id}.png`;
+const pct = v => v == null ? "—" : Math.round(v * 100) + "%";
+let V = null, busy = false, page = "play", toastT = 0, cards = [], prevFams = [];
+const skillImg = n => `/skill/${encodeURIComponent(n)}.png`;
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("on");
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2400);
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600);
 }
 /* 讓選擇器知道這個分頁還開著；分頁都關了它會自己結束 */
 const TAB = Math.random().toString(36).slice(2);
@@ -283,185 +364,219 @@ addEventListener("pagehide", () => navigator.sendBeacon(`/api/bye?tab=${TAB}`));
 
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-  return r.json();
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "出錯了");
+  return j;
 }
 
-/* ---------- 頁面切換 ---------- */
+/* ---------- 頁面切換、使用說明 ---------- */
 function go(p) {
   page = p;
-  document.querySelectorAll(".nav").forEach(n => n.classList.toggle("on", n.dataset.page === p));
+  document.querySelectorAll(".nav[data-page]").forEach(n => n.classList.toggle("on", n.dataset.page === p));
   document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "page-" + p));
-  if (p === "cards") renderGrid();
-  if (p === "rank") renderList();
+  if (p === "cards") loadCards();
 }
-document.querySelectorAll(".nav").forEach(n => n.onclick = () => go(n.dataset.page));
+document.querySelectorAll(".nav[data-page]").forEach(n => n.onclick = () => go(n.dataset.page));
+const guideOn = () => $("guide").classList.contains("on");
+function showGuide() { $("guide").classList.add("on"); $("gOk").focus(); }
+function hideGuide() {
+  $("guide").classList.remove("on");
+  try { localStorage.setItem("simGuideSeen", "1"); } catch (e) {}
+}
+$("helpBtn").onclick = showGuide;
+$("gOk").onclick = hideGuide;
+$("guide").onclick = e => { if (e.target === $("guide")) hideGuide(); };
 
-/* ---------- 排行榜 ---------- */
-function renderState(s) {
-  st = s;
-  $("nCards").textContent = s.cards.length;
-  $("nAns").textContent = s.answered;
-  $("apply").innerHTML = s.applied ? `<svg class="i"><use href="#i-check"/></svg>已套用（目前分數）` : "套用到自動選技能";
-  $("apply").className = "btn " + (s.applied ? "ok" : "fill");
-  $("rank").innerHTML = s.cards.map((c, i) => {
-    const medal = c.n && i < 3 ? ` g${i + 1}` : "";
-    const meta = [c.adj ? `<span class="adj">手動 ${c.adj > 0 ? "+" : ""}${c.adj}</span>` : "", c.n ? `比較 ${c.n} 次` : "還沒比較"].filter(Boolean).join("・");
-    return `<div class="row ${c.n ? "" : "new"} ${c.n && i === 0 ? "top1" : ""} ${cur.includes(c.id) ? "cur" : ""}" data-id="${c.id}" title="到排名頁調整">
-      <span class="no${medal}">${i + 1}</span>
-      <span class="thumb" style="background-image:url(${img(c.id)})"></span>
-      <span style="min-width:0"><div class="t" title="${esc(c.title || c.family)} ${esc(c.level)}">${esc(c.title || c.family)}<span class="lv">${esc(c.level)}</span></div>
-        <div class="d" title="${esc(c.desc)}">${meta}</div></span>
-      <span class="s">${c.n ? Math.round(c.rating) : "—"}</span>
-    </div>`;
-  }).join("");
-  $("rank").querySelectorAll(".row").forEach(r => r.onclick = () => jumpTo(r.dataset.id));
-  if (page === "cards") renderGrid();
-  if (page === "rank") renderList();
-}
+/* ---------- 模擬戰鬥 ---------- */
+const HOWTO = $("howto").innerHTML;
+function render(v) {
+  V = v;
+  const s = v.sim, r = s.run;
+  const lo = r.loadout ? `・第 ${r.loadout.slot} 組${r.loadout.name ? "「" + r.loadout.name + "」" : ""}` : "";
+  $("title").textContent = r.choosing ? `第 ${r.no} 場・先選配裝` : r.done ? `第 ${r.no} 場・選完了${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
+  $("prog").style.width = `${r.choosing ? 0 : Math.min(100, (r.done ? r.total : r.pick - 1) / r.total * 100)}%`;
+  $("newrun").hidden = r.choosing;
+  $("undo").disabled = !s.can_undo;
+  $("nAns").textContent = v.learn.n;
 
-/* ---------- 排名頁 ---------- */
-const medalOf = (c, i) => c.n && i < 3 ? ` g${i + 1}` : "";
-function famOptions(sel, el) {
-  const fams = [...new Set(st.cards.map(c => c.family))].sort();
-  el.innerHTML = `<option value="">全部系列（${fams.length}）</option>` + fams.map(f => `<option ${f === sel ? "selected" : ""}>${esc(f)}</option>`).join("");
-}
-function visibleRank() {
-  const q = $("rq").value.trim(), fam = $("rfam").value;
-  return st.cards.map((c, i) => ({ c, i })).filter(({ c }) => (!fam || c.family === fam) && (!q || `${c.title} ${c.desc} ${c.family}`.includes(q)));
-}
-function renderList() {
-  famOptions($("rfam").value, $("rfam"));
-  const vis = visibleRank(), last = st.cards.length;
-  $("list").innerHTML = vis.map(({ c, i }, k) => `
-    <div class="lrow ${c.n ? "" : "new"} ${cur.includes(c.id) ? "cur" : ""}" draggable="true" data-id="${c.id}" data-i="${i}">
-      <span class="no${medalOf(c, i)}">${i + 1}</span>
-      <span class="thumb" style="background-image:url(${img(c.id)})"></span>
-      <span style="min-width:0"><div class="t">${esc(c.title || c.family)}<span class="lv">${esc(c.level)}</span><span class="fam">${esc(c.family)}</span></div>
-        <div class="d" title="${esc(c.desc)}">${esc(c.desc) || "（沒有讀到效果文字）"}</div></span>
-      <span class="s">${c.n ? Math.round(c.rating) : "—"}<small>${c.adj ? `<span class="adj">手動 ${c.adj > 0 ? "+" : ""}${c.adj}</span>・` : ""}${c.n ? `比較 ${c.n} 次` : "還沒比較"}</small></span>
-      <span class="ctl">
-        <button class="more" data-act="up" ${k === 0 ? "disabled style=opacity:.3" : ""} aria-label="往上移"><svg class="i"><use href="#i-up"/></svg></button>
-        <button class="more" data-act="down" ${k === vis.length - 1 ? "disabled style=opacity:.3" : ""} aria-label="往下移"><svg class="i"><use href="#i-down"/></svg></button>
-        <input type="number" min="1" max="${last}" value="${i + 1}" aria-label="移到第幾名" title="輸入名次後按 Enter">
-        <button class="more" data-act="manage" aria-label="合併或刪除 ${esc(c.title)}"><svg class="i"><use href="#i-more"/></svg></button>
-      </span>
-    </div>`).join("") || `<div class="empty">沒有符合的卡</div>`;
-  $("list").querySelectorAll(".lrow").forEach((el, k) => {
-    bindDrag(el);
-    const id = el.dataset.id, from = +el.dataset.i;
-    el.querySelector("[data-act=up]").onclick = () => k > 0 && moveTo(id, vis[k - 1].i);
-    el.querySelector("[data-act=down]").onclick = () => k < vis.length - 1 && moveTo(id, vis[k + 1].i);
-    el.querySelector("[data-act=manage]").onclick = () => manage(id);
-    const inp = el.querySelector("input");
-    inp.onkeydown = e => {
-      if (e.key !== "Enter") return;
-      const n = Math.min(Math.max(parseInt(inp.value) || from + 1, 1), last);
-      if (n - 1 !== from) moveTo(id, n - 1);
-    };
-  });
-}
-$("rq").oninput = renderList;
-$("rfam").onchange = renderList;
-function flash(id, block) {
-  const el = $("list").querySelector(`[data-id="${id}"]`);
-  if (!el) return;
-  el.scrollIntoView({ block });
-  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
-}
-function jumpTo(id) {
-  $("rq").value = ""; $("rfam").value = "";
-  go("rank");
-  flash(id, "center");
-}
-/* 把 id 移到整體排名的第 to 個位置（0 起算，拿掉自己之後的位置） */
-async function moveTo(id, to) {
-  if (busy) return;
-  busy = true;
-  renderState(await api("/api/move", { id, index: to }));
-  past.push({ type: "move" });
-  const now = st.cards.findIndex(c => c.id === id);
-  toast(now === to ? `已移到第 ${to + 1} 名` : `已調整（目前第 ${now + 1} 名，和其他回答有衝突）`);
-  busy = false;
-  flash(id, "nearest");
-}
+  // 技能欄
+  $("slots").style.setProperty("--cap", s.cap);
+  $("barNote").textContent = `${s.bar.length}／${s.cap} 格・滿了就不會再出新技能`;
+  const fams = s.bar.map(b => b.name);
+  $("slots").innerHTML = s.bar.map(b => {
+    const n = b.ups.reduce((a, u) => a + u.times, 0);
+    const list = b.ups.map(u => u.name + (u.times > 1 ? `×${u.times}` : "")).join("、");
+    return `<div class="slot ${prevFams.length && !prevFams.includes(b.name) ? "fresh" : ""}" title="${esc(b.name)}${list ? "：" + esc(list) : "：還沒有升級"}">
+      ${b.start ? `<span class="badge">開場</span>` : ""}
+      <img src="${skillImg(b.icon)}" alt="" onerror="this.style.visibility='hidden'">
+      <div class="nm">${esc(b.name)}</div>
+      <div class="sm">${esc(b.el ? b.el + "遁" : "")}${b.lv ? `・忍術 Lv${b.lv}` : ""}</div>
+      <div class="ups">${n ? `升級 ${n} 次` : "還沒升級"}</div></div>`;
+  }).join("") + Array.from({ length: Math.max(0, s.cap - s.bar.length) }, () => `<div class="slot emptyslot">空格</div>`).join("");
+  prevFams = fams;
 
-function clearDrop() { document.querySelectorAll(".drop-before,.drop-after").forEach(x => x.classList.remove("drop-before", "drop-after")); }
-function bindDrag(el) {
-  el.ondragstart = e => { dragId = el.dataset.id; el.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; };
-  el.ondragend = () => { dragId = null; el.classList.remove("dragging"); clearDrop(); };
-  el.ondragover = e => {
-    if (!dragId) return;
-    e.preventDefault();
-    const r = el.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
-    clearDrop();
-    el.classList.add(after ? "drop-after" : "drop-before");
-  };
-  el.ondrop = e => {
-    e.preventDefault();
-    const id = dragId, after = el.classList.contains("drop-after");
-    clearDrop();
-    if (!id || id === el.dataset.id || busy) return;
-    const from = st.cards.findIndex(c => c.id === id);
-    let to = +el.dataset.i + (after ? 1 : 0);   // data-i 是整體名次，篩選時也對
-    if (to > from) to -= 1;          // 拿掉自己後的位置
-    if (to !== from) moveTo(id, to);
-  };
-}
+  // Boss
+  $("bosses").innerHTML = s.bosses.length ? s.bosses.map(b => `
+    <div class="boss"><img src="/monster/${b.id}.png" alt="" onerror="this.style.visibility='hidden'">
+      <div style="min-width:0"><div class="nm">${esc(b.name)}</div><div class="chips">
+        ${b.absorb.map(x => `<span class="chip bad">吸收 ${esc(x)}</span>`).join("")}
+        ${b.immune.map(x => `<span class="chip warn">免疫 ${esc(x)}</span>`).join("")}
+        ${b.weak.map(x => `<span class="chip good">弱點 ${esc(x)}</span>`).join("")}
+        ${b.resist.map(x => `<span class="chip warn">耐性 ${esc(x)}</span>`).join("")}
+        ${b.other.map(x => `<span class="chip">${esc(x)}</span>`).join("")}
+        ${b.absorb.length + b.immune.length + b.weak.length + b.resist.length + b.other.length ? "" : `<span class="chip">沒有特別的</span>`}
+      </div></div></div>`).join("")
+    : `<div class="none">這場沒有 Boss 資料（就像你沒看關卡資訊就進關）。</div>`;
 
-/* ---------- 出題 ---------- */
-function showQ(options) {
-  cur = options;
-  $("opts").style.setProperty("--k", Math.max(cur.length, 1));
-  if (cur.length < 2) {
-    $("opts").innerHTML = `<div class="empty">卡片還不夠（至少要 2 張）。<br>先從控制面板啟動自動選技能玩幾場，出現過的卡會自動存起來。</div>`;
-    return;
+  // 這場選過的卡
+  $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>
+    `<span class="chip ${p.root ? "info" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}</span>`).join("")
+    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name)).join("、")}</span>`;
+
+  // 開場前：選配裝
+  if (r.choosing) {
+    $("howto").hidden = false;
+    $("howto").innerHTML = `新的一場：先看下面這關的 Boss，再<b>選這場要帶哪一組配裝</b>（鍵盤 1～${Math.max(1, s.loadouts.length)}）。`;
+    $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
+      <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。紅字＝這關 Boss 會吸收。</p>
+      <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
+        <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}</div>
+        <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
+          k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "打不到Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
+      </button>`).join("")}</div></div>`
+      : `<div class="choose"><h2>還沒有設定好的配裝</h2>
+      <p>到控制面板的「配裝」頁，替每一組填上開場技能（角色自帶＋石頭給的技能），這裡就能選。<br>填好後回到這頁按「重新整理」或 F5。</p>
+      <button class="btn" id="randRun">先用隨機的開場技能</button></div>`;
+    $("opts").querySelectorAll(".lo").forEach(el => el.onclick = () => startRun(+el.dataset.slot));
+    if ($("randRun")) $("randRun").onclick = () => startRun(null);
+  } else if (r.done) {
+    $("howto").hidden = true;
+    $("opts").innerHTML = `<div class="done"><h2>這場選完了</h2>
+      <p>最後的技能欄：${s.bar.map(b => esc(b.name)).join("、")}。<br>下一場會換 Boss，再選一組配裝。</p>
+      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場（N）</button></div>`;
+    $("nextRun").onclick = newRun;
+  } else {
+    $("howto").hidden = false;
+    $("howto").innerHTML = HOWTO;
+    $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">沒有卡可以出了，按「換一場」。</div>`;
+    $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => pick(+el.dataset.i));
   }
-  $("opts").innerHTML = cur.map((id, i) => {
-    const c = st.cards.find(x => x.id === id) || {};
-    return `<button class="opt" data-i="${i}" aria-label="選 ${esc(c.title || id)}"><span class="k">${i + 1}</span><img src="${img(id)}" alt=""></button>`;
-  }).join("");
-  $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => answer(cur[+el.dataset.i]));
-  if (st.answered !== undefined) renderState(st);
+  renderLearn(v.learn, s.last);
+  fitCards();
 }
-async function nextQ() { showQ((await api(`/api/question?k=${K}`)).options); }
-async function answer(chosen) {
-  if (busy || cur.length < 2) return;
+
+function cardHtml(c, i) {
+  const band = c.root ? `<div class="lvband new">新技能</div>` : `<div class="lvband">${c.times ? `這場第 ${c.times + 1} 次` : "這場第 1 次"}</div>`;
+  const text = `<div class="tcard"><div class="tt">${esc(c.name)}</div>
+      <img src="${skillImg(c.icon)}" alt="" onerror="this.style.visibility='hidden'">${band}
+      <div class="dd">${esc(c.desc)}</div></div>`;
+  const face = c.img
+    ? `<img class="shot" src="/card/${c.img}.png" alt="" onerror="this.parentNode.innerHTML='<span class=k>${i + 1}</span>'+this.parentNode.dataset.text">${band}`
+    : text;
+  const lines = [];
+  if (c.unlock.length) lines.push(`<div class="ln" title="${esc(c.unlock.join("、"))}"><b>選了會開放：</b>${esc(c.unlock.join("、"))}</div>`);
+  if (c.block.length) lines.push(`<div class="ln" title="${esc(c.block.join("、"))}" style="color:var(--warn)"><b>選了會封鎖：</b>${esc(c.block.join("、"))}</div>`);
+  return `<button class="opt" data-i="${i}" aria-label="選第 ${i + 1} 張：${esc(c.name)}">
+    <div class="face" data-text="${esc(text)}"><span class="k">${i + 1}</span>${face}</div>
+    <div class="meta">
+      <div class="nm">${esc(c.name)}<small>${esc(c.family)}${c.el ? "・" + esc(c.el) + "遁" : ""}</small></div>
+      <div class="chips">${c.tags.map(t => `<span class="chip ${t.k}">${esc(t.t)}</span>`).join("")}</div>
+      ${lines.join("")}
+    </div></button>`;
+}
+
+async function pick(i) {
+  if (busy || !V || V.sim.run.done || guideOn()) return;
   busy = true;
-  past.push({ type: "q", options: cur });
-  renderState(await api("/api/answer", { options: cur, chosen }));
-  await nextQ();
+  try {
+    const name = V.sim.offer[i].name;
+    const v = await api("/api/pick", { i });
+    render(v);
+    const l = v.sim.last;
+    if (v.learn.training) setTimeout(refresh, 2000);
+    if (l && l.pred) toast(l.hit ? `選了「${name}」・程式也猜這張` : `選了「${name}」・程式猜的是「${l.pred}」`);
+    else toast(`選了「${name}」`);
+  } catch (e) { toast(e.message); }
   busy = false;
 }
 async function undo() {
-  if (!past.length) return toast("這次還沒有回答過");
-  const a = past.pop();
-  renderState(await api("/api/undo", {}));
-  if (a.type === "q") { showQ(a.options); go("quiz"); toast("已取消上一題，請重選"); }
-  else toast("已取消上一次調整順序");
+  if (busy) return;
+  busy = true;
+  try { render(await api("/api/undo", {})); toast("已取消上一題，請重選"); } catch (e) { toast(e.message); }
+  busy = false;
 }
-$("skip").onclick = () => answer(null);
+async function newRun() {
+  if (busy) return;
+  busy = true;
+  prevFams = [];
+  try { render(await api("/api/newrun", {})); toast("新的一場：先選這場帶哪一組配裝"); } catch (e) { toast(e.message); }
+  busy = false;
+}
+async function startRun(slot) {
+  if (busy) return;
+  busy = true;
+  prevFams = [];
+  try { render(await api("/api/newrun", { slot })); } catch (e) { toast(e.message); }
+  busy = false;
+}
 $("undo").onclick = undo;
-$("apply").onclick = async () => { renderState(await api("/api/apply", {})); toast("已套用，自動選技能會照新分數挑卡"); };
-$("kSeg").querySelectorAll("button").forEach(b => b.onclick = () => {
-  K = +b.dataset.k;
-  $("kSeg").querySelectorAll("button").forEach(x => {
-    const on = x === b;
-    x.classList.toggle("on", on);
-    x.innerHTML = (on ? `<svg class="i" style="width:18px;height:18px"><use href="#i-check"/></svg>` : "") + `${x.dataset.k} 選 1`;
-  });
-  nextQ();
-});
+$("newrun").onclick = newRun;
+
+/* ---------- 程式學得怎樣 ---------- */
+function renderLearn(L, last) {
+  $("hit").innerHTML = L.hit_recent == null ? "—" : `${pct(L.hit_recent)}<small>最近 ${L.recent_n} 題</small>`;
+  $("hitBar").style.width = pct(L.hit_recent || 0);
+  $("randMark").style.left = pct(L.random || 1 / 3);
+  $("hitNote").textContent = L.hit_recent == null ? "選幾題之後這裡會顯示。程式猜的時候還沒看到你的答案，所以這是真的考試。"
+    : `亂猜大約 ${pct(L.random)}（直線）。越往右，程式越懂你。`;
+  const lb = $("last");
+  if (last && last.pred) {
+    lb.hidden = false;
+    lb.className = "last " + (last.hit ? "hit" : "miss");
+    lb.innerHTML = last.hit ? `上一題：你選「${esc(last.chosen)}」，程式也猜這張 ✓` : `上一題：你選「${esc(last.chosen)}」，程式猜「${esc(last.pred)}」`;
+  } else lb.hidden = true;
+
+  $("applyDot").className = "dot " + (L.training ? "busy" : L.applied ? "on" : "");
+  $("applyText").textContent = L.training ? "學習中…" : L.applied ? "已套用到自動選技能"
+    : L.report ? "先不套用：學到的還沒比預設準（自動選技能用預設選法）" : "還沒學過（自動選技能用預設選法）";
+  $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）・再答 ${L.next} 題會自動學一次` : `每答 ${L.every} 題會自動學一次`;
+  const rp = L.report;
+  $("cvNote").textContent = L.error ? `上次學習失敗：${L.error}` : rp && rp.cv
+    ? `上次學習（${rp.time}）拿沒學過的場次考：學到的選法 ${pct(rp.cv.learned)}、預設選法 ${pct(rp.cv.default)}`
+    : rp ? `上次學習：${rp.time}（至少 2 場才能考）` : "";
+  $("train").disabled = !L.n || L.training;
+
+  const famRow = (f, max, neg) => `<div class="fam ${neg ? "neg" : ""}"><img src="${skillImg(f.icon)}" alt="" onerror="this.style.visibility='hidden'">
+    <span style="width:72px">${esc(f.name)}</span><span class="bar"><i style="width:${Math.min(100, Math.abs(f.v) / max * 100)}%"></i></span></div>`;
+  const max = Math.max(0.01, ...L.like.map(f => f.v), ...L.dislike.map(f => -f.v));
+  $("likeBox").hidden = !L.like.length && !L.dislike.length;
+  $("likes").innerHTML = L.like.map(f => famRow(f, max)).join("") || `<div class="note">還看不出來</div>`;
+  $("dislikeH").hidden = !L.dislike.length;
+  $("dislikes").innerHTML = L.dislike.map(f => famRow(f, max, true)).join("");
+  $("wBox").hidden = !L.weights.length;
+  $("weights").innerHTML = L.weights.map(w => `<div class="wl">${w.d > 0 ? "更在意" : "比較不在意"} <b>${esc(w.name)}</b></div>`).join("");
+}
+$("train").onclick = async () => {
+  try { render(await api("/api/train", {})); toast("開始學習，幾秒後就會套用"); setTimeout(refresh, 2500); } catch (e) { toast(e.message); }
+};
+async function refresh() {
+  const v = await api("/api/sim");
+  render(v);
+  if (v.learn.training) setTimeout(refresh, 2000);
+}
 
 /* ---------- 卡片頁 ---------- */
+async function loadCards() { cards = (await api("/api/cards")).cards; renderGrid(); }
 function renderGrid() {
   const sel = $("fam").value;
-  famOptions(sel, $("fam"));
+  const fams = [...new Set(cards.map(c => c.family))].sort();
+  $("fam").innerHTML = `<option value="">全部系列（${fams.length}）</option>` + fams.map(f => `<option ${f === sel ? "selected" : ""}>${esc(f)}</option>`).join("");
   const q = $("q").value.trim();
-  const list = st.cards.filter(c => (!sel || c.family === sel) && (!q || `${c.title} ${c.desc} ${c.family}`.includes(q)))
+  const list = cards.filter(c => (!sel || c.family === sel) && (!q || `${c.title} ${c.desc} ${c.family}`.includes(q)))
     .sort((a, b) => a.family.localeCompare(b.family) || (a.title || "").localeCompare(b.title || ""));
   $("grid").innerHTML = list.map(c => `
-    <button class="tile" data-id="${c.id}"><img src="${img(c.id)}" alt="" loading="lazy">
-      <div class="t" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title || c.family)}</div>
+    <button class="tile" data-id="${c.id}"><img src="/card/${c.id}.png" alt="" loading="lazy">
+      <div class="t">${esc(c.title || c.family)}</div>
       <div class="m">${c.id}・${esc(c.level) || "—"}・出現 ${c.seen} 次</div></button>`).join("")
     || `<div class="empty">沒有符合的卡</div>`;
   $("grid").querySelectorAll(".tile").forEach(t => t.onclick = () => manage(t.dataset.id));
@@ -469,51 +584,84 @@ function renderGrid() {
 $("q").oninput = renderGrid;
 $("fam").onchange = renderGrid;
 
-/* ---------- 合併／刪除 ---------- */
 const modalOn = () => $("modal").classList.contains("on");
 const closeModal = () => $("modal").classList.remove("on");
 async function manage(id) {
-  const c = st.cards.find(x => x.id === id); if (!c) return;
-  $("mImg").src = img(id);
+  const c = cards.find(x => x.id === id); if (!c) return;
+  $("mImg").src = `/card/${id}.png`;
   $("mTitle").textContent = `${c.title || c.family} ${c.level || ""}（${id}・出現 ${c.seen} 次）`;
   $("mSims").innerHTML = `<div class="sim">載入中…</div>`;
   $("modal").classList.add("on");
   $("mClose").focus();
   const r = await api(`/api/similar?id=${id}`);
   $("mSims").innerHTML = (r.similar || []).map(o => `
-    <div class="sim ${o.same ? "same" : ""}"><img src="${img(o.id)}" alt="">
+    <div class="sim ${o.same ? "same" : ""}"><img src="/card/${o.id}.png" alt="">
       <div>${esc(o.title)} ${esc(o.level)}</div><div class="p">${o.id}・像 ${Math.round(o.sim * 100)}%・${o.seen} 次</div>
       <button class="btn" data-into="${o.id}">合併到這張</button></div>`).join("") || `<p>同系列沒有別的卡</p>`;
   $("mSims").querySelectorAll("[data-into]").forEach(b => b.onclick = () =>
     cardOp("/api/merge", { id, into: b.dataset.into }, `已把 ${id} 合併到 ${b.dataset.into}`));
-  $("mDel").onclick = () => confirm(`確定刪除 ${id}「${c.title}」？圖片和它的比較紀錄都會拿掉，無法復原。`) &&
+  $("mDel").onclick = () => confirm(`確定刪除 ${id}「${c.title}」？圖片會刪掉，無法復原。`) &&
     cardOp("/api/delete", { id }, `已刪除 ${id}`);
 }
 async function cardOp(path, body, msg) {
   if (busy) return;
   busy = true;
-  const r = await api(path, body);
+  try { cards = (await api(path, body)).cards; closeModal(); renderGrid(); toast(msg); } catch (e) { toast(e.message); }
   busy = false;
-  if (r.error) return toast(r.error);
-  closeModal();
-  renderState(r);
-  toast(msg);
-  if (cur.includes(body.id)) nextQ();
 }
 $("mClose").onclick = closeModal;
 $("modal").onclick = e => { if (e.target === $("modal")) closeModal(); };
 
 document.addEventListener("keydown", e => {
+  if (guideOn()) { if (e.key === "Escape" || e.key === "Enter") hideGuide(); return; }
   if (modalOn()) { if (e.key === "Escape") closeModal(); return; }
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.key === "z" || e.key === "Z") return undo();   // 出題、排名頁都能取消上一步
-  if (page !== "quiz") return;
+  if (page !== "play" || !V) return;
   const n = parseInt(e.key);
-  if (n >= 1 && n <= cur.length) answer(cur[n - 1]);
-  else if (e.key === "s" || e.key === "S") answer(null);
+  if (V.sim.run.choosing) { if (n >= 1 && n <= V.sim.loadouts.length) startRun(V.sim.loadouts[n - 1].slot); return; }
+  if (n >= 1 && n <= V.sim.offer.length) pick(n - 1);
+  else if (e.key === "z" || e.key === "Z") undo();
+  else if ((e.key === "n" || e.key === "N") && V.sim.run.done) newRun();
 });
 
-api("/api/state").then(s => { renderState(s); nextQ(); });
+/* 卡片大小跟著剩下的空間：卡面 + 下面的說明要整個放得下，不出捲軸。
+   說明換行後的高度跟寬度有關，所以算幾次讓它收斂 */
+function fitCards() {
+  const box = $("opts"), opts = [...box.querySelectorAll(".opt")];
+  box.classList.remove("side");
+  if (!opts.length) return;
+  const faces = opts.map(o => o.querySelector(".face"));
+  faces.forEach(f => f.style.width = "");
+  const cs = getComputedStyle(box);
+  const H = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 6;
+  const W = (box.clientWidth - 20 * (opts.length - 1)) / opts.length;
+  // 直的還是橫的只看視窗大小（說明先留 META 高度），不看這題標籤長短，不然每題排法會跳來跳去
+  const META = 200, fit = m => Math.min(250, W, (H - m - 6) * 430 / 760);
+  if (fit(META) >= 150 || W < 220) {  // 1. 直的：卡面在上、說明在下
+    let w = Math.max(110, fit(META));
+    for (let k = 0; k < 3; k++) {  // 這題說明特別長才再縮小
+      opts.forEach(o => o.style.width = Math.floor(w) + "px");
+      const meta = Math.max(...opts.map(o => o.querySelector(".meta").offsetHeight));
+      if (meta <= META) break;
+      const w2 = Math.max(110, Math.min(w, fit(meta)));
+      if (w - w2 < 1) break;
+      w = w2;
+    }
+    return;
+  }
+  // 2. 視窗矮：卡面縮到剛好放得下高度，說明放右邊
+  box.classList.add("side");
+  opts.forEach(o => o.style.width = Math.floor(W) + "px");
+  const fw = Math.max(90, Math.min(W * 0.45, H * 430 / 760, 250));
+  faces.forEach(f => f.style.width = Math.floor(fw) + "px");
+}
+let fitT = 0;
+addEventListener("resize", () => { cancelAnimationFrame(fitT); fitT = requestAnimationFrame(fitCards); });
+
+refresh();
+let seen = null;
+try { seen = localStorage.getItem("simGuideSeen"); } catch (e) {}
+if (!seen) showGuide();
 </script>
 </body>
 </html>

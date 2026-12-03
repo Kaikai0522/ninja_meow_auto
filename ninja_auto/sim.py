@@ -1,0 +1,428 @@
+"""
+模擬戰鬥選卡：照技能樹規則產生一場場「假的戰鬥」，每次升級跳出 3 張卡讓你選，
+你選的會改變這場的狀態（技能欄、已學的升級），下一次出的卡也跟著變，跟真的打一場一樣。
+你的選擇存在 logs/sim.jsonl，brain.train() 拿來學你的選法。
+
+一場怎麼來：
+  開場技能  你在面板「配裝」頁設定好的其中一組（loadout_skills），每場開始前由你選；一組都沒設定才用隨機 2~3 個
+  Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻；有時沒有 Boss 資料
+  出卡      從「現在拿得到的卡」抽 3 張（tree.TreeState.can_take：前置都有、沒被封鎖、忍術等級夠；
+            技能欄滿了（max_trees）就不出新技能；已經選過的升級卡也會再出，但比較少）
+            權重照實際戰鬥紀錄 decisions.jsonl 校正：技能欄 3~4 格時約 45% 的卡是新技能，跟實戰差不多
+  一場 RUN_PICKS 次選卡
+"""
+import json
+import random
+import time
+from collections import Counter
+from pathlib import Path
+
+import brain as brainmod
+import loadouts
+import tree as treemod
+
+ROOT = Path(__file__).resolve().parent
+LOGS = ROOT / "logs"
+SIM_LOG = LOGS / "sim.jsonl"          # 每一題一筆
+SESSION = LOGS / "sim_session.json"   # 目前這場（關掉網頁再開可以接著選）
+REPORT = LOGS / "sim_model.json"      # 上次學習的結果
+MONSTERS = ROOT / "monsters" / "index.json"
+CARD_INDEX = ROOT / "cards" / "index.json"
+
+RUN_PICKS = 18      # 一場選幾次（實戰一場約 15~20 次）
+ROOT_W = 0.85       # 新技能卡的抽中權重
+UPGRADE_W = 1.0     # 還沒選過的升級卡
+REPEAT_W = 0.18     # 選過的升級卡再出現（實戰約 5% 的卡）
+NO_BOSS_P = 0.25    # 這場沒有 Boss 資料的機率
+ICON_NAME = {v: k for k, v in treemod.ALIAS.items()}  # 網站系列名 → skills/*.png 檔名
+
+
+def _read_json(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def boss_pool():
+    """讀過特性的妖魔"""
+    return [{"id": k, "name": v.get("name") or k, "traits": v["traits"]}
+            for k, v in _read_json(MONSTERS, {}).items() if v.get("traits")]
+
+
+def card_images(tree):
+    """技能樹節點 → 最常出現的那張實際卡片截圖 id（沒有就用文字卡）"""
+    best = {}
+    ov = treemod.overrides()
+    for cid, e in _read_json(CARD_INDEX, {}).items():
+        nid = treemod.card_node(tree, cid, e, ov)
+        if nid and e.get("seen", 0) >= best.get(nid, ("", -1))[1]:
+            best[nid] = (cid, e.get("seen", 0))
+    return {k: v[0] for k, v in best.items()}
+
+
+def icon_of(cat):
+    return ICON_NAME.get(cat, cat)
+
+
+class Session:
+    def __init__(self, tree, cfg):
+        self.tree, self.cfg = tree, cfg
+        self.rnd = random.Random()
+        self.images = card_images(tree)
+        self.last = None   # 上一題的結果（給畫面顯示「程式猜你會選…」）
+        saved = _read_json(SESSION, None)
+        if not (saved and self._restore(saved)):
+            self.wait()
+
+    # ---------- 存檔 ----------
+    def _restore(self, d):
+        try:
+            self.run = d["run"]
+            self.state = brainmod.state_from_snapshot(self.tree, d["state"], self.levels())
+            self.offer = [n for n in d["offer"] if n in self.tree.nodes]
+            self.history = d.get("history", [])
+            return bool(self.offer) or self.run.get("done") or self.run.get("choosing")
+        except (KeyError, TypeError):
+            return False
+
+    def save(self):
+        LOGS.mkdir(exist_ok=True)
+        d = {"run": self.run, "state": self.state.to_json(), "offer": self.offer, "history": self.history}
+        tmp = SESSION.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(SESSION)
+
+    def levels(self):
+        return self.cfg.get("skill_levels") or {}
+
+    def cap(self):
+        return max(1, int(self.cfg.get("max_trees", 5)))
+
+    # ---------- 開一場 ----------
+    def loadout_options(self):
+        """面板「配裝」頁設定好技能的組：[{slot, name, skills}]（第幾組 = 遊戲下拉選單由上往下）"""
+        names = loadouts.load_names()
+        out = []
+        for k, sk in sorted((self.cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
+            fams = [treemod.ALIAS.get(c, c) for c in sk or [] if self.tree.category_of(c)]
+            if not fams:
+                continue
+            i = int(k)
+            name = names[i - 1] if 0 < i <= len(names) and names[i - 1] else ""
+            out.append({"slot": i, "name": name if name and name != str(i) else "",
+                        "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c)} for c in fams[:self.cap()]]})
+        return out
+
+    def _boss_note(self, cat):
+        """這個技能對這場的 Boss：吸收 / 打不到 / 免疫（給選配裝時看）"""
+        st = self.stage_info()
+        worst = max((brainmod.boss_block(m["traits"], treemod.ELEMENT.get(cat), cat) for m in (st or {}).get("monsters", [])),
+                    default=0)
+        return "吸收" if worst >= brainmod.ABSORB else "打不到" if worst >= 1 else "免疫" if worst > 0 else ""
+
+    def wait(self):
+        """等你選這場用哪一組配裝（還沒開始）"""
+        # Boss 先抽好：跟遊戲一樣，進關前先看「?」裡的 Boss，再決定帶哪一組配裝
+        self.run = {"id": "", "no": self._run_no(), "start": [], "picks": [], "bosses": self._draw_bosses(),
+                    "done": False, "choosing": True}
+        self.state = treemod.TreeState(self.tree, self.levels())
+        self.offer, self.history, self.last = [], [], None
+        self.save()
+
+    def _draw_bosses(self):
+        pool = boss_pool()
+        if not pool or self.rnd.random() < NO_BOSS_P:
+            return []
+        return [{"id": b["id"], "name": b["name"]} for b in self.rnd.sample(pool, min(len(pool), self.rnd.choice((1, 1, 2))))]
+
+    @staticmethod
+    def _run_no():
+        return 1 + sum(1 for line in (SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else [])
+                       if '"pick": 0,' in line)
+
+    def new_run(self, slot=None):
+        """用第 slot 組配裝的技能開場；slot 是 None（一組都沒設定）就隨機 2~3 個技能"""
+        t = self.tree
+        lo = next((o for o in self.loadout_options() if o["slot"] == slot), None) if slot is not None else None
+        if slot is not None and lo is None:
+            return False
+        start = [s["name"] for s in lo["skills"]] if lo else self.rnd.sample(t.categories, self.rnd.choice((2, 2, 3)))
+        start = start[:self.cap()]
+        bosses = self.run.get("bosses", []) if self.run.get("choosing") else self._draw_bosses()
+        self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self._run_no(),
+                    "start": start, "picks": [], "bosses": bosses,
+                    "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None}
+        self.stage = None
+        self.state = treemod.TreeState(t, self.levels())
+        for c in start:
+            self.state.add_family(c)
+        self.history = []
+        self.last = None
+        self.offer = self.draw()
+        self.save()
+        return True
+
+    def stage_info(self):
+        """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式）"""
+        mons = {k: v for k, v in _read_json(MONSTERS, {}).items()}
+        out = []
+        for b in self.run.get("bosses", []):
+            tr = (mons.get(b["id"]) or {}).get("traits")
+            if tr:
+                out.append({"id": b["id"], "boss": True, "traits": tr})
+        return {"monsters": out} if out else None
+
+    # ---------- 出卡 ----------
+    def candidates(self, s=None):
+        s = s or self.state
+        full = len(s.families) >= self.cap()
+        out = []
+        for nid, n in self.tree.nodes.items():
+            if n.root:
+                if not full and n.category not in s.families:
+                    out.append((nid, ROOT_W))
+            elif s.can_take(nid):
+                out.append((nid, REPEAT_W if s.done(nid) else UPGRADE_W))
+        return out
+
+    def draw(self, k=3):
+        cand = self.candidates()
+        pick = []
+        while cand and len(pick) < k:
+            tot = sum(w for _, w in cand)
+            r = self.rnd.random() * tot
+            for j, (nid, w) in enumerate(cand):
+                r -= w
+                if r <= 0:
+                    break
+            pick.append(cand.pop(j)[0])
+        return pick
+
+    def predict(self, br):
+        """程式現在會選哪張（用已經套用的學習結果）"""
+        if not self.offer or br is None:
+            return None
+        cards = [{"node": n, "name": self.tree.nodes[n].category} for n in self.offer]
+        i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info())
+        return i
+
+    # ---------- 選卡 ----------
+    def snapshot(self):
+        return {"start": self.run["start"], "families": list(self.state.families), "taken": dict(self.state.taken),
+                "picks": len(self.run["picks"]), "stage": self.stage_info()}
+
+    def pick(self, i, br=None):
+        if self.run.get("done") or self.run.get("choosing") or not (0 <= i < len(self.offer)):
+            return None
+        pred = self.predict(br)
+        qid = f"{self.run['id']}-{len(self.run['picks'])}"
+        row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "qid": qid, "run": self.run["id"],
+               "pick": len(self.run["picks"]), "state": self.snapshot(), "levels": self.levels(),
+               "options": [{"node": n, "family": self.tree.nodes[n].category} for n in self.offer],
+               "chosen": i, "pred": pred, "by": "sim"}
+        LOGS.mkdir(exist_ok=True)
+        with open(SIM_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.history.append({"qid": qid, "state": self.state.to_json(), "offer": self.offer,
+                             "picks": list(self.run["picks"])})
+        nid = self.offer[i]
+        self.state.take(nid)
+        self.run["picks"].append(nid)
+        self.last = {"chosen": i, "pred": pred, "options": self.offer}
+        if len(self.run["picks"]) >= RUN_PICKS:
+            self.run["done"] = True
+            self.offer = []
+        else:
+            self.offer = self.draw()
+            if not self.offer:  # 沒卡可以出了（很少見）
+                self.run["done"] = True
+        self.save()
+        return self.last
+
+    def undo(self):
+        """取消上一題：狀態退回去、紀錄檔拿掉那一筆，同一組卡再選一次"""
+        if not self.history:
+            return False
+        h = self.history.pop()
+        rows = SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else []
+        rows = [r for r in rows if f'"qid": "{h["qid"]}"' not in r]
+        tmp = SIM_LOG.with_suffix(".tmp")
+        tmp.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
+        tmp.replace(SIM_LOG)
+        self.state = brainmod.state_from_snapshot(self.tree, h["state"], self.levels())
+        self.offer, self.run["picks"], self.run["done"] = h["offer"], h["picks"], False
+        self.last = None
+        self.save()
+        return True
+
+    # ---------- 給畫面的資料 ----------
+    def view(self, br=None):
+        t, s = self.tree, self.state
+        mons = _read_json(MONSTERS, {})
+        bosses = []
+        for b in self.run.get("bosses", []):
+            tr = (mons.get(b["id"]) or {}).get("traits") or {}
+            bosses.append({"id": b["id"], "name": b["name"], **describe_traits(tr)})
+        taken = Counter(self.run["picks"])
+        bar = []
+        for c in s.families:
+            ups = [(t.nodes[k].name, v) for k, v in s.taken.items()
+                   if v and not t.nodes[k].root and t.nodes[k].category == c]
+            bar.append({"name": c, "icon": icon_of(c), "el": treemod.ELEMENT.get(c, ""),
+                        "lv": self.levels().get(c), "start": c in self.run["start"],
+                        "ups": [{"name": n, "times": v} for n, v in ups]})
+        stage = self.stage_info()
+        offer = [self.card_view(n, stage) for n in self.offer]
+        return {"run": {"id": self.run["id"], "no": self.run.get("no", 1), "pick": len(self.run["picks"]) + 1,
+                        "total": RUN_PICKS, "done": self.run.get("done", False),
+                        "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout")},
+                "loadouts": self.loadout_options(),
+                "start": [{"name": c, "icon": icon_of(c)} for c in self.run["start"]],
+                "bar": bar, "cap": self.cap(), "bosses": bosses,
+                "picks": [{"name": card_name(t.nodes[n]), "family": t.nodes[n].category, "icon": icon_of(t.nodes[n].category),
+                           "root": t.nodes[n].root} for n in self.run["picks"]],
+                "offer": offer, "last": self._last_view(), "can_undo": bool(self.history)}
+
+    def _last_view(self):
+        if not self.last:
+            return None
+        t = self.tree
+        o = self.last["options"]
+        p = self.last["pred"]
+        return {"chosen": card_name(t.nodes[o[self.last["chosen"]]]),
+                "pred": card_name(t.nodes[o[p]]) if p is not None else None,
+                "hit": p == self.last["chosen"] if p is not None else None}
+
+    def card_view(self, nid, stage):
+        t, s = self.tree, self.state
+        n = t.nodes[nid]
+        tags = []
+        if n.root:
+            tags.append(("info", f"新技能・技能欄第 {len(s.families) + 1}／{self.cap()} 格"))
+        else:
+            if brainmod.is_big(n):
+                tags.append(("good", "進化／合成"))
+            if s.level(nid):
+                tags.append(("info", f"這場已經選過 {s.level(nid)} 次"))
+            if n.cross:
+                tags.append(("info", "跨系列：需要 " + "、".join(n.cross)))
+        tags += boss_tags(n, stage)
+        s2 = s.copy()
+        s2.take(nid)
+        before = set(s.available())
+        unlock = [card_name(t.nodes[m]) for m in s2.available() if m not in before and m != nid and not t.nodes[m].root]
+        block = [card_name(t.nodes[m]) for m in s.would_block(nid)] if not n.root else []
+        return {"node": nid, "name": card_name(n), "family": n.category, "icon": icon_of(n.category),
+                "el": treemod.ELEMENT.get(n.category, ""), "desc": n.desc, "root": n.root,
+                "img": self.images.get(nid), "times": s.level(nid) if not n.root else 0,
+                "tags": [{"k": k, "t": x} for k, x in tags], "unlock": unlock[:6], "block": block[:6]}
+
+
+def card_name(n):
+    return f"獲得{n.category}" if n.root else n.name
+
+
+EL = {"火": "火遁", "水": "水遁", "雷": "雷遁", "土": "土遁", "風": "風遁", "秘": "秘遁", "光": "光遁", "暗": "暗遁"}
+
+
+def _el(k):
+    return EL.get(k, k)
+
+
+def describe_traits(tr):
+    """Boss 特性 → 畫面上的短句"""
+    absorb = [_el(x) for x in tr.get("absorb_el", [])] + list(tr.get("absorb_skill", []))
+    immune = [_el(x) for x in tr.get("immune_el", [])] + list(tr.get("immune_skill", []))
+    weak = [f"{_el(k)} +{v}%" for k, v in (tr.get("weak") or {}).items()]
+    resist = [f"{_el(k)} −{v}%" for k, v in (tr.get("resist") or {}).items()]
+    other = []
+    if tr.get("flying"):
+        other.append("會飛（土遁打不到）")
+    if tr.get("projectile_block"):
+        other.append("投射體遮斷")
+    if tr.get("all_status"):
+        other.append("異常狀態全免疫")
+    elif tr.get("immune_status"):
+        other.append("不吃 " + "、".join(tr["immune_status"]))
+    return {"absorb": absorb, "immune": immune, "weak": weak, "resist": resist, "other": other}
+
+
+def boss_tags(n, stage):
+    """這張卡對這關 Boss 的事實（吸收／免疫／弱點），跟 brain 的 Boss 特徵同一套判斷"""
+    out = []
+    if not stage:
+        return out
+    cat = n.category
+    el = treemod.ELEMENT.get(cat)
+    mons = _read_json(MONSTERS, {})
+    sts = {v for k, v in brainmod.STATUS_WORDS.items() if not n.root and k in n.desc}
+    for m in stage["monsters"]:
+        tr = m["traits"]
+        name = (mons.get(m["id"]) or {}).get("name") or "Boss"
+        b = brainmod.boss_block(tr, el, cat)
+        if b >= brainmod.ABSORB:
+            out.append(("bad", f"{name}會吸收（打了幫牠回血）"))
+        elif b >= 1:
+            out.append(("bad", f"{name}會飛，土遁打不到"))
+        elif b > 0:
+            out.append(("warn", f"{name}免疫{_el(el)}（石頭可部分無視）"))
+        keys = [el, cat, "全部"] + (["投射體"] if cat in brainmod.PROJECTILE else [])
+        v = sum((tr.get("weak") or {}).get(k, 0) for k in keys) - sum((tr.get("resist") or {}).get(k, 0) for k in keys)
+        if v > 0:
+            out.append(("good", f"{name}弱點 +{v}%"))
+        elif v < 0:
+            out.append(("warn", f"{name}耐性 −{-v}%"))
+        if sts and (tr.get("all_status") or sts & set(tr.get("immune_status", []))):
+            out.append(("warn", f"{name}不吃{'、'.join(sorted(sts))}"))
+        if (not n.root and cat in brainmod.PROJECTILE and ("穿透" in n.desc or "貫穿" in n.desc)
+                and tr.get("projectile_block")):
+            out.append(("warn", f"{name}會遮斷投射體，穿透沒用"))
+    return out
+
+
+# ---------- 統計 ----------
+def stats():
+    """回答幾題、幾場、程式事先猜中幾題（猜的時候還沒學過那一題，是真的考試）"""
+    rows = brainmod.load_answers(SIM_LOG)
+    runs = {r.get("run") for r in rows}
+    graded = [r for r in rows if r.get("pred") is not None]
+    recent = graded[-50:]
+    return {"n": len(rows), "runs": len(runs),
+            "hit_recent": round(sum(r["pred"] == r["chosen"] for r in recent) / len(recent), 3) if recent else None,
+            "recent_n": len(recent),
+            "random": round(sum(1 / len(r["options"]) for r in recent) / len(recent), 3) if recent else None}
+
+
+def selftest():
+    """出卡的分布跟實戰差不多嗎（新技能卡的比例、重複卡的比例）"""
+    import sys
+    sys.stdout.reconfigure(encoding="utf-8")
+    tree = treemod.load()
+    cfg = _read_json(ROOT / "config.json", {})
+    s = Session.__new__(Session)
+    s.tree, s.cfg, s.rnd, s.images, s.last = tree, cfg, random.Random(1), {}, None
+    roots, tot, rep = Counter(), Counter(), 0
+    for _ in range(300):
+        s.run = {"start": [], "picks": [], "bosses": []}
+        s.state = treemod.TreeState(tree, s.levels())
+        for c in random.sample(tree.categories, 3):
+            s.state.add_family(c)
+        for _ in range(RUN_PICKS):
+            off = s.draw()
+            if not off:
+                break
+            nf = len(s.state.families)
+            for nid in off:
+                tot[nf] += 1
+                roots[nf] += tree.nodes[nid].root
+                rep += s.state.done(nid) and not tree.nodes[nid].root
+            s.state.take(random.choice(off))
+    print("技能欄格數：新技能卡比例（實戰：3 格 46%、4 格 42%、5 格 0%）")
+    for k in sorted(tot):
+        print(f"  {k} 格：{roots[k] / tot[k]:.0%}（{tot[k]} 張）")
+    print(f"重複出現的升級卡：{rep / sum(tot.values()):.0%}（實戰約 5%）")
+
+
+if __name__ == "__main__":
+    selftest()

@@ -1,13 +1,13 @@
 """
-忍者喵喵 控制面板：啟動/停止自動選技能、看目前狀態和紀錄、調整設定、打開技能排序選擇器。
+忍者喵喵 控制面板：啟動/停止自動選技能、看目前狀態和紀錄、調整設定、打開模擬選卡。
 設定改了馬上存進 config.json，執行中的自動選技能會自動套用。
 
 用法: 雙擊 start.bat（或 pythonw panel.py）
 
 自動選技能和選擇器都在背景跑（不開主控台視窗），輸出直接顯示在面板裡；關掉面板會一起停掉。
 要加新設定：在 SECTIONS（或 ADVANCED）加一列即可（key 就是 config.json 的欄位名）。
-外觀：Material 3 深色，左邊導覽列切換「狀態／設定／選卡／Boss／進階設定」五頁；狀態除了顏色一定要有文字。
-要使用者按的工具（讀忍術等級、學你的選法）放在「選卡」頁的卡片裡：標題、現在的狀態、一句用途、步驟、按鈕、結果，
+外觀：Material 3 深色，左邊導覽列切換「狀態／設定／選卡／配裝／Boss／進階設定」六頁；狀態除了顏色一定要有文字。
+要使用者按的工具（讀忍術等級、模擬選卡）放在「選卡」頁的卡片裡：標題、現在的狀態、一句用途、步驟、按鈕、結果，
 不要只在導覽列丟一顆按鈕（使用者看不懂在幹嘛）。
 """
 import json
@@ -50,7 +50,7 @@ SECTIONS = [
          "Google Play 遊戲可以被其他視窗蓋住，但不能最小化。"),
     ]),
     ("自動操作", [
-        ("check", "auto_pick", "自動選技能卡", True, None, "關掉＝你自己選，程式只記錄。"),
+        ("check", "auto_pick", "自動選技能卡", True, None, "關掉＝你自己選卡，程式不點（其他照常）。"),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動放角色技能", True, None, ""),
         ("check", "read_stage_info", "在大廳先看關卡資訊（?）", True, None, "看完這關的妖魔和Boss就自己進關打一場（沒勾下面那個就打完停在結算）。"),
@@ -65,17 +65,19 @@ SECTIONS = [
 ]
 PICK_SECTION = (  # 放在「選卡」頁
     ("選卡方式", [
-        ("choice", "pick_mode", "怎麼選", "context",
-         {"opts": [("context", "依局面"), ("score", "只看排序分數")]},
-         "依局面：看這場已學的技能和技能樹，再加上你的排序。"),
-        ("num", "max_trees", "技能樹上限（幾種技能）", 5, {"lo": 1, "hi": 10, "step": 1}, ""),
-        ("choice", "fallback", "三張都沒分數時選", "left",
+        ("num", "max_trees", "技能樹上限（幾種技能）", 5, {"lo": 1, "hi": 10, "step": 1},
+         "看這場已學的技能、技能樹和Boss，加上模擬選卡學到的你的選法。"),
+        ("choice", "fallback", "技能樹沒載入時選", "left",
          {"opts": [("left", "左邊"), ("middle", "中間"), ("right", "右邊")]}, ""),
     ]),
 )
 TREE_FILE = ROOT / "data" / "skill_tree.json"
-DECISIONS = ROOT / "logs" / "decisions.jsonl"
+SIM_LOG = ROOT / "logs" / "sim.jsonl"          # 模擬選卡的回答（picker.py / sim.py 寫的）
+SIM_REPORT = ROOT / "logs" / "sim_model.json"  # 上次學習的結果
 MONSTERS = ROOT / "monsters" / "index.json"   # Boss 特性（stageinfo.Gallery 寫的）
+LOADOUTS = ROOT / "logs" / "loadouts.json"     # 從遊戲配裝選單讀到的名稱（loadouts.save_names 寫的）
+RUNS = ROOT / "logs" / "runs.jsonl"
+SLOTS, MAX_SKILLS = 10, 5  # 配裝 10 組、每組最多 5 個技能（角色 + 石頭給的開場技能）
 ADVANCED = [
     ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可用時約0.02"),
     ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可以放時約0.6~0.7"),
@@ -261,7 +263,7 @@ class Panel(tk.Tk):
 
     # ---------- 版面 ----------
     def _layout(self):
-        """左邊導覽列（開始/停止 + 三頁 + 技能排序），右邊是目前那一頁"""
+        """左邊導覽列（開始/停止 + 各頁 + 模擬選卡），右邊是目前那一頁"""
         g = d(GAP)
         rail = tk.Frame(self, bg=C["rail"], padx=d(14), pady=d(18))
         rail.pack(side="left", fill="y")
@@ -273,13 +275,13 @@ class Panel(tk.Tk):
         main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
         main.pack(side="left", fill="both", expand=True)
         self.page, self.nav = {}, {}
-        for name in ("狀態", "設定", "選卡", "Boss", "進階設定"):
+        for name in ("狀態", "設定", "選卡", "配裝", "Boss", "進階設定"):
             self.nav[name] = Btn(rail, name, "nav", lambda n=name: self.show_page(n), padx=18, pady=8, width=150,
                                  anchor="w")
             self.nav[name].pack(anchor="w", pady=(0, d(4)))
             self.page[name] = p = tk.Frame(main, bg=C["bg"])
             tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=(UI, 18)).pack(anchor="w", pady=(0, g))
-        Btn(rail, "⇅  技能排序", "ghost", self._open_picker, padx=16, pady=8, width=150).pack(side="bottom", anchor="w")
+        Btn(rail, "◇  模擬選卡", "ghost", self._open_picker, padx=16, pady=8, width=150).pack(side="bottom", anchor="w")
 
         # 狀態：目前在做什麼 + 計數 + 紀錄
         box = Box(self.page["狀態"])
@@ -312,13 +314,18 @@ class Panel(tk.Tk):
         self._tool_box(left, "levels", "忍術等級",
                        "技能樹有些卡要技能練到指定等級才會出現，選卡時會先排除還出不來的卡。",
                        ["在遊戲打開「貓莊園→忍術」", "按下面的按鈕；一頁看不完就往下捲，再按一次"],
-                       "讀取忍術等級", lambda: self._run_tool("levels", "--levels")).pack(fill="x", pady=(0, g))
-        self._tool_box(right, "train", "照你的習慣選卡",
-                       "讓自動選卡學你平常怎麼選。",
-                       ["到「設定」關掉「自動選技能卡」", "按「開始」，自己選卡玩幾場（程式只記錄，不會點）",
-                        "回到這裡按「開始學習」"],
-                       "開始學習", lambda: self._run_tool("train", "--train")).pack(fill="x", pady=(0, g))
+                       "讀取忍術等級", lambda: self._run_tool("levels", "--levels"))
+        self._last_box.pack(fill="x", pady=(0, g))
+        self._tool_box(right, "train", "教程式照你的想法選卡",
+                       "在模擬的戰鬥裡選卡（不用開遊戲），程式會學你的選法，自動套用到自動選技能。",
+                       ["按下面的按鈕，瀏覽器會打開模擬選卡", "看技能欄和Boss，點你在遊戲裡會選的那張",
+                        "每答10題自動學一次、自動套用"],
+                       "開啟模擬選卡", self._open_picker).pack(fill="x", pady=(0, g))
+        self._levels_editor(right)
         self._refresh_tools()
+
+        # 配裝：每組帶哪些技能（依 Boss 換配裝用）
+        self._loadout_page(self.page["配裝"])
 
         # Boss：讀到的免疫/弱點
         self._boss_page(self.page["Boss"])
@@ -333,8 +340,12 @@ class Panel(tk.Tk):
         self.show_page("狀態")
 
     def show_page(self, name):
-        if name == "選卡" and hasattr(self, "tools"):
+        if name in ("選卡", "配裝") and hasattr(self, "tools"):
             self._refresh_tools()
+            if name == "選卡" and hasattr(self, "lv_vars"):
+                self._fill_levels()
+        if name == "配裝" and hasattr(self, "slot_rows"):
+            self._refresh_loadouts()
         if name == "Boss" and hasattr(self, "boss_list"):
             self._refresh_bosses()
         for n, p in self.page.items():
@@ -514,7 +525,255 @@ class Panel(tk.Tk):
         for lab in (sub, result, about):  # 換行寬度跟著卡片實際寬度（固定英吋寬會被切掉）
             lab.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
         self.tools[key] = {"status": status, "sub": sub, "btn": btn, "text": btn_text, "result": result}
+        self._last_box = box
         return box
+
+    # ---------- 技能清單 / 忍術等級手動修正 ----------
+    @staticmethod
+    def _categories():
+        """技能樹的技能（系列）名稱，照網站順序"""
+        try:
+            out = []
+            for n in json.loads(TREE_FILE.read_text(encoding="utf-8"))["nodes"]:
+                if n["category"] not in out:
+                    out.append(n["category"])
+            return out
+        except (OSError, ValueError, KeyError):
+            return []
+
+    def _levels_editor(self, parent):
+        """右欄一張卡片：每個技能的等級輸入框，「讀取忍術等級」讀錯、讀不到時自己改（清空 = 當作沒讀過）"""
+        box = Box(parent)
+        box.pack(fill="x")
+        f, bg = box.inner, C["card"]
+        tk.Label(f, text="手動修正忍術等級", bg=bg, fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w")
+        tk.Label(f, text="讀錯或讀不到就在這裡改，按 Enter 或點別的地方就存；清空＝當作沒讀過。", bg=bg,
+                 fg=C["text"], wraplength="3.4i", justify="left", anchor="w").pack(fill="x", pady=(d(4), d(8)))
+        grid = tk.Frame(f, bg=bg)
+        grid.pack(fill="x")
+        self.lv_vars = {}
+        for i, cat in enumerate(self._categories()):
+            r, c = divmod(i, 3)
+            v = tk.StringVar()
+            self.lv_vars[cat] = v
+            tk.Label(grid, text=cat, bg=bg, fg=C["text"], font=(UI, 9), anchor="e").grid(
+                row=r, column=2 * c, sticky="e", padx=(d(10) if c else 0, d(4)), pady=d(2))
+            ent = tk.Entry(grid, textvariable=v, width=4, justify="center", relief="flat", bd=0, bg=C["muted"],
+                           fg=C["text"], insertbackground=C["text"], font=(self.mono, 10), highlightthickness=d(1),
+                           highlightcolor=C["ring"], highlightbackground=C["muted"])
+            ent.grid(row=r, column=2 * c + 1, sticky="w", ipady=d(2))
+            for ev in ("<FocusOut>", "<Return>"):
+                ent.bind(ev, lambda e, k=cat: self._save_level(k))
+        self.lv_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w")
+        self.lv_note.pack(fill="x", pady=(d(6), 0))
+        self._fill_levels()
+
+    def _fill_levels(self):
+        try:
+            lv = load_cfg().get("skill_levels") or {}
+        except (OSError, ValueError):
+            return
+        for k, v in getattr(self, "lv_vars", {}).items():
+            v.set(str(lv[k]) if k in lv else "")
+
+    def _save_level(self, key):
+        txt = self.lv_vars[key].get().strip()
+        try:
+            cfg = load_cfg()
+            lv = dict(cfg.get("skill_levels") or {})
+            if not txt:
+                if key not in lv:
+                    return
+                lv.pop(key)
+            else:
+                if not txt.isdigit() or not 1 <= int(txt) <= 999:
+                    self.lv_note.configure(text=f"{key}：「{txt}」不是等級數字", fg=C["err"])
+                    self.lv_vars[key].set(str(lv.get(key, "")))
+                    return
+                if lv.get(key) == int(txt):
+                    return
+                lv[key] = int(txt)
+            save_keys({"skill_levels": lv})
+            self.lv_note.configure(text=f"✓ 已儲存 {key} " + (f"Lv.{txt}" if txt else "（當作沒讀過）"), fg=C["ok"])
+            self._refresh_tools()
+        except Exception as e:
+            self.lv_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
+
+    # ---------- 配裝頁 ----------
+    def _loadout_page(self, p):
+        g = d(GAP)
+        tk.Label(p, text="讀完關卡的「?」後，如果這關的Boss會吸收目前配裝的技能（打了反而幫它回血），"
+                         "程式會在進關前換到沒有技能被吸收的那一組。免疫不換（石頭75%無視免疫）。",
+                 bg=C["bg"], fg=C["hint"], wraplength="6.4i", justify="left").pack(anchor="w", pady=(0, g))
+        cols = tk.Frame(p, bg=C["bg"])
+        cols.pack(fill="both", expand=True)
+        left, right = tk.Frame(cols, bg=C["bg"]), tk.Frame(cols, bg=C["bg"])
+        left.pack(side="left", fill="y", anchor="n")
+        right.pack(side="left", fill="both", expand=True, padx=(g, 0))
+        self._tool_box(left, "loadouts", "配裝名稱",
+                       "第幾組＝遊戲配裝選單由上往下的順序。讀一次就知道每組現在叫什麼名字。",
+                       ["在遊戲停在任務大廳（看得到「進入關門」）", "按下面的按鈕（會自己打開、讀完、關掉選單）"],
+                       "讀取配裝名稱", lambda: self._run_tool("loadouts", "--loadouts")).pack(fill="x")
+        box = Box(right)
+        box.pack(fill="both", expand=True)
+        tk.Label(box.inner, text="每一組帶的技能（最多5個，含角色和石頭給的）", bg=C["card"], fg=C["hint"],
+                 font=(UI, 9, "bold")).pack(anchor="w", pady=(0, d(6)))
+        tk.Label(box.inner, text="名稱可以直接改：讀錯了、或還沒讀過都能自己填（按 Enter 存，清空＝用遊戲讀到的）",
+                 bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
+        self.slot_rows = tk.Frame(box.inner, bg=C["card"])
+        self.slot_rows.pack(fill="x")
+        self.slot_note = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w")
+        self.slot_note.pack(fill="x", pady=(d(6), 0))
+        self._refresh_loadouts()
+
+    def _loadout_guess(self):
+        """沒填的那幾組，程式自己推得出的技能：名稱 → 打過的場次開場技能"""
+        seen = {}
+        try:
+            for line in RUNS.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                lo = re.sub(r"\s", "", (r.get("stage") or {}).get("loadout") or "")
+                if lo and r.get("start"):
+                    seen.setdefault(lo, {})
+                    k = tuple(r["start"])
+                    seen[lo][k] = seen[lo].get(k, 0) + 1
+        except OSError:
+            pass
+        return {k: list(max(v, key=v.get)) for k, v in seen.items()}
+
+    def _refresh_loadouts(self):
+        for w in self.slot_rows.winfo_children():
+            w.destroy()
+        try:
+            cfg = load_cfg()
+        except (OSError, ValueError):
+            cfg = {}
+        try:
+            lo = json.loads(LOADOUTS.read_text(encoding="utf-8")) if LOADOUTS.exists() else {}
+        except (OSError, ValueError):
+            lo = {}
+        read, edited = lo.get("names") or [], lo.get("edited") or {}
+        names = [edited.get(str(i)) or (read[i - 1] if i <= len(read) else "") for i in range(1, SLOTS + 1)]
+        manual = cfg.get("loadout_skills") or {}
+        guess = self._loadout_guess()
+        cats = self._categories()
+        bg = C["card"]
+        for i in range(1, SLOTS + 1):
+            name = names[i - 1] if i <= len(names) else ""
+            row = tk.Frame(self.slot_rows, bg=bg)
+            row.pack(fill="x", pady=d(3))
+            tk.Label(row, text=f"第 {i} 組", bg=bg, fg=C["text"], font=(UI, 10, "bold"), width=6,
+                     anchor="w").pack(side="left")
+            # 名稱：可以直接改（OCR 讀錯、或想先填好）；清空 = 用遊戲讀到的
+            v = tk.StringVar(value=name)
+            ent = tk.Entry(row, textvariable=v, width=10, relief="flat", bd=0, bg=C["muted"], fg=C["text"],
+                           insertbackground=C["text"], highlightthickness=d(1), highlightcolor=C["ring"],
+                           highlightbackground=C["muted"])
+            ent.pack(side="left", ipady=d(3))
+            for ev in ("<FocusOut>", "<Return>"):
+                ent.bind(ev, lambda e, n=i, var=v, old=name: self._save_slot_name(n, var.get(), old))
+            sk = manual.get(str(i)) or []
+            if sk:
+                txt, fg = "、".join(sk), C["text"]
+            else:
+                auto = list(guess.get(name, [])) + [c for c in cats if name and c in name and c not in guess.get(name, [])]
+                txt, fg = ("（沒填，程式猜：" + "、".join(auto) + "）") if auto else "（沒填：不會被自動選到）", C["hint"]
+            Btn(row, "選技能", "chip", lambda n=i: self._pick_skills(n), font=(UI, 9), padx=10, pady=3,
+                r=CHIP_R).pack(side="right")
+            tk.Label(row, text=txt, bg=bg, fg=fg, anchor="w", justify="left").pack(side="left", fill="x", expand=True,
+                                                                              padx=(d(6), d(6)))
+
+    def _save_slot_name(self, slot, txt, old):
+        txt = re.sub(r"\s", "", txt)
+        if txt == old:
+            return
+        try:
+            lo = json.loads(LOADOUTS.read_text(encoding="utf-8")) if LOADOUTS.exists() else {}
+            read = lo.get("names") or []
+            ed = dict(lo.get("edited") or {})
+            if txt and not (slot <= len(read) and read[slot - 1] == txt):
+                ed[str(slot)] = txt
+            else:
+                ed.pop(str(slot), None)
+            lo["edited"] = ed
+            LOADOUTS.parent.mkdir(parents=True, exist_ok=True)
+            tmp = LOADOUTS.with_suffix(".tmp")
+            tmp.write_text(json.dumps(lo, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, LOADOUTS)
+            self.slot_note.configure(text=f"✓ 已儲存第 {slot} 組的名稱", fg=C["ok"])
+        except Exception as e:
+            self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
+        self.after(10, self._refresh_loadouts)
+
+    def _center(self, win):
+        """小視窗放在面板正中間（不然 Windows 會丟在螢幕左上角）"""
+        win.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 3
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def _pick_skills(self, slot):
+        """小視窗：點技能切換選/不選（最多 5 個），按完成存到 config.json 的 loadout_skills"""
+        cfg = load_cfg()
+        cur = list((cfg.get("loadout_skills") or {}).get(str(slot)) or [])
+        win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title(f"第 {slot} 組配裝的技能")
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text=f"第 {slot} 組帶了哪些技能？（最多 {MAX_SKILLS} 個）", bg=C["bg"], fg=C["text"],
+                 font=(UI, 12, "bold")).pack(anchor="w")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9))
+        msg.pack(anchor="w", pady=(d(2), d(8)))
+        grid = tk.Frame(win, bg=C["bg"])
+        grid.pack(fill="x")
+        chips = {}
+
+        def paint():
+            for c, b in chips.items():
+                on = c in cur
+                b.set(("✓ " if on else "") + c, "chip_on" if on else "chip")
+            msg.configure(text=f"已選 {len(cur)}／{MAX_SKILLS}：" + ("、".join(cur) or "（沒有）"), fg=C["hint"])
+
+        def flip(c):
+            if c in cur:
+                cur.remove(c)
+            elif len(cur) >= MAX_SKILLS:
+                msg.configure(text=f"最多 {MAX_SKILLS} 個，先取消一個", fg=C["warn"])
+                return
+            else:
+                cur.append(c)
+            paint()
+        for i, c in enumerate(self._categories()):
+            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+            b.minw = b.font.measure("✓ " + c) + 2 * b.padx
+            b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
+            chips[c] = b
+
+        def done():
+            try:
+                c2 = load_cfg()
+                ls = dict(c2.get("loadout_skills") or {})
+                if cur:
+                    ls[str(slot)] = cur
+                else:
+                    ls.pop(str(slot), None)
+                save_keys({"loadout_skills": ls})
+            except Exception as e:
+                msg.configure(text=f"儲存失敗：{e}", fg=C["err"])
+                return
+            win.destroy()
+            self._refresh_loadouts()
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(12), 0))
+        Btn(acts, "完成", "go", done, padx=18, pady=6).pack(side="right")
+        Btn(acts, "全部清除", "ghost", lambda: (cur.clear(), paint()), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        paint()
+        self._center(win)
+        dark_titlebar(win)
+        win.grab_set()
 
     # ---------- Boss 頁 ----------
     def _boss_page(self, p):
@@ -585,6 +844,8 @@ class Panel(tk.Tk):
         tr = e.get("traits")
         if tr is None:
             tk.Label(info, text="還沒讀特性：下次打開這關的「?」會讀", bg=bg, fg=C["warn"]).pack(anchor="w", pady=(d(6), 0))
+            Btn(info, "手動填寫", "chip", lambda: self._edit_boss(key), font=(UI, 9), padx=10, pady=3,
+                r=CHIP_R).pack(anchor="w", pady=(d(6), 0))
             return box
         grid = tk.Frame(info, bg=bg)
         grid.pack(fill="x", pady=(d(6), 0))
@@ -611,8 +872,12 @@ class Panel(tk.Tk):
                 show.set("收起原文")
         show = Btn(acts, "看遊戲裡的原文", "chip", toggle_raw, font=(UI, 9), padx=10, pady=3, r=CHIP_R)
         show.pack(side="left")
+        Btn(acts, "手動修改", "chip", lambda: self._edit_boss(key), font=(UI, 9), padx=10, pady=3,
+            r=CHIP_R).pack(side="left", padx=(d(6), 0))
         Btn(acts, "讀錯了，重新讀取", "chip", lambda: self._reread_boss(key, note), font=(UI, 9), padx=10, pady=3,
             r=CHIP_R).pack(side="left", padx=(d(6), 0))
+        if e.get("traits_manual"):
+            tk.Label(acts, text="（你手動改過）", bg=bg, fg=C["hint"], font=(UI, 9)).pack(side="left", padx=(d(8), 0))
         note.pack(side="left", padx=(d(10), 0))
         return box
 
@@ -645,12 +910,120 @@ class Panel(tk.Tk):
             if key in data:
                 data[key]["traits"] = None
                 data[key].pop("traits_v", None)
+                data[key].pop("traits_manual", None)
                 tmp = MONSTERS.with_suffix(".tmp")
                 tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
                 os.replace(tmp, MONSTERS)
             self._refresh_bosses(force=True)
         except (OSError, ValueError) as ex:
             note.configure(text=f"失敗：{ex}", fg=C["err"])
+
+    def _multi(self, parent, opts, chosen, label):
+        """一列：標題 + 一排可多選的小方塊（chosen 是 list，直接改它）"""
+        row = tk.Frame(parent, bg=C["bg"])
+        row.pack(fill="x", pady=(d(6), 0))
+        tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="nw").pack(side="left", anchor="n")
+        box = tk.Frame(row, bg=C["bg"])
+        box.pack(side="left", fill="x", expand=True)
+        chips = {}
+
+        def paint():
+            for o, b in chips.items():
+                b.set(("✓ " if o in chosen else "") + o, "chip_on" if o in chosen else "chip")
+
+        def flip(o):
+            chosen.remove(o) if o in chosen else chosen.append(o)
+            paint()
+        for i, o in enumerate(opts):
+            b = Btn(box, o, "chip", lambda o=o: flip(o), font=(UI, 9), padx=8, pady=2, r=CHIP_R)
+            b.minw = b.font.measure("✓ " + o) + 2 * b.padx
+            b.grid(row=i // 7, column=i % 7, sticky="w", padx=(0, d(3)), pady=d(1))
+            chips[o] = b
+        paint()
+
+    def _edit_boss(self, key):
+        """手動修改 Boss 特性（OCR 讀錯時）：存回 monsters/index.json，標 traits_manual，之後不會被重新解析蓋掉"""
+        try:
+            data = json.loads(MONSTERS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        e = data.get(key) or {}
+        tr = dict(e.get("traits") or {})
+        els = list("火水雷土風秘光暗")
+        sts = ["燃燒", "冰凍", "凍傷", "麻痺", "暈眩", "擊退", "烙印", "束縛", "中毒"]
+        cats = self._categories()
+        imm_el, imm_st = list(tr.get("immune_el", [])), list(tr.get("immune_status", []))
+        ab_el, ab_sk = list(tr.get("absorb_el", [])), list(tr.get("absorb_skill", []))
+        flags = [f for f, k in (("所有狀態異常", "all_status"), ("投射體遮斷", "projectile_block"),
+                                ("會飛（土遁打不到）", "flying")) if tr.get(k)]
+        fmt = lambda dct: " ".join(f"{k}{v}" for k, v in (dct or {}).items())
+
+        win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title(f"修改 Boss 特性：{e.get('name') or key}")
+        win.transient(self)
+        win.resizable(False, False)
+        top = tk.Frame(win, bg=C["bg"])
+        top.pack(fill="x")
+        tk.Label(top, text="名稱", bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="w").pack(side="left")
+        name = tk.StringVar(value=e.get("name", ""))
+        ent_style = dict(relief="flat", bd=0, bg=C["muted"], fg=C["text"], insertbackground=C["text"],
+                         highlightthickness=d(1), highlightcolor=C["ring"], highlightbackground=C["muted"])
+        tk.Entry(top, textvariable=name, width=16, **ent_style).pack(side="left", ipady=d(3))
+        tk.Label(top, text=f"  {key}", bg=C["bg"], fg=C["hint"], font=(UI, 9)).pack(side="left")
+        self._multi(win, els, imm_el, "免疫屬性")
+        self._multi(win, sts, imm_st, "免疫狀態")
+        self._multi(win, els, ab_el, "吸收屬性")
+        self._multi(win, cats, ab_sk, "吸收技能")
+        texts = {}
+        for k, label in (("weak", "弱點"), ("resist", "耐性")):
+            row = tk.Frame(win, bg=C["bg"])
+            row.pack(fill="x", pady=(d(6), 0))
+            tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="w").pack(side="left")
+            texts[k] = tk.StringVar(value=fmt(tr.get(k)))
+            tk.Entry(row, textvariable=texts[k], width=30, **ent_style).pack(side="left", ipady=d(3))
+            tk.Label(row, text="  例：風100 月光線50", bg=C["bg"], fg=C["hint"], font=(UI, 9)).pack(side="left")
+        self._multi(win, ["所有狀態異常", "投射體遮斷", "會飛（土遁打不到）"], flags, "其他")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9), anchor="w")
+        msg.pack(fill="x", pady=(d(8), 0))
+
+        def parse(txt):
+            out = {}
+            for k, v in re.findall(r"([^\d\s,，、%]+?)\s*(\d+)", txt):
+                k = re.sub(r"(遁術|遁|屬性)$", "", k)
+                if k not in els and k not in cats and k not in ("投射體", "全部"):
+                    raise ValueError(f"看不懂「{k}」：要寫屬性（火水雷土風秘光暗）或技能名稱")
+                out[k] = int(v)
+            return out
+
+        def save():
+            try:
+                new = {"weak": parse(texts["weak"].get()), "resist": parse(texts["resist"].get()),
+                       "immune_el": imm_el, "immune_status": imm_st, "absorb_el": ab_el, "absorb_skill": ab_sk,
+                       "projectile_block": "投射體遮斷" in flags, "flying": "會飛（土遁打不到）" in flags,
+                       "all_status": "所有狀態異常" in flags}
+            except ValueError as ex:
+                msg.configure(text=str(ex), fg=C["err"])
+                return
+            try:
+                d2 = json.loads(MONSTERS.read_text(encoding="utf-8"))
+                ent = d2.setdefault(key, {})
+                ent.update(name=name.get().strip(), traits=new, traits_manual=True,
+                           traits_t=time.strftime("%Y-%m-%d %H:%M:%S"))
+                tmp = MONSTERS.with_suffix(".tmp")
+                tmp.write_text(json.dumps(d2, ensure_ascii=False, indent=1), encoding="utf-8")
+                os.replace(tmp, MONSTERS)
+            except (OSError, ValueError) as ex:
+                msg.configure(text=f"儲存失敗：{ex}", fg=C["err"])
+                return
+            win.destroy()
+            self._refresh_bosses(force=True)
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(10), 0))
+        Btn(acts, "儲存", "go", save, padx=18, pady=6).pack(side="right")
+        Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        self._center(win)
+        dark_titlebar(win)
+        win.grab_set()
 
     def _refresh_tools(self):
         """從 config.json、技能樹、紀錄檔算出兩個工具目前的狀態"""
@@ -674,21 +1047,44 @@ class Panel(tk.Tk):
         else:
             t["status"].configure(text=f"已讀 {len(lv)} 個技能")
             t["sub"].configure(text="")
-        n, runs = 0, set()
+        n, runs, graded = 0, set(), []
         try:
-            for line in DECISIONS.read_text(encoding="utf-8").splitlines():
+            for line in SIM_LOG.read_text(encoding="utf-8").splitlines():
                 try:
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if str(rec.get("by", "")).startswith("manual") and rec.get("chosen") is not None:
+                if isinstance(rec.get("chosen"), int):
                     n += 1
                     runs.add(rec.get("run"))
+                    if rec.get("pred") is not None:
+                        graded.append(rec["pred"] == rec["chosen"])
         except OSError:
             pass
+        if "loadouts" in self.tools:
+            t = self.tools["loadouts"]
+            try:
+                lo = json.loads(LOADOUTS.read_text(encoding="utf-8"))
+                t["status"].configure(text=f"已讀 {len(lo.get('names') or [])} 組配裝")
+                t["sub"].configure(text=f"上次讀取：{lo.get('t', '')}")
+            except (OSError, ValueError):
+                t["status"].configure(text="還沒讀過")
+                t["sub"].configure(text="不讀也可以照「第幾組」填；讀了才看得到每組的名稱")
         t = self.tools["train"]
-        t["status"].configure(text=f"已記錄你選卡 {n} 次（{len(runs)} 場）")
-        t["sub"].configure(text="現在用：你的選法（學過了）" if cfg.get("brain_weights") else "現在用：預設選法（還沒學過）")
+        t["status"].configure(text=f"已回答 {n} 題（{len(runs)} 場）" if n else "還沒回答過")
+        recent = graded[-50:]
+        hit = f"程式事先猜中你 {sum(recent) / len(recent):.0%}（最近 {len(recent)} 題，亂猜約 33%）。" if recent else ""
+        try:
+            applied = json.loads(SIM_REPORT.read_text(encoding="utf-8")).get("applied", True)
+        except (OSError, ValueError):
+            applied = None
+        if cfg.get("brain_taste") or cfg.get("brain_weights"):
+            now = "現在用：你的選法（已套用）"
+        elif applied is False:
+            now = "現在用：預設選法（學到的還沒比預設準，先不套用）"
+        else:
+            now = "現在用：預設選法（還沒學過）"
+        t["sub"].configure(text=hit + now)
 
     def _run_tool(self, key, arg):
         """背景跑 auto_skill.py 的單次指令；結果顯示在那個工具的卡片上（也寫進狀態頁的紀錄）"""
@@ -720,6 +1116,9 @@ class Panel(tk.Tk):
         msgs = [re.sub(r"^\[\S+?\s*\]\s*", "", x) for x in out if x.strip()]
         if key == "levels":  # 還沒讀到哪些，卡片上面已經有寫
             msgs = [m for m in msgs if not m.startswith(("還沒讀到", "全部技能"))]
+            self._fill_levels()
+        elif key == "loadouts":
+            self._refresh_loadouts()
         else:
             msgs = [m for m in msgs if not m.startswith("權重：")]
         t["result"].configure(text="\n".join(msgs[-4:]) or "完成", fg=C["warn"] if warn else C["ok"])
@@ -827,7 +1226,7 @@ class Panel(tk.Tk):
     def _open_picker(self):
         self.helpers = [p for p in self.helpers if p.poll() is None]
         self.helpers.append(self._spawn("picker.py"))  # 已經開著的話，它會只開瀏覽器然後自己結束
-        self._flash("已開啟技能排序（瀏覽器）")
+        self._flash("已開啟模擬選卡（瀏覽器）")
 
     def _set_running(self, on, error=None):
         self.run_btn.set("■  停止" if on else "▶  開始", "stop" if on else "go")

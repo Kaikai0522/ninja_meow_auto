@@ -33,8 +33,6 @@
   "ult_ring": 0.25,
   "ult_cooldown": 5,
   "track_state": true,
-  "pick_mode": "context",
   "skill_levels": {},
-  "max_trees": 5,
-  "card_scores": {}
+  "max_trees": 5
 }

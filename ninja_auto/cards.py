@@ -121,7 +121,6 @@ def ocr_label(card):
 
 
 LOG_DIR = ROOT / "logs"
-CONFIG = ROOT / "config.json"
 
 
 def _write_atomic(path, text, encoding="utf-8", newline=None):
@@ -131,33 +130,9 @@ def _write_atomic(path, text, encoding="utf-8", newline=None):
 
 
 def rewrite_refs(mapping):
-    """卡片合併/刪除後，同步改寫 prefs.jsonl、picks.csv、config.json 的 card_scores 裡的舊 id
-    mapping = {舊id: 新id 或 None(刪除)}"""
+    """卡片合併/刪除後，同步改寫 picks.csv 裡的舊 id。mapping = {舊id: 新id 或 None(刪除)}"""
     if not mapping:
         return
-    m = lambda i: mapping.get(i, i)
-    p = LOG_DIR / "prefs.jsonl"
-    if p.exists():
-        out = []
-        for line in p.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            if "adjust" in r:
-                if not m(r["adjust"]):
-                    continue
-                r["adjust"] = m(r["adjust"])
-            elif "options" in r:
-                if r.get("chosen") and not m(r["chosen"]):
-                    continue  # 選的就是被刪掉的卡，這題沒意義了
-                opts = list(dict.fromkeys(x for x in map(m, r["options"]) if x))
-                if len(opts) < 2:
-                    continue  # 合併後只剩一張（自己跟自己比）
-                r["options"] = opts
-                if r.get("chosen"):
-                    r["chosen"] = m(r["chosen"])
-            out.append(json.dumps(r, ensure_ascii=False))
-        _write_atomic(p, "".join(x + "\n" for x in out))
     p = LOG_DIR / "picks.csv"
     if p.exists():
         import csv
@@ -172,17 +147,6 @@ def rewrite_refs(mapping):
             buf = io.StringIO()
             csv.writer(buf, lineterminator="\n").writerows(rows)
             _write_atomic(p, buf.getvalue(), "utf-8-sig", newline="")  # 跟 log_pick 一樣用 \n
-
-    if CONFIG.exists():
-        cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-        sc = cfg.get("card_scores") or {}
-        if any(k in mapping for k in sc):
-            for k in list(sc):
-                if k in mapping:
-                    v = sc.pop(k)
-                    if mapping[k] and mapping[k] not in sc:
-                        sc[mapping[k]] = v  # 重新套用前先沿用舊分數
-            _write_atomic(CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2))
 
 
 def _cached(fn):

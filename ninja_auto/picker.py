@@ -1,11 +1,13 @@
 """
-技能卡偏好選擇器：用實際出現過的技能卡（完整名稱/等級/效果）出「2 選 1」或「3 選 1」，
-你選完後自動算出每張卡的分數，按「套用」寫進 config.json 給 auto_skill.py 使用。
+模擬選卡：照技能樹規則模擬一場場戰鬥（開場技能、技能欄、這關的 Boss），每次升級跳出 3 張卡，
+你點你在遊戲裡會選的那張。每答 TRAIN_EVERY 題自動學一次（brain.train），結果寫進 config.json
+（brain_weights、brain_taste），自動選技能就照你的選法挑卡（執行中的也會馬上換）。
+另外有「卡片」頁可以合併/刪除截圖存錯的技能卡。
 
 用法: python picker.py   （會自動開瀏覽器，網頁都關掉後幾秒自己結束）
 """
-import csv
 import json
+import os
 import sys
 import threading
 import time
@@ -14,41 +16,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+import brain as brainmod
 import cards
-import prefs
+import sim
+import tree as treemod
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config.json"
-LOG = ROOT / "logs" / "picks.csv"
 PORT = 8765
+TRAIN_EVERY = 10   # 每答幾題自動學一次
 
 
-def history_sets():
-    """實際遊戲裡一起出現過的卡片組合（picks.csv 的 id1~id3）"""
-    out = []
-    if LOG.exists():
-        for r in csv.DictReader(open(LOG, encoding="utf-8-sig")):
-            ids = [r.get(k) for k in ("id1", "id2", "id3") if r.get(k)]
-            if len(ids) >= 2:
-                out.append(ids)
-    return out
+def load_cfg():
+    return json.loads(CONFIG.read_text(encoding="utf-8"))
 
 
-def state():
-    db = cards.CardDB()
-    answers = prefs.load()
-    ratings = prefs.fit(list(db.data), answers)
-    cnt = prefs.compare_counts(answers)
-    off = prefs.offsets(answers)
-    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-    applied = cfg.get("card_scores", {})
-    items = [{"id": cid, "family": e["family"], "title": e.get("title", ""), "level": e.get("level", ""),
-              "desc": e.get("desc", ""), "seen": e.get("seen", 0), "rating": ratings.get(cid, 1500), "n": cnt[cid],
-              "adj": round(off.get(cid, 0))}
-             for cid, e in db.data.items()]
-    items.sort(key=lambda x: (-x["rating"], -x["n"]))
-    return db, answers, ratings, {"cards": items, "answered": sum(1 for a in answers if a.get("chosen")),
-                                  "applied": bool(applied) and applied == {i["id"]: round(i["rating"], 1) for i in items if i["n"] > 0}}
+def save_keys(values):
+    """只改指定的欄位、重讀再寫（面板、自動選技能可能剛寫過）"""
+    cfg = load_cfg()
+    cfg.update(values)
+    tmp = CONFIG.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, CONFIG)
 
 
 class Tabs:
@@ -92,6 +81,96 @@ class Tabs:
 TABS = Tabs()
 
 
+class App:
+    """模擬的這一場 + 學習；所有請求共用一把鎖"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.tree = treemod.load()
+        if self.tree is None:
+            print("[init] 沒有技能樹資料，從 catshino.org 下載…")
+            treemod.update()
+            self.tree = treemod.load()
+        self.session = sim.Session(self.tree, load_cfg())
+        self.brain = brainmod.Brain(self.tree, load_cfg(), None)
+        self.training = False
+        self.train_error = None
+
+    def fresh(self):
+        cfg = load_cfg()
+        self.session.cfg = cfg
+        self.brain.refresh(cfg)
+        return cfg
+
+    # ---------- 學習 ----------
+    def maybe_train(self, force=False):
+        st = sim.stats()
+        rep = sim._read_json(sim.REPORT, {})
+        if self.training or not st["n"] or (not force and st["n"] - rep.get("n", 0) < TRAIN_EVERY):
+            return False
+        self.training = True
+        threading.Thread(target=self._train, daemon=True).start()
+        return True
+
+    def _train(self):
+        try:
+            cfg = load_cfg()
+            br = brainmod.Brain(self.tree, cfg, None)
+            w, taste, rep = brainmod.train(br, sim.SIM_LOG, cfg)
+            if w is not None:
+                # 拿沒學過的場次考，學到的比預設差就先不套用（資料還太少或選得很隨機），自動選技能用預設選法
+                cv = rep.get("cv")
+                rep["applied"] = not cv or cv["learned"] >= cv["default"]
+                save_keys({"brain_weights": w, "brain_taste": taste} if rep["applied"]
+                          else {"brain_weights": None, "brain_taste": None})
+                tmp = sim.REPORT.with_suffix(".tmp")
+                tmp.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
+                tmp.replace(sim.REPORT)
+                for line in rep["text"].splitlines():
+                    print("[train] " + line)
+            self.train_error = None
+        except Exception as e:  # 學失敗不影響繼續選
+            self.train_error = str(e)
+            print(f"[warn] 學習失敗: {e}")
+        finally:
+            self.training = False
+
+    def learn_view(self, cfg):
+        st = sim.stats()
+        rep = sim._read_json(sim.REPORT, {})
+        taste = (cfg.get("brain_taste") or {}).get("fam") or {}
+        fam = sorted(taste.items(), key=lambda kv: -kv[1])
+        w = cfg.get("brain_weights") or {}
+        # 「在不在意」看權重的大小：預設是扣分的特徵（例如 Boss 吸收），學到扣得更多 = 更在意
+        diffs = sorted(((k, abs(w[k]) - abs(brainmod.DEFAULT_W[k])) for k in w if k in brainmod.DEFAULT_W),
+                       key=lambda kv: -abs(kv[1]))
+        return {**st, "training": self.training, "error": self.train_error, "every": TRAIN_EVERY,
+                "next": max(0, TRAIN_EVERY - (st["n"] - rep.get("n", 0))) if st["n"] else TRAIN_EVERY,
+                "applied": bool(cfg.get("brain_taste") or cfg.get("brain_weights")),
+                "report": {k: rep.get(k) for k in ("time", "n", "runs", "cv", "random", "train_acc", "applied")} if rep else None,
+                "like": [{"name": c, "icon": sim.icon_of(c), "v": round(v, 2)} for c, v in fam[:5] if v > 0.02],
+                "dislike": [{"name": c, "icon": sim.icon_of(c), "v": round(v, 2)} for c, v in fam[::-1][:3] if v < -0.02],
+                "weights": [{"name": brainmod.LABEL[k], "d": round(v, 2), "w": round(w[k], 2)}
+                            for k, v in diffs[:5] if abs(v) >= 0.05]}
+
+    def view(self):
+        cfg = self.fresh()
+        return {"sim": self.session.view(self.brain), "learn": self.learn_view(cfg)}
+
+
+APP = None
+
+
+def card_list():
+    db = cards.CardDB()
+    return [{"id": cid, "family": e["family"], "title": e.get("title", ""), "level": e.get("level", ""),
+             "desc": e.get("desc", ""), "seen": e.get("seen", 0)} for cid, e in db.data.items()]
+
+
+def _file(path, ctype):
+    return (path.read_bytes(), ctype) if path.exists() else None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -101,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if ctype.startswith(("application", "text")) else "max-age=3600")
         self.end_headers()
         self.wfile.write(body)
 
@@ -112,32 +191,40 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         path = unquote(u.path)
+        q = parse_qs(u.query)
         if path == "/":
             return self._send(200, (ROOT / "picker.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/ping":
-            TABS.ping(parse_qs(u.query).get("tab", [""])[0])
+            TABS.ping(q.get("tab", [""])[0])
             return self._send(200, {"ok": True})
-        if path == "/api/state":
-            return self._send(200, state()[3])
-        if path == "/api/question":
-            k = int(parse_qs(u.query).get("k", ["3"])[0])
-            db, answers, ratings, _ = state()
-            seen = {cid: e.get("seen", 0) for cid, e in db.data.items()}
-            return self._send(200, {"options": prefs.next_question(list(db.data), answers, ratings, k,
-                                                                   history_sets(), seen)})
+        if path == "/api/sim":
+            with APP.lock:
+                return self._send(200, APP.view())
+        if path == "/api/cards":
+            return self._send(200, {"cards": card_list()})
         if path == "/api/similar":
-            cid = parse_qs(u.query).get("id", [""])[0]
+            cid = q.get("id", [""])[0]
             db = cards.CardDB()
             if cid not in db.data:
                 return self._send(404, {"error": "找不到這張卡"})
             return self._send(200, {"similar": [{"id": o, "sim": v, "same": same, "title": db.data[o].get("title", ""),
                                                  "level": db.data[o].get("level", ""), "seen": db.data[o].get("seen", 0)}
                                                 for o, v, same in db.similar(cid)]})
+        got = None
         if path.startswith("/card/"):
             cid = path[len("/card/"):].removesuffix(".png")
-            p = cards.CARD_DIR / f"{cid}.png"
-            if cid.startswith("c") and cid[1:].isdigit() and p.exists():
-                return self._send(200, p.read_bytes(), "image/png")
+            if cid.startswith("c") and cid[1:].isdigit():
+                got = _file(cards.CARD_DIR / f"{cid}.png", "image/png")
+        elif path.startswith("/skill/"):
+            name = path[len("/skill/"):].removesuffix(".png")
+            if "/" not in name and "\\" not in name and ".." not in name:
+                got = _file(ROOT / "skills" / f"{name}.png", "image/png")
+        elif path.startswith("/monster/"):
+            mid = path[len("/monster/"):].removesuffix(".png")
+            if mid.startswith("m") and mid[1:].isdigit():
+                got = _file(ROOT / "monsters" / f"{mid}.png", "image/png")
+        if got:
+            return self._send(200, *got)
         return self._send(404, b"", "text/plain")
 
     def do_POST(self):
@@ -146,21 +233,11 @@ class Handler(BaseHTTPRequestHandler):
             TABS.bye(parse_qs(u.query).get("tab", [""])[0])
             return self._send(200, {"ok": True})
         b = self._body()
-        if self.path == "/api/answer":
-            prefs.add(b["options"], b.get("chosen"))
-        elif self.path == "/api/move":
-            _, _, ratings, st = state()
-            order = [c["id"] for c in st["cards"]]
-            row = prefs.move_row(order, ratings, b["id"], int(b["index"])) if b.get("id") in order else None
-            if row:
-                prefs.add_many([row])
-        elif self.path == "/api/undo":
-            prefs.undo()
-        elif self.path in ("/api/merge", "/api/delete"):
+        if u.path in ("/api/merge", "/api/delete"):
             # 自動選技能執行中也可以：它下次查卡前會重讀資料庫
             db = cards.CardDB()
             try:
-                if self.path == "/api/merge":
+                if u.path == "/api/merge":
                     db.merge(b["id"], b["into"])
                     print(f"[card] 已把 {b['id']} 合併到 {b['into']}")
                 else:
@@ -168,19 +245,36 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"[card] 已刪除 {b['id']}")
             except KeyError:
                 return self._send(404, {"error": "找不到這張卡"})
-        elif self.path == "/api/apply":
-            _, _, _, st = state()
-            scores = {i["id"]: round(i["rating"], 1) for i in st["cards"] if i["n"] > 0}
-            cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-            cfg["card_scores"] = scores
-            CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"[save] 已套用 {len(scores)} 張卡的分數到 config.json")
-        else:
-            return self._send(404, b"", "text/plain")
-        self._send(200, state()[3])
+            with APP.lock:
+                APP.session.images = sim.card_images(APP.tree)
+            return self._send(200, {"cards": card_list()})
+        with APP.lock:
+            APP.fresh()
+            s = APP.session
+            if u.path == "/api/pick":
+                if s.pick(int(b.get("i", -1)), APP.brain) is None:
+                    return self._send(400, {"error": "這題已經結束了"})
+                APP.maybe_train()
+            elif u.path == "/api/undo":
+                if not s.undo():
+                    return self._send(400, {"error": "這場還沒選過，沒有上一題"})
+            elif u.path == "/api/newrun":  # 沒帶 slot = 換一場（先抽 Boss、等你選配裝）；帶 slot = 用那組開場
+                if "slot" not in b:
+                    s.wait()
+                elif b["slot"] is None and s.loadout_options():
+                    return self._send(400, {"error": "請選一組配裝"})
+                elif not s.new_run(None if b["slot"] is None else int(b["slot"])):
+                    return self._send(400, {"error": "這組配裝沒有設定技能，到控制面板「配裝」頁填"})
+            elif u.path == "/api/train":
+                if not APP.maybe_train(force=True) and not APP.training:
+                    return self._send(400, {"error": "還沒有回答，先選幾題"})
+            else:
+                return self._send(404, b"", "text/plain")
+            return self._send(200, APP.view())
 
 
 def main():
+    global APP
     sys.stdout.reconfigure(encoding="utf-8")
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
     ThreadingHTTPServer.allow_reuse_address = False  # Windows 上 True 會讓兩個選擇器搶同一個埠
@@ -188,18 +282,23 @@ def main():
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
         url = f"http://127.0.0.1:{port}/"
-        print(f"選擇器好像已經開著了（{url}），直接幫你開瀏覽器。要重開請先關掉舊的選擇器視窗。")
+        print(f"模擬選卡好像已經開著了（{url}），直接幫你開瀏覽器。")
         webbrowser.open(url)
         return
+    APP = App()
     url = f"http://127.0.0.1:{port}/"
-    print(f"選擇器已開啟: {url}  （關掉網頁就結束）")
+    print(f"模擬選卡已開啟: {url}  （關掉網頁就結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    with APP.lock:
+        APP.maybe_train()  # 上次關掉前還有沒學到的回答
 
     def watch():
         while not TABS.should_exit():
             time.sleep(1)
-        print("[exit] 網頁都關了，選擇器結束")
+        while APP.training:  # 學到一半別關
+            time.sleep(0.5)
+        print("[exit] 網頁都關了，模擬選卡結束")
         srv.shutdown()
 
     threading.Thread(target=watch, daemon=True).start()
