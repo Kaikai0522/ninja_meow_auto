@@ -432,7 +432,7 @@ function render(v) {
 
   // 這場選過的卡
   $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>
-    `<span class="chip ${p.root ? "info" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}</span>`).join("")
+    `<span class="chip ${p.root ? "info" : p.ult ? "good" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}${p.ult ? "（大招）" : ""}</span>`).join("")
     : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? "（角色）" : x.own === false ? "（石頭）" : "")).join("、")}</span>`;
 
   // 開場前：選配裝
@@ -470,7 +470,8 @@ function render(v) {
 }
 
 function cardHtml(c, i) {
-  const band = c.root ? `<div class="lvband new">新技能</div>` : `<div class="lvband">${c.times ? `這場第 ${c.times + 1} 次` : "這場第 1 次"}</div>`;
+  // 角色大招卡是頭像、沒有等級條，不蓋
+  const band = c.ult ? "" : c.root ? `<div class="lvband new">新技能</div>` : `<div class="lvband">${c.times ? `這場第 ${c.times + 1} 次` : "這場第 1 次"}</div>`;
   const text = `<div class="tcard"><div class="tt">${esc(c.name)}</div>
       <img src="${skillImg(c.icon)}" alt="" onerror="this.style.visibility='hidden'">${band}
       <div class="dd">${esc(c.desc)}</div></div>`;

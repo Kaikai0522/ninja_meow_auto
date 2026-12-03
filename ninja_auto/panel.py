@@ -6,8 +6,8 @@
 
 自動選技能和選擇器都在背景跑（不開主控台視窗），輸出直接顯示在面板裡；關掉面板會一起停掉。
 要加新設定：在 SECTIONS（或 ADVANCED）加一列即可（key 就是 config.json 的欄位名）。
-外觀：Material 3 深色，左邊導覽列切換「狀態／設定／選卡／配裝／Boss／進階設定」六頁；狀態除了顏色一定要有文字。
-要使用者按的工具（讀忍術等級、模擬選卡）放在「選卡」頁的卡片裡：標題、現在的狀態、一句用途、步驟、按鈕、結果，
+外觀：Material 3 深色，左邊導覽列切換「狀態／設定／選技能／配裝／Boss／進階設定」六頁；狀態除了顏色一定要有文字。
+要使用者按的工具（讀忍術等級、模擬選卡）放在「選技能」頁的卡片裡：標題、現在的狀態、一句用途、步驟、按鈕、結果，
 不要只在導覽列丟一顆按鈕（使用者看不懂在幹嘛）。
 """
 import json
@@ -50,25 +50,23 @@ SECTIONS = [
          "Google Play 遊戲可以被其他視窗蓋住，但不能最小化。"),
     ]),
     ("自動操作", [
-        ("check", "auto_pick", "自動選技能卡", True, None, "關掉＝你自己選卡，程式不點（其他照常）。"),
+        ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
-        ("check", "auto_ult", "自動放角色技能", True, None, ""),
-        ("check", "read_stage_info", "在大廳先看關卡資訊（?）", True, None, "看完這關的妖魔和Boss就自己進關打一場（沒勾下面那個就打完停在結算）。"),
-        ("check", "auto_advance", "3星自動進下一關", False, None, "3星就回大廳看下一關的資訊再進關；沒3星或失敗會停手並通知你。"),
+        ("check", "auto_ult", "自動放角色大招", True, None, ""),
+        ("check", "read_stage_info", "進關卡前查看怪物資訊", True, None, ""),
+        ("check", "auto_advance", "3星自動進下一關", False, None, ""),
     ]),
-    ("角色技能時機", [
+    ("角色大招時機", [
         ("choice", "ult_slot", "看技能欄第幾格（由上往下）", 2, {"opts": [(i, str(i)) for i in range(1, 6)]},
          "選射程短的技能，它一出手（變灰）就代表怪靠近了。"),
         ("num", "ult_streak", "連續幾張變灰才放", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
         ("num", "ult_cooldown", "兩次至少隔幾秒", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
     ]),
 ]
-PICK_SECTION = (  # 放在「選卡」頁
-    ("選卡方式", [
+PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了，config 的 fallback 預設 left 照舊）
+    ("選技能方式", [
         ("num", "max_trees", "技能樹上限（幾種技能）", 5, {"lo": 1, "hi": 10, "step": 1},
          "看這場已學的技能、技能樹和Boss，加上模擬選卡學到的你的選法。"),
-        ("choice", "fallback", "技能樹沒載入時選", "left",
-         {"opts": [("left", "左邊"), ("middle", "中間"), ("right", "右邊")]}, ""),
     ]),
 )
 TREE_FILE = ROOT / "data" / "skill_tree.json"
@@ -85,7 +83,7 @@ ADVANCED = [
     ("num", "card_taps", "雷電技能卡點幾下", 2, {"lo": 1, "hi": 4, "step": 1}, ""),
     ("num", "result_wait", "結算畫面先等幾秒", 6, {"lo": 1, "hi": 30, "step": 1}, ""),
 ]
-STATS = (("pick", "選卡"), ("spin", "轉盤"), ("ult", "角色技能"), ("clear", "3星通關"))
+STATS = (("pick", "選技能"), ("spin", "轉盤"), ("ult", "角色大招"), ("clear", "3星通關"))
 SCALE = 1.0  # 顯示縮放（Panel 啟動時量）
 
 
@@ -275,7 +273,7 @@ class Panel(tk.Tk):
         main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
         main.pack(side="left", fill="both", expand=True)
         self.page, self.nav = {}, {}
-        for name in ("狀態", "設定", "選卡", "配裝", "Boss", "進階設定"):
+        for name in ("狀態", "設定", "選技能", "配裝", "Boss", "進階設定"):
             self.nav[name] = Btn(rail, name, "nav", lambda n=name: self.show_page(n), padx=18, pady=8, width=150,
                                  anchor="w")
             self.nav[name].pack(anchor="w", pady=(0, d(4)))
@@ -302,9 +300,9 @@ class Panel(tk.Tk):
                               font=(UI, 9))
         self.saved.pack(anchor="w")
 
-        # 選卡：選卡方式 + 兩個要使用者按的工具
+        # 選技能：選技能方式 + 兩個要使用者按的工具
         self.tools, self.tool_busy = {}, set()
-        cols = tk.Frame(self.page["選卡"], bg=C["bg"])
+        cols = tk.Frame(self.page["選技能"], bg=C["bg"])
         cols.pack(fill="x")
         left, right = (tk.Frame(cols, bg=C["bg"]) for _ in range(2))
         left.pack(side="left", fill="both", expand=True, anchor="n")
@@ -340,9 +338,9 @@ class Panel(tk.Tk):
         self.show_page("狀態")
 
     def show_page(self, name):
-        if name in ("選卡", "配裝") and hasattr(self, "tools"):
+        if name in ("選技能", "配裝") and hasattr(self, "tools"):
             self._refresh_tools()
-            if name == "選卡" and hasattr(self, "lv_vars"):
+            if name == "選技能" and hasattr(self, "lv_vars"):
                 self._fill_levels()
         if name == "配裝" and hasattr(self, "slot_rows"):
             self._refresh_loadouts()
@@ -1290,7 +1288,7 @@ class Panel(tk.Tk):
         try:
             while True:
                 line = self.lines.get_nowait()
-                if isinstance(line, tuple) and line[0] == "tool":  # 選卡頁的工具跑完了
+                if isinstance(line, tuple) and line[0] == "tool":  # 選技能頁的工具跑完了
                     self._tool_done(line[1], line[2])
                     continue
                 if isinstance(line, tuple):  # 程式結束
@@ -1315,18 +1313,20 @@ class Panel(tk.Tk):
         if tag == "auto" and "3 星通關" in msg:
             self.counts["clear"] += 1
         self._refresh_counts()
-        if tag == "pick":  # 原始紀錄很長（含分數和卡片 id），只留三張卡名和選了哪張
+        if tag == "pick":  # 原始紀錄很長（含圖示相似度和卡片 id），只留三張卡、分數和選了哪張
             names = re.findall(r"'([^'(]+)\([\d.]+\)", msg)
             chosen = re.search(r"→ 選 ([^\[\s]+)", msg)
             if names and chosen:
                 line = f"[pick] {' / '.join(names)}  →  {chosen.group(1)}"
                 why = re.search(r"依局面 (.*) →", msg)
-                if why:  # 依局面選的：附上被選那張分數最高的理由
-                    opts = re.findall(r"([+-][\d.]+)\(([^)]*)\)", why.group(1))
-                    if opts:
-                        line += f"（{max(opts, key=lambda o: float(o[0]))[1]}）"
+                # 依局面選的：每張「卡名 分數」，再附上被選那張（分數最高）的前兩個理由
+                opts = re.findall(r"(?:(\S+) )?([+-][\d.]+)(?:\(([^)]*)\))?(?:, |$)", why.group(1)) if why else []
+                if len(opts) == len(names):
+                    cards = [f"{n or names[j]} {float(v):+.2f}" for j, (n, v, _) in enumerate(opts)]
+                    best = max(opts, key=lambda o: float(o[1]))
+                    line = f"[pick] {' / '.join(cards)}  →  {best[0] or chosen.group(1)}" + (f"（{best[2]}）" if best[2] else "")
         now = {"pick": "選了技能卡 → " + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
-               "spin": "按了轉盤跳過", "ult": "放了角色技能"}.get(tag, msg)
+               "spin": "按了轉盤跳過", "ult": "放了角色大招"}.get(tag, msg)
         if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn") and now:
             fg = C["err"] if tag == "通知" else C["warn"] if tag == "warn" else C["hint"]
             self.now.configure(text=("⚠ " if fg != C["hint"] else "") + now, fg=fg)

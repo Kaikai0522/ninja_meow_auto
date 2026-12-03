@@ -1005,7 +1005,7 @@ def run(cfg, adv_flag=False):
                 info_tap_t = now
                 info_for = lobby["stage"]
         # 進關由兩個勾選決定（2026-12-03 使用者規定，不要另外加開關）：
-        #   有勾「在大廳先看關卡資訊」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
+        #   有勾「進關卡前查看怪物資訊」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
         #     打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）
         #   兩個都勾 → 上面 advance 那段：看完資訊進關，3 星就確認回大廳、看下一關的資訊、再進關
         once = cfg.get("read_stage_info", True) and not advance
@@ -1120,7 +1120,7 @@ def run(cfg, adv_flag=False):
                 else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
                     import tree as treemod
                     i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))
-                how, msg = "context", "依局面 " + brainmod.explain(out) + " →"
+                how, msg = "context", "依局面 " + brainmod.explain(out, [brainmod.card_label(br.tree, c) for c in cards]) + " →"
             if i is not None:
                 pass
             elif (i := choose(cards, cfg["priority"])) is not None:  # 2. 系列優先順序
@@ -1191,7 +1191,7 @@ def run(cfg, adv_flag=False):
             cd_streak = cd_streak + 1 if (slot_seen and lit and gray >= th) else 0
             ready = res["ult"] >= cfg.get("ult_ring", 0.25)
             if cd_streak >= cfg.get("ult_streak", 2) and ready and time.time() - last_ult_t >= cfg.get("ult_cooldown", 5):
-                print(f"[ult ] 技能欄第 {n} 格變灰（{gray:.2f}）= 怪到近處了 → 放角色技能")
+                print(f"[ult ] 技能欄第 {n} 格變灰（{gray:.2f}）= 怪到近處了 → 放角色大招")
                 adb.tap(*res["ult_tap"])
                 last_ult_t = time.time()
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻

@@ -35,6 +35,10 @@ ROOT_W = 0.85       # 新技能卡的抽中權重
 UPGRADE_W = 1.0     # 還沒選過的升級卡
 REPEAT_W = 0.18     # 選過的升級卡再出現（實戰約 5% 的卡）
 NO_BOSS_P = 0.25    # 這場沒有 Boss 資料的機率
+ULT_P = 0.14        # 還沒選大招時，一題出現角色大招卡的機率（實戰 decisions.jsonl：還沒選大招的 70 題有 10 題出現）
+                    # 沒選的話後面還會再出；選了就開了，這場不會再出（使用者 2026-12-04）
+ULT = "ult:"        # 出卡清單裡角色大招卡的寫法：ult:天照（不知道是哪個角色就是 ult:角色大招）
+DECISIONS = LOGS / "decisions.jsonl"
 ICON_NAME = {v: k for k, v in treemod.ALIAS.items()}  # 網站系列名 → skills/*.png 檔名
 
 
@@ -62,6 +66,38 @@ def card_images(tree):
     return {k: v[0] for k, v in best.items()}
 
 
+def is_ult(n):
+    return isinstance(n, str) and n.startswith(ULT)
+
+
+def ult_images():
+    """角色大招系列（天照、封閉花園…）→ 最常出現的那張實際卡片截圖 id"""
+    best = {}
+    for cid, e in _read_json(CARD_INDEX, {}).items():
+        f = e.get("family")
+        if f in brainmod.ULT_FAMILIES and e.get("seen", 0) >= best.get(f, ("", -1))[1]:
+            best[f] = (cid, e.get("seen", 0))
+    return {k: v[0] for k, v in best.items()}
+
+
+def ult_by_loadout():
+    """配裝名稱 → 用它打的場次出現過的角色大招（大招跟角色綁定，角色跟配裝一起換）"""
+    seen = {}
+    try:
+        for line in DECISIONS.read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            lo = loadouts.norm(((d.get("state") or {}).get("stage") or {}).get("loadout"))
+            for o in d.get("options") or []:
+                if lo and o.get("family") in brainmod.ULT_FAMILIES:
+                    seen.setdefault(lo, Counter())[o["family"]] += 1
+    except OSError:
+        pass
+    return {k: v.most_common(1)[0][0] for k, v in seen.items()}
+
+
 def icon_of(cat):
     return ICON_NAME.get(cat, cat)
 
@@ -71,6 +107,7 @@ class Session:
         self.tree, self.cfg = tree, cfg
         self.rnd = random.Random()
         self.images = card_images(tree)
+        self.ult_imgs = ult_images()
         self.last = None   # 上一題的結果（給畫面顯示「程式猜你會選…」）
         saved = _read_json(SESSION, None)
         if not (saved and self._restore(saved)):
@@ -81,7 +118,7 @@ class Session:
         try:
             self.run = d["run"]
             self.state = brainmod.state_from_snapshot(self.tree, d["state"], self.levels())
-            self.offer = [n for n in d["offer"] if n in self.tree.nodes]
+            self.offer = [n for n in d["offer"] if n in self.tree.nodes or is_ult(n)]
             self.history = d.get("history", [])
             return bool(self.offer) or self.run.get("done") or self.run.get("choosing")
         except (KeyError, TypeError):
@@ -155,7 +192,8 @@ class Session:
         bosses = self.run.get("bosses", []) if self.run.get("choosing") else self._draw_bosses()
         self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self._run_no(),
                     "start": start, "own": lo["own"] if lo else None, "picks": [], "bosses": bosses,
-                    "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None}
+                    "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None,
+                    "ult": self._ult_for(lo)}
         self.stage = None
         self.state = treemod.TreeState(t, self.levels())
         for c in start:
@@ -165,6 +203,23 @@ class Session:
         self.offer = self.draw()
         self.save()
         return True
+
+    def _ult_for(self, lo):
+        """這組配裝的角色大招：用它打過的場次出過的；沒有就看技能一模一樣的另一組（多半是同一個角色）"""
+        if not lo:
+            return None
+        known = ult_by_loadout()
+        if known.get(loadouts.norm(lo["name"])):
+            return known[loadouts.norm(lo["name"])]
+        names = loadouts.load_names()
+        sk = self.cfg.get("loadout_skills") or {}
+        mine = set(sk.get(str(lo["slot"])) or [])
+        for k, v in sk.items():
+            i = int(k)
+            name = loadouts.norm(names[i - 1]) if 0 < i <= len(names) else ""
+            if k != str(lo["slot"]) and set(v) == mine and known.get(name):
+                return known[name]
+        return None
 
     def stage_info(self):
         """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式）"""
@@ -200,13 +255,25 @@ class Session:
                 if r <= 0:
                     break
             pick.append(cand.pop(j)[0])
+        took_ult = any(is_ult(n) for n in self.run.get("picks", []))
+        if pick and not took_ult and self.rnd.random() < ULT_P:  # 角色大招卡：不在技能樹裡，跟技能欄滿不滿無關
+            pick[self.rnd.randrange(len(pick))] = ULT + (self.run.get("ult") or "角色大招")
         return pick
+
+    def card_input(self, n):
+        """給 brain 的卡片（跟實戰一樣：node + 系列名；角色大招沒有 node）"""
+        if is_ult(n):
+            return {"node": None, "name": n[len(ULT):], "ult": True}
+        return {"node": n, "name": self.tree.nodes[n].category}
+
+    def label(self, n):
+        return n[len(ULT):] if is_ult(n) else card_name(self.tree.nodes[n])
 
     def predict(self, br):
         """程式現在會選哪張（用已經套用的學習結果）"""
         if not self.offer or br is None:
             return None
-        cards = [{"node": n, "name": self.tree.nodes[n].category} for n in self.offer]
+        cards = [self.card_input(n) for n in self.offer]
         i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info(), self.run.get("own"))
         return i
 
@@ -222,7 +289,8 @@ class Session:
         qid = f"{self.run['id']}-{len(self.run['picks'])}"
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "qid": qid, "run": self.run["id"],
                "pick": len(self.run["picks"]), "state": self.snapshot(), "levels": self.levels(),
-               "options": [{"node": n, "family": self.tree.nodes[n].category} for n in self.offer],
+               "options": [{"node": None, "family": n[len(ULT):], "ult": True} if is_ult(n)
+                           else {"node": n, "family": self.tree.nodes[n].category} for n in self.offer],
                "chosen": i, "pred": pred, "by": "sim"}
         LOGS.mkdir(exist_ok=True)
         with open(SIM_LOG, "a", encoding="utf-8") as f:
@@ -230,7 +298,8 @@ class Session:
         self.history.append({"qid": qid, "state": self.state.to_json(), "offer": self.offer,
                              "picks": list(self.run["picks"])})
         nid = self.offer[i]
-        self.state.take(nid)
+        if not is_ult(nid):
+            self.state.take(nid)
         self.run["picks"].append(nid)
         self.last = {"chosen": i, "pred": pred, "options": self.offer}
         if len(self.run["picks"]) >= RUN_PICKS:
@@ -283,8 +352,9 @@ class Session:
                 "loadouts": self.loadout_options(),
                 "start": [{"name": c, "icon": icon_of(c), "own": self._own(c)} for c in self.run["start"]],
                 "bar": bar, "cap": self.cap(), "bosses": bosses,
-                "picks": [{"name": card_name(t.nodes[n]), "family": t.nodes[n].category, "icon": icon_of(t.nodes[n].category),
-                           "root": t.nodes[n].root} for n in self.run["picks"]],
+                "picks": [{"name": self.label(n), "family": "角色大招" if is_ult(n) else t.nodes[n].category,
+                           "icon": icon_of(n[len(ULT):] if is_ult(n) else t.nodes[n].category),
+                           "root": not is_ult(n) and t.nodes[n].root, "ult": is_ult(n)} for n in self.run["picks"]],
                 "offer": offer, "last": self._last_view(), "can_undo": bool(self.history)}
 
     def _own(self, cat):
@@ -300,11 +370,24 @@ class Session:
         t = self.tree
         o = self.last["options"]
         p = self.last["pred"]
-        return {"chosen": card_name(t.nodes[o[self.last["chosen"]]]),
-                "pred": card_name(t.nodes[o[p]]) if p is not None else None,
+        return {"chosen": self.label(o[self.last["chosen"]]),
+                "pred": self.label(o[p]) if p is not None else None,
                 "hit": p == self.last["chosen"] if p is not None else None}
 
+    def ult_view(self, nid):
+        """角色大招卡：不在技能樹裡，沒有開放/封鎖；有實際截圖就用截圖"""
+        fam = nid[len(ULT):]
+        tags = [("info", "角色大招・選了就開了，這場不會再出")]
+        if fam == "角色大招":
+            tags.append(("info", "不知道這組配裝的角色是誰（實戰還沒用它出過大招卡）"))
+        return {"node": nid, "name": fam, "family": "角色大招", "icon": icon_of(fam), "el": "",
+                "desc": "角色的大招（設定裡「自動放角色大招」放的那個）", "root": False, "ult": True,
+                "img": self.ult_imgs.get(fam), "times": 0,
+                "tags": [{"k": k, "t": x} for k, x in tags], "unlock": [], "block": []}
+
     def card_view(self, nid, stage):
+        if is_ult(nid):
+            return self.ult_view(nid)
         t, s = self.tree, self.state
         n = t.nodes[nid]
         tags = []
@@ -414,7 +497,7 @@ def selftest():
     cfg = _read_json(ROOT / "config.json", {})
     s = Session.__new__(Session)
     s.tree, s.cfg, s.rnd, s.images, s.last = tree, cfg, random.Random(1), {}, None
-    roots, tot, rep = Counter(), Counter(), 0
+    roots, tot, rep, ult, qs = Counter(), Counter(), 0, 0, 0
     for _ in range(300):
         s.run = {"start": [], "picks": [], "bosses": []}
         s.state = treemod.TreeState(tree, s.levels())
@@ -425,15 +508,23 @@ def selftest():
             if not off:
                 break
             nf = len(s.state.families)
+            qs += 1
+            ult += any(is_ult(n) for n in off)
             for nid in off:
+                if is_ult(nid):
+                    continue
                 tot[nf] += 1
                 roots[nf] += tree.nodes[nid].root
                 rep += s.state.done(nid) and not tree.nodes[nid].root
-            s.state.take(random.choice(off))
+            nid = random.choice(off)
+            s.run["picks"].append(nid)
+            if not is_ult(nid):
+                s.state.take(nid)
     print("技能欄格數：新技能卡比例（實戰：3 格 46%、4 格 42%、5 格 0%）")
     for k in sorted(tot):
         print(f"  {k} 格：{roots[k] / tot[k]:.0%}（{tot[k]} 張）")
     print(f"重複出現的升級卡：{rep / sum(tot.values()):.0%}（實戰約 5%）")
+    print(f"出現角色大招卡的題目：{ult / qs:.1%}（實戰 117 題有 10 題，8.5%；選了就不再出）")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,8 @@
   conflict    會封鎖掉的卡片價值（衝突）
   synergy     跨系列加成（需要另一個系列才會出的卡）
   repeat      這張這場已經選過（技能卡會重複出現；再選一次不會開通新的路徑）
-  unknown     技能樹上找不到這張（角色招式、屏障修復等）
+  ult         角色大招卡（卡面是角色頭像，例如 天照、封閉花園；選了強化設定裡「自動放角色大招」放的那招）
+  unknown     技能樹上找不到這張（屏障修復、網站沒收的卡等）
   boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）。
               取最糟的那隻 Boss：吸收 = 1.5（打了反而幫 Boss 回血，這技能完全沒用）；
               免疫 = 0.25（使用者 2026-12-04：石頭的效果 75% 機率無視免疫，還打得到）；會飛打不到土遁 = 1。2026-12-04 第 156 關兩隻 Boss 一隻吸收太陽光線，
@@ -43,14 +44,16 @@ ROOT = Path(__file__).resolve().parent
 FEATURES = [
     ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
     ("start", "角色自帶技能"), ("stone", "石頭給的技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
-    ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("unknown", "技能樹沒有"),
+    ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("ult", "角色大招"), ("unknown", "技能樹沒有"),
     ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
 DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "stone": 0.1, "big": 1.5, "unlock": 0.25,
-             "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "unknown": 0.0,
+             "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 0.3, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
+# 角色大招卡的系列（skills/ 裡的圖示名 = 卡上的招式名）；新角色的大招卡把 skills/_unknown 的圖示改名後加進來
+ULT_FAMILIES = {"天照", "封閉花園", "角色大招"}
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
 # 投射體忍術（攻略 wiki「妖魔図鑑」：クナイ、火球、氷槍、木輪、螺旋、霊魂矢）；投射體遮斷會讓它們的穿透失效
 PROJECTILE = {"苦無", "火球", "冰矛", "木頭", "龍捲風", "靈魂矢"}
@@ -163,6 +166,9 @@ class Brain:
         f = dict.fromkeys(NAMES, 0.0)
         f["pref"] = self.pref(card)
         nid = card.get("node")
+        if card.get("ult") or (not nid and card.get("name") in ULT_FAMILIES):
+            f["ult"] = 1.0
+            return f
         if not nid:
             f["unknown"] = 1.0
             cat = self.tree.category_of(card.get("name", ""))
@@ -235,11 +241,21 @@ class Brain:
         return i, out
 
 
-def explain(out):
+def card_label(tree, card):
+    """日誌上的卡名：技能樹的卡名（同系列不同卡分數不一樣），對不到就用系列名"""
+    n = tree.nodes.get(card.get("node") or "")
+    if n is None:
+        return card.get("name") or "?"
+    return f"獲得{n.category}" if n.root else n.name
+
+
+def explain(out, labels=None):
+    """每張卡「卡名 總分(前兩個理由)」；面板日誌照這個格式顯示三張的分數"""
     parts = []
-    for tot, contrib in out:
+    for j, (tot, contrib) in enumerate(out):
         top = "、".join(f"{LABEL[k]}{v:+.2f}" for k, v in contrib[:2])
-        parts.append(f"{tot:+.2f}({top})" if top else f"{tot:+.2f}")
+        name = (labels[j].replace(" ", "") + " ") if labels else ""
+        parts.append(f"{name}{tot:+.2f}({top})" if top else f"{name}{tot:+.2f}")
     return ", ".join(parts)
 
 
@@ -285,17 +301,20 @@ def _design(brain, rows, levels):
             own = own_skills(brain.cfg, start=st.get("start"))
         for b, o in enumerate(r["options"]):
             nid = o.get("node")
-            if nid not in nodes:
+            ult = bool(o.get("ult") or (not nid and o.get("family") in ULT_FAMILIES))
+            if nid not in nodes and not ult:
                 continue
-            f = brain.features({"node": nid, "name": o.get("family")}, s, st.get("start"), st.get("stage"), own)
+            f = brain.features({"node": None if ult else nid, "name": o.get("family"), "ult": ult},
+                               s, st.get("start"), st.get("stage"), own)
             X[a, b] = [f[n] for n in FIT]
             M[a, b] = True
-            ci[a, b] = cats.get(brain.tree.nodes[nid].category, 0)
-            ni[a, b] = nodes[nid]
+            # 角色大招沒有系列/卡片偏好：放在最後一格（永遠是 0，不學）
+            ci[a, b] = len(cats) if ult else cats.get(brain.tree.nodes[nid].category, 0)
+            ni[a, b] = len(nodes) if ult else nodes[nid]
         y[a] = r["chosen"]
     ok = M[np.arange(len(rows)), y]
     return {"X": X[ok], "M": M[ok], "ci": ci[ok], "ni": ni[ok], "y": y[ok],
-            "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": len(cats), "N": len(nodes)}
+            "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": len(cats) + 1, "N": len(nodes) + 1}
 
 
 def _util(D, w, bc, bn, idx=None):
@@ -322,6 +341,7 @@ def _fit(D, idx, w0, iters=400, lr=0.05):
         g = [np.einsum("nk,nkf->f", R, X) - 2 * LAM_W * (w - w0),
              np.bincount(ci[M], R[M], D["C"]) - 2 * LAM_FAM * bc,
              np.bincount(ni[M], R[M], D["N"]) - 2 * LAM_NODE * bn]
+        g[1][-1] = g[2][-1] = 0.0  # 最後一格 = 角色大招（不在技能樹裡），固定 0
         for j in range(3):
             gj = g[j] / n
             m1[j] = 0.9 * m1[j] + 0.1 * gj
