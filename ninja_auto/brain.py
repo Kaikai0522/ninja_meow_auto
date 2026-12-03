@@ -6,7 +6,8 @@
   new_family  這張是「獲得X」（開新系列）
   crowd       開新系列時，技能樹已經快滿（已有系列數 / 上限）
   depth       這個系列這場已經點了幾張（聚焦）
-  start       角色自帶的技能（面板「配裝」頁標的；角色技能通常有專屬強化，你可能特別偏好）
+  start       角色自帶的技能（面板「配裝」頁標的；角色技能通常有專屬強化）。使用者 2026-12-04：角色自帶跟
+              石頭給的、上場才學的要差很多，所以預設 1.5、學出來也至少比 stone 多 START_GAP
   stone       石頭給的開場技能（這組配裝帶的、但不是角色自帶的）
               不知道哪些是角色自帶的（配裝頁沒標）時，開場技能全部算 start（以前的做法）
   big         這張本身就是合成／進化卡（例如「陽電磁砲」= 太陽光線進化），這場還沒選過
@@ -49,12 +50,13 @@ FEATURES = [
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
-DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 0.2, "stone": 0.1, "big": 1.5, "unlock": 0.25,
+DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 1.5, "stone": 0.2, "big": 1.5, "unlock": 0.25,
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 0.3, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
 # 角色大招卡的系列（skills/ 裡的圖示名 = 卡上的招式名）；新角色的大招卡把 skills/_unknown 的圖示改名後加進來
 ULT_FAMILIES = {"天照", "封閉花園", "角色大招"}
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
+START_GAP = 1.0  # 角色自帶技能的權重至少比石頭給的多這麼多（學出來的也一樣）
 # 投射體忍術（攻略 wiki「妖魔図鑑」：クナイ、火球、氷槍、木輪、螺旋、霊魂矢）；投射體遮斷會讓它們的穿透失效
 PROJECTILE = {"苦無", "火球", "冰矛", "木頭", "龍捲風", "靈魂矢"}
 # 卡片說明文字裡的效果 → 統一名稱（跟 stageinfo.STATUS_WORDS 同一套）
@@ -116,6 +118,11 @@ def own_skills(cfg, slot=None, start=None):
     return list(got.pop()) if len(got) == 1 else None
 
 
+def owned_set(start, own):
+    """角色自帶的系列：own 是 None（不知道哪些是角色的）就開場技能全算角色自帶"""
+    return set(start or []) if own is None else set(own)
+
+
 def opening(cat, start, own):
     """(角色自帶, 石頭給的)：own 是 None（不知道哪些是角色的）就開場技能全算角色自帶"""
     if own is None:
@@ -147,24 +154,35 @@ class Brain:
     def refresh(self, cfg, force=False):
         self.cfg = cfg
         taste = cfg.get("brain_taste") or {}
+        # 偏好分兩套：這個技能「是角色自帶」時（fam_own/node_own）和「不是」時（石頭給的、上場才學的：fam/node）。
+        # 2026-12-04 以前只有一套：模擬選卡用閃電雲角色（閃電雲自帶）練的「很愛升閃電雲」，
+        # 換成太陽光線角色時閃電雲照樣加分（閃電雲擴張 +1.24）
         self.cat_pref = dict(taste.get("fam") or {})
         self.node_bias = dict(taste.get("node") or {})
+        self.cat_own = dict(taste.get("fam_own") or {})
+        self.node_own = dict(taste.get("node_own") or {})
 
-    def value(self, nid):
-        """這個節點的偏好 = 系列偏好 + 這張卡自己的偏好"""
-        return self.cat_pref.get(self.tree.nodes[nid].category, 0.0) + self.node_bias.get(nid, 0.0)
+    def value(self, nid, owned=()):
+        """這個節點的偏好 = 系列偏好 + 這張卡自己的偏好（owned = 角色自帶的系列，用另一套）"""
+        cat = self.tree.nodes[nid].category
+        if cat in owned:
+            return self.cat_own.get(cat, 0.0) + self.node_own.get(nid, 0.0)
+        return self.cat_pref.get(cat, 0.0) + self.node_bias.get(nid, 0.0)
 
-    def pref(self, card):
+    def pref(self, card, owned=()):
         nid = card.get("node")
         if nid and nid in self.tree.nodes:
-            return self.value(nid)
+            return self.value(nid, owned)
         cat = self.tree.category_of(card.get("name", "") or "")
-        return self.cat_pref.get(cat, 0.0) if cat else 0.0
+        if not cat:
+            return 0.0
+        return (self.cat_own if cat in owned else self.cat_pref).get(cat, 0.0)
 
     # ---------- 特徵 ----------
     def features(self, card, s, start=None, stage=None, own=None):
         f = dict.fromkeys(NAMES, 0.0)
-        f["pref"] = self.pref(card)
+        owned = owned_set(start, own)
+        f["pref"] = self.pref(card, owned)
         nid = card.get("node")
         if card.get("ult") or (not nid and card.get("name") in ULT_FAMILIES):
             f["ult"] = 1.0
@@ -196,13 +214,13 @@ class Brain:
         new = [m for m in s2.available() if m not in before and m != nid]
         unlock, big = 0.0, 0.0
         for m in new:
-            unlock += max(0.0, self.value(m)) + 0.1
+            unlock += max(0.0, self.value(m, owned)) + 0.1
             big += is_big(self.tree.nodes[m])
             s3 = s2.copy()
             s3.take(m)
             for m2 in s3.available():
                 if m2 not in before and m2 not in new and m2 != nid:
-                    unlock += 0.5 * (max(0.0, self.value(m2)) + 0.1)
+                    unlock += 0.5 * (max(0.0, self.value(m2, owned)) + 0.1)
                     big += 0.5 * is_big(self.tree.nodes[m2])
         f["unlock"], f["big_unlock"] = unlock, big
         best = 0.0
@@ -217,7 +235,7 @@ class Brain:
         f["merge"] = best
         cost = 0.0
         for b in s.would_block(nid):
-            cost += max(0.0, self.value(b)) + (1.0 if is_big(self.tree.nodes[b]) else 0.1)
+            cost += max(0.0, self.value(b, owned)) + (1.0 if is_big(self.tree.nodes[b]) else 0.1)
         f["conflict"] = cost
         return f
 
@@ -226,6 +244,7 @@ class Brain:
         w = dict(DEFAULT_W)
         w.update(self.cfg.get("brain_weights") or {})
         w["pref"] = 1.0  # 偏好的大小已經學在 brain_taste 裡
+        w["start"] = max(w["start"], w["stone"] + START_GAP)
         return w
 
     def choose(self, cards, s, start=None, stage=None, own=None):
@@ -283,10 +302,12 @@ def load_answers(path):
 
 
 def _design(brain, rows, levels):
-    """特徵張量：X (題數, 選項數, 特徵)、遮罩、每個選項的系列/節點編號、選了第幾個、哪一場"""
+    """特徵張量：X (題數, 選項數, 特徵)、遮罩、每個選項的系列/節點編號、選了第幾個、哪一場。
+    系列/節點編號：前半 = 不是角色自帶時、後半 = 角色自帶時（兩套偏好分開學）、最後一格 = 角色大招"""
     k = max(len(r["options"]) for r in rows)
     cats = {c: i for i, c in enumerate(brain.tree.categories)}
     nodes = {n: i for i, n in enumerate(brain.tree.nodes)}
+    nc, nn = len(cats), len(nodes)
     X = np.zeros((len(rows), k, len(FIT)))
     M = np.zeros((len(rows), k), bool)
     ci = np.zeros((len(rows), k), int)
@@ -299,6 +320,7 @@ def _design(brain, rows, levels):
         own = st.get("own")
         if own is None:
             own = own_skills(brain.cfg, start=st.get("start"))
+        owned = owned_set(st.get("start"), own)
         for b, o in enumerate(r["options"]):
             nid = o.get("node")
             ult = bool(o.get("ult") or (not nid and o.get("family") in ULT_FAMILIES))
@@ -309,12 +331,17 @@ def _design(brain, rows, levels):
             X[a, b] = [f[n] for n in FIT]
             M[a, b] = True
             # 角色大招沒有系列/卡片偏好：放在最後一格（永遠是 0，不學）
-            ci[a, b] = len(cats) if ult else cats.get(brain.tree.nodes[nid].category, 0)
-            ni[a, b] = len(nodes) if ult else nodes[nid]
+            if ult:
+                ci[a, b], ni[a, b] = 2 * nc, 2 * nn
+            else:
+                cat = brain.tree.nodes[nid].category
+                o2 = cat in owned
+                ci[a, b] = cats.get(cat, 0) + nc * o2
+                ni[a, b] = nodes[nid] + nn * o2
         y[a] = r["chosen"]
     ok = M[np.arange(len(rows)), y]
     return {"X": X[ok], "M": M[ok], "ci": ci[ok], "ni": ni[ok], "y": y[ok],
-            "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": len(cats) + 1, "N": len(nodes) + 1}
+            "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": 2 * nc + 1, "N": 2 * nn + 1}
 
 
 def _util(D, w, bc, bn, idx=None):
@@ -330,6 +357,7 @@ def _fit(D, idx, w0, iters=400, lr=0.05):
     Y = np.zeros(M.shape)
     Y[np.arange(len(y)), y] = 1
     params = [w0.copy(), np.zeros(D["C"]), np.zeros(D["N"])]
+    i_start, i_stone = FIT.index("start"), FIT.index("stone")
     m1 = [np.zeros_like(p) for p in params]
     m2 = [np.zeros_like(p) for p in params]
     for t in range(1, iters + 1):
@@ -347,6 +375,8 @@ def _fit(D, idx, w0, iters=400, lr=0.05):
             m1[j] = 0.9 * m1[j] + 0.1 * gj
             m2[j] = 0.999 * m2[j] + 0.001 * gj * gj
             params[j] = params[j] + lr * (m1[j] / (1 - 0.9 ** t)) / (np.sqrt(m2[j] / (1 - 0.999 ** t)) + 1e-8)
+        w = params[0]
+        w[i_start] = max(w[i_start], w[i_stone] + START_GAP)  # 角色自帶一定要比石頭給的重很多（使用者要求）
     return params
 
 
@@ -389,9 +419,11 @@ def train(brain, path, cfg):
     w, bc, bn = _fit(D, np.arange(len(D["y"])), w0)
     rep["train_acc"] = round(float(np.mean(_hits(D, np.arange(len(D["y"])), (w, bc, bn)))), 3)
     weights = {k: round(float(v), 3) for k, v in zip(FIT, w)}
-    nodes = list(brain.tree.nodes)
-    taste = {"fam": {c: round(float(v), 3) for c, v in zip(brain.tree.categories, bc) if abs(v) > 1e-3},
-             "node": {nodes[i]: round(float(v), 3) for i, v in enumerate(bn) if abs(v) > 1e-3}}
+    nodes, cats = list(brain.tree.nodes), list(brain.tree.categories)
+    nc, nn = len(cats), len(nodes)
+    pick = lambda names, vals: {k: round(float(v), 3) for k, v in zip(names, vals) if abs(v) > 1e-3}
+    taste = {"fam": pick(cats, bc[:nc]), "node": pick(nodes, bn[:nn]),
+             "fam_own": pick(cats, bc[nc:2 * nc]), "node_own": pick(nodes, bn[nn:2 * nn])}
     rep["weights"] = weights
     rep["text"] = report_text(rep, taste)
     return weights, taste, rep
