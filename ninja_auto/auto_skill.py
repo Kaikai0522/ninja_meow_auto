@@ -1242,7 +1242,7 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
     ch = loadouts.Chooser(dev, det, cats)
     names = loadouts.load_names()
     scanned = False
-    if loadouts.slot_of(current, names) is None:  # 還不知道目前這套是第幾組：先讀一次選單
+    if not loadouts.slots_named(current, names):  # 還不知道目前這套是第幾組：先讀一次選單
         got = ch.scan()
         if not got:
             print("[load] 配裝選單沒有打開，這關不換")
@@ -1250,23 +1250,28 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
         loadouts.save_names(got)
         names = loadouts.load_names()
         scanned = True
-    slot = loadouts.slot_of(current, names)
-    cur_fam = loadouts.families(current, cats, cfg=cfg, names=names)
+    # 挑哪一套、排除目前這套都用「第幾組」：兩組可能取一樣的名稱
+    slot, cur_fam, cand = loadouts.resolve_current(current, cats, cfg, names)
+    where = f"第 {slot} 組" if slot else (f"第 {'/'.join(map(str, cand))} 組" if cand else "第 ? 組")
     if not cur_fam:
-        print(f"[load] 配裝第 {slot or '?'} 組「{current}」不知道帶了哪些技能，不依 Boss 換配裝"
-              "（到面板「配裝」頁填上它的技能）")
+        if len(cand) > 1:
+            print(f"[load] 第 {'、'.join(map(str, cand))} 組都叫「{current}」但技能不一樣，不知道現在是哪一組，"
+                  "不依 Boss 換配裝（到遊戲裡把配裝改成不同名稱）")
+        else:
+            print(f"[load] 配裝{where}「{current}」不知道帶了哪些技能，不依 Boss 換配裝"
+                  "（到面板「配裝」頁填上它的技能）")
         if scanned:
             ch.close()
         return False
     sc, why = loadouts.score(cur_fam, bosses)
     bad = loadouts.absorbed(cur_fam, bosses)
     if not bad:  # 只有吸收才換：免疫還打得到（石頭 75% 機率無視免疫）
-        print(f"[load] 配裝第 {slot or '?'} 組「{current}」（{'、'.join(cur_fam)}）沒有技能被這關的 Boss 吸收，不換"
+        print(f"[load] 配裝{where}「{current}」（{'、'.join(cur_fam)}）沒有技能被這關的 Boss 吸收，不換"
               + (f"：{'、'.join(why)}" if why else ""))
         if scanned:
             ch.close()
         return False
-    print(f"[load] 配裝第 {slot or '?'} 組「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
+    print(f"[load] 配裝{where}「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
     if not scanned:  # 遊戲裡的名稱可能改過：重讀一次（面板改過的名稱優先）
         got = ch.scan()
         if not got:
@@ -1274,23 +1279,21 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
             return False
         loadouts.save_names(got)
         names = loadouts.load_names()
-    target, table, notes = loadouts.decide(current, bosses, names, cats, cfg)
+        cand = loadouts.slots_named(current, names) or cand
+    target, table, notes = loadouts.decide(cand, bosses, names, cats, cfg)
     for n in notes:
         print(f"[load] {n}")
-    for n, v, fam, w, _ in sorted(table, key=lambda r: -r[1]):
-        print(f"[load]   第 {loadouts.slot_of(n, names)} 組 {n}：{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
+    for s, n, v, fam, w, _ in sorted(table, key=lambda r: -r[2]):
+        print(f"[load]   {loadouts.label(s, n)}：{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
     if target is None:
         print("[load] 沒有不會被吸收的配裝，維持原本的")
         ch.close()
         return False
-    slot_t = loadouts.slot_of(target, names)
-    if not slot_t or not ch.pick_slot(slot_t):
-        print(f"[warn] 不知道「{target}」是第幾組，維持原本的配裝")
-        ch.close()
-        return False
+    ch.pick_slot(target)
+    tname = names[target - 1] if target <= len(names) else ""
     got = det.stage.read_lobby(S_scaled(dev.screencap())).get("loadout")
-    ok = loadouts.slot_of(got, names) == slot_t
-    print(f"[load] 換成配裝第 {slot_t} 組「{target}」"
+    ok = target in loadouts.slots_named(got, names)
+    print(f"[load] 換成配裝{loadouts.label(target, tname)}"
           + ("" if ok else f"（但大廳現在顯示「{got}」，可能沒換成功；名稱讀錯可以到面板「配裝」頁改）"))
     return True
 

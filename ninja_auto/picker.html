@@ -543,7 +543,8 @@ function renderLearn(L, last) {
 
   $("applyDot").className = "dot " + (L.training ? "busy" : L.applied ? "on" : "");
   $("applyText").textContent = L.training ? "學習中…" : L.applied ? "已套用到自動選技能"
-    : L.report ? "先不套用：學到的還沒比預設準（自動選技能用預設選法）" : "還沒學過（自動選技能用預設選法）";
+    : L.report ? (L.report.cv ? "先不套用：學到的還沒比預設準（自動選技能用預設選法）"
+    : "先不套用：至少要 2 場才能考，考過比預設準才套用（自動選技能用預設選法）") : "還沒學過（自動選技能用預設選法）";
   $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）・再答 ${L.next} 題會自動學一次` : `每答 ${L.every} 題會自動學一次`;
   const rp = L.report;
   $("cvNote").textContent = L.error ? `上次學習失敗：${L.error}` : rp && rp.cv

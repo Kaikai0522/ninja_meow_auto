@@ -1113,13 +1113,15 @@ class Panel(tk.Tk):
         recent = graded[-50:]
         hit = f"程式事先猜中你 {sum(recent) / len(recent):.0%}（最近 {len(recent)} 題，亂猜約 33%）。" if recent else ""
         try:
-            applied = json.loads(SIM_REPORT.read_text(encoding="utf-8")).get("applied", True)
+            rp = json.loads(SIM_REPORT.read_text(encoding="utf-8"))
+            applied, tested = rp.get("applied", True), bool(rp.get("cv"))
         except (OSError, ValueError):
-            applied = None
+            applied, tested = None, False
         if cfg.get("brain_taste") or cfg.get("brain_weights"):
             now = "現在用：你的選法（已套用）"
         elif applied is False:
-            now = "現在用：預設選法（學到的還沒比預設準，先不套用）"
+            now = ("現在用：預設選法（學到的還沒比預設準，先不套用）" if tested
+                   else "現在用：預設選法（至少要 2 場才能考，考過比預設準才套用）")
         else:
             now = "現在用：預設選法（還沒學過）"
         t["sub"].configure(text=hit + now)

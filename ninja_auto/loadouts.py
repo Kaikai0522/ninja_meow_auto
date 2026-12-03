@@ -7,7 +7,9 @@
   3. 配裝名稱裡寫的技能名（例如「閃電雲回血」→ 閃電雲）
 第幾組 = 下拉選單由上往下的順序；讀到的名稱存 logs/loadouts.json 的 names，面板改過的存 edited（優先）。
 OCR 讀名稱可能讀錯，所以換配裝是點「第幾組」的固定位置，點完再讀大廳的配裝名稱確認。
-沒取名的配裝在選單裡顯示編號（5、6…），面板填了技能一樣會被選到。
+沒取名的配裝在選單裡顯示編號（5、6…），面板填了技能一樣會被選到；選單沒讀到名稱的組，面板填了技能也會被選。
+挑哪一套、排除目前這套都用「第幾組」，不用名稱：兩組可能取一樣的名稱。大廳只看得到名稱，
+同名的組技能都一樣就沒差；技能不一樣就不知道現在是哪一組，這關不換（請使用者改成不同名稱）。
 
 每套的分數 = Σ 技能 × (−2.5 × Boss 免疫/吸收 + 0.4 × Boss 弱點)，跟 brain 的 boss_immune / boss_weak 同一套算法。
 **只有吸收才換**（使用者 2026-12-04：吸收 = 這技能完全沒用，一定要換；免疫還打得到，石頭 75% 機率無視免疫）：
@@ -89,16 +91,30 @@ def _write(c):
     os.replace(tmp, CACHE)
 
 
-def slot_of(name, names=None):
-    """名稱 → 第幾組（1 起算），不知道回傳 None。面板改過的名稱、遊戲讀到的名稱都比"""
+def slots_named(name, names=None):
+    """名稱 → 叫這個名稱的所有組（1 起算，由小到大）。面板改過的名稱、遊戲讀到的名稱都比；
+    沒取名的組在遊戲裡顯示編號，選單沒讀到的話「5」就當第 5 組"""
     name = norm(name)
     if not name:
-        return None
+        return []
+    out = set()
     for lst in (names if names is not None else load_names(), _cache().get("names") or []):
-        for i, n in enumerate(lst):
-            if n == name:
-                return i + 1
-    return None
+        out |= {i + 1 for i, n in enumerate(lst) if n == name}
+    if not out and is_numbered(name) and 1 <= int(name) <= SLOTS:
+        out = {int(name)}
+    return sorted(out)
+
+
+def slot_of(name, names=None):
+    """名稱 → 第幾組；只有一組叫這個名稱才回傳，沒有或同名的不只一組回傳 None"""
+    s = slots_named(name, names)
+    return s[0] if len(s) == 1 else None
+
+
+def label(slot, name=""):
+    """日誌用：「第 3 組（閃電雲）」；沒取名（只顯示編號）的不重複寫名稱"""
+    name = norm(name)
+    return f"第 {slot} 組" + (f"（{name}）" if name and not is_numbered(name) else "")
 
 
 def families_from_name(name, categories):
@@ -134,18 +150,31 @@ def history():
     return {k: list(v.most_common(1)[0][0]) for k, v in seen.items()}
 
 
-def families(name, categories, hist=None, cfg=None, names=None):
-    """這套配裝帶的技能：面板填的（看第幾組）> 打過的場次 + 名稱裡寫的"""
-    slot = slot_of(name, names if names is not None else load_names())
+def families(slot, name, categories, hist=None, cfg=None, names=None):
+    """第 slot 組（None = 不知道第幾組）帶的技能：面板填的 > 打過的場次 + 名稱裡寫的。
+    打過的場次只記名稱，所以同名的組不只一個時不看（分不出是哪一組打的）"""
     manual = ((cfg or {}).get("loadout_skills") or {}).get(str(slot)) if slot else None
     if manual:
         return [treemod.ALIAS.get(c, c) for c in manual][:MAX_SKILLS]
     hist = history() if hist is None else hist
-    fam = list(hist.get(norm(name), []))
+    fam = list(hist.get(norm(name), [])) if len(slots_named(name, names)) <= 1 else []
     for c in families_from_name(name, categories):
         if c not in fam:
             fam.append(c)
     return fam
+
+
+def resolve_current(name, categories, cfg=None, names=None):
+    """大廳顯示的配裝名稱 → (第幾組或 None, 帶的技能, 叫這個名稱的組)。
+    同名的組不只一個：技能都一樣就回傳那些技能（第幾組 None），不一樣就回傳空的技能（不知道現在是哪一組）"""
+    names = load_names() if names is None else names
+    cand = slots_named(name, names)
+    hist = history()
+    fams = [families(s, name, categories, hist, cfg, names) for s in cand] or [families(None, name, categories, hist, cfg, names)]
+    if len(cand) == 1:
+        return cand[0], fams[0], cand
+    same = all(sorted(f) == sorted(fams[0]) for f in fams)
+    return None, (fams[0] if same else []), cand
 
 
 def score(fams, bosses):
@@ -259,25 +288,26 @@ class Chooser:
             time.sleep(0.8)
 
 
-def decide(current, bosses, names, categories, cfg=None):
-    """回傳 (要換的名稱或 None, 每套的分數表, 提示訊息)"""
+def decide(exclude, bosses, names, categories, cfg=None):
+    """目前的配裝有技能被吸收時挑要換的組。exclude = 目前可能是的組（不換回去）。
+    回傳 (要換的第幾組或 None, 每組的分數表 [(第幾組, 名稱, 分數, 技能, 說明, 有沒有被吸收)], 提示訊息)。
+    選單沒讀到名稱的組（names 比較短、或名稱是空的），面板有填技能也算"""
     hist = history()
     table, unknown = [], []
-    for i, n in enumerate(names):
-        fam = families(n, categories, hist, cfg, names)
+    for slot in range(1, SLOTS + 1):
+        n = names[slot - 1] if slot <= len(names) else ""
+        fam = families(slot, n, categories, hist, cfg, names)
         if not fam:
-            unknown.append(f"第 {i + 1} 組（{n}）" if not is_numbered(n) else f"第 {i + 1} 組")
+            if n:
+                unknown.append(label(slot, n))
             continue
         sc, why = score(fam, bosses)
-        table.append((n, sc, fam, why, bool(absorbed(fam, bosses))))
+        table.append((slot, n, sc, fam, why, bool(absorbed(fam, bosses))))
     notes = []
     if unknown:
         notes.append(f"{'、'.join(unknown)} 不知道帶了哪些技能、不會被選到：請到面板「配裝」頁填上它的技能")
-    cur_fam = families(current, categories, hist, cfg, names)
-    if not absorbed(cur_fam, bosses):
-        return None, table, notes
-    ok = [r for r in table if not r[4] and r[0] != norm(current)]
+    ok = [r for r in table if not r[5] and r[0] not in exclude]
     if not ok:
         notes.append("每一套知道技能的配裝都有技能被這關的 Boss 吸收")
         return None, table, notes
-    return max(ok, key=lambda r: r[1])[0], table, notes  # 名稱；用 slot_of(名稱, names) 換成第幾組
+    return max(ok, key=lambda r: r[2])[0], table, notes

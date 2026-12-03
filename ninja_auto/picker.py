@@ -118,9 +118,10 @@ class App:
             br = brainmod.Brain(self.tree, cfg, None)
             w, taste, rep = brainmod.train(br, sim.SIM_LOG, cfg)
             if w is not None:
-                # 拿沒學過的場次考，學到的比預設差就先不套用（資料還太少或選得很隨機），自動選技能用預設選法
+                # 拿沒學過的場次考，學到的比預設準才套用；不到 2 場考不了、或沒比預設準（資料還太少或選得很隨機）
+                # 就先不套用，自動選技能用預設選法
                 cv = rep.get("cv")
-                rep["applied"] = not cv or cv["learned"] >= cv["default"]
+                rep["applied"] = bool(cv) and cv["learned"] > cv["default"]
                 save_keys({"brain_weights": w, "brain_taste": taste} if rep["applied"]
                           else {"brain_weights": None, "brain_taste": None})
                 tmp = sim.REPORT.with_suffix(".tmp")
