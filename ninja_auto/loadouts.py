@@ -17,7 +17,7 @@ OCR 讀名稱可能讀錯，所以換配裝是點「第幾組」的固定位置�
 
 下拉選單（2026-12-04 Google Play 版實機量，寬 1440 座標）：標題列 (700, 1670)，點開後往下列出名稱，
 一次看得到 5 列（列高約 145），要往上拖才看得到後面的；點名稱就換好、選單自己關掉。
-選單會記得上次捲到哪裡，所以每次都先捲回最上面。清單底色是半透明紫（BGR≈91,52,52，關著時同一處≈30,15,14），
+選單會記得上次捲到哪裡，所以先讀看得到的列、跟上次讀到的名稱比，不在最上面才拖（每拖一下都讀一次，到了就停）。清單底色是半透明紫（BGR≈91,52,52，關著時同一處≈30,15,14），
 後面大廳的字（「第155關門」「自動重複」）會透出來被讀到，所以只收置中（x≈700）的文字。
 """
 import json
@@ -65,8 +65,10 @@ def load_names():
 
 
 def save_names(names):
-    """存從遊戲讀到的名稱（面板改過的 edited 保留）"""
+    """存從遊戲讀到的名稱（面板改過的 edited 保留）；這次沒讀到的組（空字串）沿用上次的"""
     c = _cache()
+    old = list(c.get("names") or [])
+    names = [n or (old[i] if i < len(old) else "") for i, n in enumerate(names)]
     c.update({"names": names, "t": time.strftime("%Y-%m-%d %H:%M:%S")})
     _write(c)
 
@@ -150,6 +152,46 @@ def history():
     return {k: list(v.most_common(1)[0][0]) for k, v in seen.items()}
 
 
+def char_history():
+    """配裝名稱 → 用它打過的場次最常見的主角（大廳頭像編號 pXXXX）。配裝跟角色綁在一起換"""
+    seen = {}
+    try:
+        for line in (ROOT / "logs" / "runs.jsonl").read_text(encoding="utf-8").splitlines():
+            try:
+                st = json.loads(line).get("stage") or {}
+            except ValueError:
+                continue
+            lo, ch = norm(st.get("loadout")), st.get("char")
+            if lo and ch:
+                seen.setdefault(lo, Counter())[ch] += 1
+    except OSError:
+        pass
+    return {k: v.most_common(1)[0][0] for k, v in seen.items()}
+
+
+def char_of(slot=None, start=None, cfg=None, names=None, hist=None):
+    """第 slot 組（不知道第幾組就給開場技能 start）的主角：那組名稱打過的場次的大廳頭像；
+    沒打過就看面板填了一模一樣技能的另一組（多半是同一個角色換石頭）。不知道或對到不只一個角色回傳 None"""
+    names = load_names() if names is None else names
+    hist = char_history() if hist is None else hist
+    sk = {k: {treemod.ALIAS.get(c, c) for c in v or []} for k, v in ((cfg or {}).get("loadout_skills") or {}).items()}
+
+    def by_name(i):
+        name = names[i - 1] if 0 < i <= len(names) else ""
+        return hist.get(norm(name)) if name and len(slots_named(name, names)) <= 1 else None
+
+    if slot is not None:
+        if by_name(int(slot)):
+            return by_name(int(slot))
+        want = sk.get(str(slot))
+    else:
+        want = {treemod.ALIAS.get(c, c) for c in start or []}
+    if not want:
+        return None
+    got = {by_name(int(k)) for k, v in sk.items() if v == want} - {None}
+    return got.pop() if len(got) == 1 else None
+
+
 def families(slot, name, categories, hist=None, cfg=None, names=None):
     """第 slot 組（None = 不知道第幾組）帶的技能：面板填的 > 打過的場次 + 名稱裡寫的。
     打過的場次只記名稱，所以同名的組不只一個時不看（分不出是哪一組打的）"""
@@ -210,6 +252,7 @@ class Chooser:
         import stageinfo
         self.S = stageinfo
         self.dev, self.det, self.cats = dev, det, categories
+        self.pos = None  # 清單捲到哪：top / bottom / None（不知道）
 
     def _shot(self):
         return self.S.scaled(self.dev.screencap())
@@ -246,39 +289,83 @@ class Chooser:
         self.dev.swipe(*self.S.tap_point(raw, (xa, ya)), *self.S.tap_point(raw, (xb, yb)), 0.5)
         time.sleep(1.0)
 
+    def _raw_names(self):
+        """上次從選單讀到的名稱（遊戲裡顯示的，不含面板改的），用來判斷清單現在捲到哪"""
+        return list(_cache().get("names") or [])
+
+    def _at_end(self, rows, top, raw):
+        """看得到的列是不是已經在清單最上面（top）／最下面：第一列（最後一列）是第 1（最後一）組、而且在固定位置"""
+        if not rows or len(raw) < SLOTS:
+            return None  # 不知道名稱：只能拖了看有沒有動
+        t, y = rows[0] if top else rows[-1]
+        want = raw[0] if top else raw[SLOTS - 1]
+        ref = TOP_ROWS[0] if top else BOTTOM_ROWS[-1]
+        return t == want and abs(y - ref) <= 45
+
+    def _goto(self, top):
+        """選單開著：捲到最上面（top）或最下面。先看現在的位置，已經到了就不拖
+        （以前固定拖 3 下：選單本來就在最上面時，拖了清單不會動，看起來像在亂點畫面）。回傳最後看到的列"""
+        if self.pos == ("top" if top else "bottom"):
+            return None
+        raw = self._raw_names()
+        rows = self._rows(self._shot())
+        for _ in range(4):
+            end = self._at_end(rows, top, raw)
+            if end:
+                break
+            self._swipe(not top)
+            new = self._rows(self._shot())
+            if [t for t, _ in new] == [t for t, _ in rows]:  # 拖了沒動 = 到底了（名稱跟上次讀的不一樣時靠這個）
+                rows = new
+                break
+            rows = new
+        self.pos = "top" if top else "bottom"
+        return rows
+
     def _open(self):
+        self.pos = None  # 選單會記得上次捲到哪裡
         self._tap(HEADER)
         time.sleep(1.0)
         if not self.is_open(self._shot()):
             return None
-        for _ in range(3):  # 選單記得上次捲到哪裡：先捲回最上面
-            self._swipe(False)
-        rows = self._rows(self._shot())
-        return rows or None
+        return True
+
+    @staticmethod
+    def _by_slot(rows, top):
+        """捲到最上面（最下面）時看得到的列 → {第幾組: 名稱}：照固定位置對，滑到一半、半截的列不算"""
+        ys = TOP_ROWS if top else BOTTOM_ROWS
+        out = {}
+        for t, y in rows:
+            k = min(range(5), key=lambda i: abs(ys[i] - y))
+            if abs(ys[k] - y) <= 45:
+                out[k + 1 + (0 if top else 5)] = t
+        return out
 
     def scan(self):
-        """打開選單、由上往下讀全部名稱（不關選單）。回傳名稱清單或 None（選單沒打開）"""
-        rows = self._open()
-        if rows is None:
+        """打開選單、讀全部名稱（不關選單）。回傳 10 組的名稱清單（讀不到的那組是空字串）或 None（選單沒打開）。
+        只讀「最上面」和「最下面」兩頁，照固定位置對第幾組：以前每拖一下就把新看到的名稱接在後面，
+        滑到一半的列被讀成「闪電雲」多出一組，後面的組號全部錯位"""
+        if self._open() is None:
             return None
-        names = [t for t, _ in rows]
-        for _ in range(3):
-            self._swipe(True)
-            new = [t for t, _ in self._rows(self._shot()) if t not in names]
-            if not new:
-                break
-            names += new
-        return names
+        rows = self._goto(True)
+        got = self._by_slot(rows if rows is not None else self._rows(self._shot()), True)
+        rows = self._goto(False)
+        got.update(self._by_slot(rows if rows is not None else self._rows(self._shot()), False))
+        if not got:
+            return None
+        return [got.get(i, "") for i in range(1, SLOTS + 1)]
 
     def pick_slot(self, slot):
-        """選單開著：點第 slot 組。用固定位置（捲到最上面 1~5 組、捲到最下面 6~10 組），不靠 OCR 讀名稱。
-        回傳有沒有點"""
+        """點第 slot 組。用固定位置（捲到最上面 1~5 組、捲到最下面 6~10 組），不靠 OCR 讀名稱；
+        選單沒開會先打開。回傳有沒有點"""
         if not 1 <= slot <= SLOTS:
             return False
-        for _ in range(3):
-            self._swipe(slot > 5)
+        if not self.is_open(self._shot()) and self._open() is None:
+            return False
+        self._goto(slot <= 5)
         rows = TOP_ROWS if slot <= 5 else BOTTOM_ROWS
         self._tap((HEADER[0], rows[(slot - 1) % 5]))
+        self.pos = None
         time.sleep(1.2)
         return True
 
@@ -286,15 +373,28 @@ class Chooser:
         if self.is_open(self._shot()):
             self._tap(HEADER)
             time.sleep(0.8)
+        self.pos = None
+
+
+def allowed(cfg=None):
+    """使用者允許自動換過去的組（面板「配裝」頁每組的「自動可換」）：config.json 的 loadout_auto；沒設定 = 全部"""
+    v = (cfg or {}).get("loadout_auto")
+    if v is None:
+        return set(range(1, SLOTS + 1))
+    return {int(x) for x in v if str(x).isdigit() and 1 <= int(x) <= SLOTS}
 
 
 def decide(exclude, bosses, names, categories, cfg=None):
     """目前的配裝有技能被吸收時挑要換的組。exclude = 目前可能是的組（不換回去）。
+    只在使用者允許自動換的組（allowed）裡挑。
     回傳 (要換的第幾組或 None, 每組的分數表 [(第幾組, 名稱, 分數, 技能, 說明, 有沒有被吸收)], 提示訊息)。
     選單沒讀到名稱的組（names 比較短、或名稱是空的），面板有填技能也算"""
     hist = history()
     table, unknown = [], []
+    ok_slots = allowed(cfg)
     for slot in range(1, SLOTS + 1):
+        if slot not in ok_slots:
+            continue
         n = names[slot - 1] if slot <= len(names) else ""
         fam = families(slot, n, categories, hist, cfg, names)
         if not fam:
@@ -307,7 +407,9 @@ def decide(exclude, bosses, names, categories, cfg=None):
     if unknown:
         notes.append(f"{'、'.join(unknown)} 不知道帶了哪些技能、不會被選到：請到面板「配裝」頁填上它的技能")
     ok = [r for r in table if not r[5] and r[0] not in exclude]
-    if not ok:
-        notes.append("每一套知道技能的配裝都有技能被這關的 Boss 吸收")
+    if not ok_slots:
+        notes.append("面板「配裝」頁沒有勾任何一組「自動可換」")
+    elif not ok:
+        notes.append(("每一套" if len(ok_slots) == SLOTS else "勾了「自動可換」的") + "知道技能的配裝都有技能被這關的 Boss 吸收")
         return None, table, notes
     return max(ok, key=lambda r: r[2])[0], table, notes

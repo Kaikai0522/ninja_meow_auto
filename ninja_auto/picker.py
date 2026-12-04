@@ -139,8 +139,11 @@ class App:
     def learn_view(self, cfg):
         st = sim.stats()
         rep = sim._read_json(sim.REPORT, {})
-        taste = (cfg.get("brain_taste") or {}).get("fam") or {}
-        fam = sorted(taste.items(), key=lambda kv: -kv[1])
+        # 這場的角色看得到的偏好 = 共用的 + 角色自帶那套 + 這個角色自己的（還沒選配裝時只看共用的）
+        run = self.session.run or {}
+        owned = brainmod.owned_set(run.get("start"), run.get("own")) if run.get("start") else set()  # 副技能也是角色自帶的那套偏好
+        taste = {c: self.brain.pref({"name": c}, owned, run.get("char")) for c in self.tree.categories}
+        fam = sorted(((c, v) for c, v in taste.items() if abs(v) > 1e-3), key=lambda kv: -kv[1])
         w = cfg.get("brain_weights") or {}
         # 「在不在意」看權重的大小：預設是扣分的特徵（例如 Boss 吸收），學到扣得更多 = 更在意
         diffs = sorted(((k, abs(w[k]) - abs(brainmod.DEFAULT_W[k])) for k in w if k in brainmod.DEFAULT_W),

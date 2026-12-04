@@ -55,6 +55,7 @@ SECTIONS = [
         ("check", "auto_ult", "自動放角色大招", True, None, ""),
         ("check", "read_stage_info", "進關卡前查看怪物資訊", True, None, ""),
         ("check", "auto_advance", "3星自動進下一關", False, None, ""),
+        ("check", "advance_any_clear", "沒3星但通關也繼續", False, {"parent": "auto_advance"}, ""),
     ]),
     ("角色大招時機", [
         ("choice", "ult_slot", "看技能欄第幾格（由上往下）", 2, {"opts": [(i, str(i)) for i in range(1, 6)]},
@@ -384,11 +385,30 @@ class Panel(tk.Tk):
         value, extra = self.cfg.get(key, default), extra or {}
         bg = box.cget("bg")
         row = tk.Frame(box, bg=bg)
-        row.pack(fill="x", pady=d(4))
+        parent = extra.get("parent")  # 子選項：縮排放在上層開關底下，上層關掉時藏起來
+        kw = {"fill": "x", "pady": d(4), "padx": (d(22) if parent else 0, 0)}
+        row.pack(**kw)
+        self.rows = getattr(self, "rows", {})
+        self.rows[key] = row
+        if parent:
+            self.subrows = getattr(self, "subrows", {})
+            self.subrows.setdefault(parent, []).append((row, kw))
+            if not self.cfg.get(parent):
+                row.pack_forget()
         if kind == "check":
             line = tk.Frame(row, bg=bg)
             line.pack(fill="x")
-            self._switch(line, label, bool(value), lambda on: self._save(key, on))
+
+            def changed(on):
+                self._save(key, on)
+                last = self.rows[key]
+                for sub, skw in getattr(self, "subrows", {}).get(key, []):
+                    if on:
+                        sub.pack(after=last, **skw)
+                        last = sub
+                    else:
+                        sub.pack_forget()
+            self._switch(line, ("└ " if parent else "") + label, bool(value), changed)
         elif kind == "choice":
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
             self._chips(row, extra["opts"], value, lambda val: self._save(key, val))
@@ -618,6 +638,8 @@ class Panel(tk.Tk):
                  font=(UI, 9, "bold")).pack(anchor="w", pady=(0, d(6)))
         tk.Label(box.inner, text="名稱可以直接改：讀錯了、或還沒讀過都能自己填（按 Enter 存，清空＝用遊戲讀到的）",
                  bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
+        tk.Label(box.inner, text="右邊「✓ 自動可換」的組才會被程式換過去；點一下切換",
+                 bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
         self.slot_rows = tk.Frame(box.inner, bg=C["card"])
         self.slot_rows.pack(fill="x")
         self.slot_note = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w")
@@ -657,8 +679,11 @@ class Panel(tk.Tk):
         names = [edited.get(str(i)) or (read[i - 1] if i <= len(read) else "") for i in range(1, SLOTS + 1)]
         manual = cfg.get("loadout_skills") or {}
         owns = cfg.get("loadout_own") or {}
+        subs = cfg.get("loadout_sub") or {}
         guess = self._loadout_guess()
         cats = self._categories()
+        auto = cfg.get("loadout_auto")
+        allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
         bg = C["card"]
         for i in range(1, SLOTS + 1):
             name = names[i - 1] if i <= len(names) else ""
@@ -680,7 +705,8 @@ class Panel(tk.Tk):
                 txt, fg = "、".join(sk), C["text"]
                 if own is not None:
                     stone = [c for c in sk if c not in own]
-                    txt = "角色：" + ("、".join(own) or "無") + "　石頭：" + ("、".join(stone) or "無")
+                    sub = subs.get(str(i)) or []
+                    txt = "角色：" + ("、".join(c + ("（副）" if c in sub else "") for c in own) or "無") +                           "　石頭：" + ("、".join(stone) or "無")
                 else:
                     txt += "（還沒標哪幾個是角色自帶的）"
             else:
@@ -688,8 +714,27 @@ class Panel(tk.Tk):
                 txt, fg = ("（沒填，程式猜：" + "、".join(auto) + "）") if auto else "（沒填：不會被自動選到）", C["hint"]
             Btn(row, "選技能", "chip", lambda n=i: self._pick_skills(n), font=(UI, 9), padx=10, pady=3,
                 r=CHIP_R).pack(side="right")
+            on = i in allow
+            ab = Btn(row, "✓ 自動可換" if on else "不自動換", "chip_on" if on else "chip",
+                     lambda n=i: self._flip_auto(n), font=(UI, 9), padx=10, pady=3, r=CHIP_R)
+            ab.minw = ab.font.measure("✓ 自動可換") + 2 * ab.padx
+            ab.set()
+            ab.pack(side="right", padx=(0, d(4)))
             tk.Label(row, text=txt, bg=bg, fg=fg, anchor="w", justify="left").pack(side="left", fill="x", expand=True,
                                                                               padx=(d(6), d(6)))
+
+    def _flip_auto(self, slot):
+        """第 slot 組可不可以被自動換過去（config.json 的 loadout_auto，沒設定 = 全部可以）"""
+        try:
+            auto = load_cfg().get("loadout_auto")
+            allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
+            allow ^= {slot}
+            save_keys({"loadout_auto": sorted(allow)})
+            self.slot_note.configure(text=f"✓ 第 {slot} 組" + ("可以被自動換過去" if slot in allow else "不會被自動換過去"),
+                                     fg=C["ok"])
+        except Exception as e:
+            self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
+        self.after(10, self._refresh_loadouts)
 
     def _save_slot_name(self, slot, txt, old):
         txt = re.sub(r"\s", "", txt)
@@ -726,6 +771,7 @@ class Panel(tk.Tk):
         cur = list((cfg.get("loadout_skills") or {}).get(str(slot)) or [])
         own0 = (cfg.get("loadout_own") or {}).get(str(slot))
         own = [c for c in own0 or [] if c in cur]
+        sub = [c for c in (cfg.get("loadout_sub") or {}).get(str(slot)) or [] if c in own]
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
         win.title(f"第 {slot} 組配裝的技能")
         win.transient(self)
@@ -737,8 +783,11 @@ class Panel(tk.Tk):
         grid = tk.Frame(win, bg=C["bg"])
         grid.pack(fill="x")
         chips = {}
-        tk.Label(win, text=f"其中哪幾個是角色自帶的？（點一下標成角色，最多 {MAX_OWN} 個；其他的就是石頭給的）",
-                 bg=C["bg"], fg=C["text"], font=(UI, 10, "bold")).pack(anchor="w", pady=(d(12), d(4)))
+        tk.Label(win, text=f"其中哪幾個是角色自帶的？（最多 {MAX_OWN} 個，其他的就是石頭給的）",
+                 bg=C["bg"], fg=C["text"], font=(UI, 10, "bold")).pack(anchor="w", pady=(d(12), 0))
+        tk.Label(win, text="點一下切換：石頭→角色主技能→角色副技能。副技能＝角色自帶但比較弱的那個（沒有專屬強化）",
+                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.6i",
+                 justify="left").pack(anchor="w", pady=(0, d(4)))
         own_row = tk.Frame(win, bg=C["bg"])
         own_row.pack(fill="x")
 
@@ -753,13 +802,20 @@ class Panel(tk.Tk):
                 tk.Label(own_row, text="（先在上面選技能）", bg=C["bg"], fg=C["hint"]).pack(side="left")
             for c in cur:
                 on = c in own
-                b = Btn(own_row, ("角色 " if on else "石頭 ") + c, "chip_on" if on else "chip",
+                tag = ("角色副 " if c in sub else "角色主 ") if on else "石頭 "
+                b = Btn(own_row, tag + c, "chip_on" if on else "chip",
                         lambda c=c: flip_own(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+                b.minw = b.font.measure("角色副 " + c) + 2 * b.padx
+                b.set()
                 b.pack(side="left", padx=(0, d(4)))
 
         def flip_own(c):
-            if c in own:
+            # 石頭 → 角色主技能 → 角色副技能 → 石頭
+            if c in sub:
+                sub.remove(c)
                 own.remove(c)
+            elif c in own:
+                sub.append(c)
             elif len(own) >= MAX_OWN:
                 msg.configure(text=f"角色自帶最多 {MAX_OWN} 個，先取消一個", fg=C["warn"])
                 return
@@ -772,6 +828,8 @@ class Panel(tk.Tk):
                 cur.remove(c)
                 if c in own:
                     own.remove(c)
+                if c in sub:
+                    sub.remove(c)
             elif len(cur) >= MAX_SKILLS:
                 msg.configure(text=f"最多 {MAX_SKILLS} 個，先取消一個", fg=C["warn"])
                 return
@@ -789,6 +847,7 @@ class Panel(tk.Tk):
                 c2 = load_cfg()
                 ls = dict(c2.get("loadout_skills") or {})
                 lo = dict(c2.get("loadout_own") or {})
+                lsub = dict(c2.get("loadout_sub") or {})
                 if cur:
                     ls[str(slot)] = cur
                 else:
@@ -798,7 +857,12 @@ class Panel(tk.Tk):
                     lo[str(slot)] = [c for c in cur if c in own]
                 else:
                     lo.pop(str(slot), None)
-                save_keys({"loadout_skills": ls, "loadout_own": lo})
+                subs = [c for c in cur if c in own and c in sub]
+                if cur and own and subs:
+                    lsub[str(slot)] = subs
+                else:
+                    lsub.pop(str(slot), None)
+                save_keys({"loadout_skills": ls, "loadout_own": lo, "loadout_sub": lsub})
             except Exception as e:
                 msg.configure(text=f"儲存失敗：{e}", fg=C["err"])
                 return
@@ -807,7 +871,7 @@ class Panel(tk.Tk):
         acts = tk.Frame(win, bg=C["bg"])
         acts.pack(fill="x", pady=(d(12), 0))
         Btn(acts, "完成", "go", done, padx=18, pady=6).pack(side="right")
-        Btn(acts, "全部清除", "ghost", lambda: (cur.clear(), own.clear(), paint()), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        Btn(acts, "全部清除", "ghost", lambda: (cur.clear(), own.clear(), sub.clear(), paint()), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
         paint()
         self._center(win)
         dark_titlebar(win)

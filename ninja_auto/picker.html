@@ -409,7 +409,7 @@ function render(v) {
     const n = b.ups.reduce((a, u) => a + u.times, 0);
     const list = b.ups.map(u => u.name + (u.times > 1 ? `×${u.times}` : "")).join("、");
     return `<div class="slot ${prevFams.length && !prevFams.includes(b.name) ? "fresh" : ""}" title="${esc(b.name)}${list ? "：" + esc(list) : "：還沒有升級"}">
-      ${b.start ? `<span class="badge">${b.own === true ? "角色" : b.own === false ? "石頭" : "開場"}</span>` : ""}
+      ${b.start ? `<span class="badge">${b.own === true ? (b.sub ? "角色副" : "角色") : b.own === false ? "石頭" : "開場"}</span>` : ""}
       <img src="${skillImg(b.icon)}" alt="" onerror="this.style.visibility='hidden'">
       <div class="nm">${esc(b.name)}</div>
       <div class="sm">${esc(b.el ? b.el + "遁" : "")}${b.lv ? `・忍術 Lv${b.lv}` : ""}</div>
@@ -433,18 +433,18 @@ function render(v) {
   // 這場選過的卡
   $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>
     `<span class="chip ${p.root ? "info" : p.ult ? "good" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}${p.ult ? "（大招）" : ""}</span>`).join("")
-    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? "（角色）" : x.own === false ? "（石頭）" : "")).join("、")}</span>`;
+    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? (x.sub ? "（角色副技能）" : "（角色）") : x.own === false ? "（石頭）" : "")).join("、")}</span>`;
 
   // 開場前：選配裝
   if (r.choosing) {
     $("howto").hidden = false;
     $("howto").innerHTML = `新的一場：先看下面這關的 Boss，再<b>選這場要帶哪一組配裝</b>（鍵盤 1～${Math.max(1, s.loadouts.length)}）。`;
     $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
-      <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。「角色」＝角色自帶的，其他是石頭給的。紅字＝這關 Boss 會吸收。</p>
+      <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。「角色」＝角色自帶的（「角色副」＝比較弱的副技能），其他是石頭給的。紅字＝這關 Boss 會吸收。</p>
       <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
         <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}</div>
         <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
-          k.own === true ? `<span class="chip info">角色</span>` : ""}${
+          k.own === true ? `<span class="chip info">${k.sub ? "角色副" : "角色"}</span>` : ""}${
           k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "打不到Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
         ${o.own ? "" : `<div class="nt">還沒在控制面板標哪幾個是角色自帶的</div>`}
       </button>`).join("")}</div></div>`

@@ -117,6 +117,11 @@ class Session:
     def _restore(self, d):
         try:
             self.run = d["run"]
+            if "sub" not in self.run and self.run.get("loadout"):  # 以前的存檔沒記副技能
+                self.run["sub"] = [c for c in brainmod.own_sub(self.cfg, slot=self.run["loadout"]["slot"])[1]
+                                   if c in (self.run.get("own") or [])]
+            if "char" not in self.run and self.run.get("loadout"):  # 以前的存檔沒記角色
+                self.run["char"] = loadouts.char_of(slot=self.run["loadout"]["slot"], cfg=self.cfg)
             self.state = brainmod.state_from_snapshot(self.tree, d["state"], self.levels())
             self.offer = [n for n in d["offer"] if n in self.tree.nodes or is_ult(n)]
             self.history = d.get("history", [])
@@ -148,10 +153,11 @@ class Session:
                 continue
             i = int(k)
             name = names[i - 1] if 0 < i <= len(names) and names[i - 1] else ""
-            own = brainmod.own_skills(self.cfg, slot=i)
-            out.append({"slot": i, "name": name if name and name != str(i) else "", "own": own,
+            own, sub = brainmod.own_sub(self.cfg, slot=i)
+            out.append({"slot": i, "name": name if name and name != str(i) else "", "own": own, "sub": sub,
                         "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c),
-                                    "own": None if own is None else c in own} for c in fams[:self.cap()]]})
+                                    "own": None if own is None else c in own, "sub": c in sub}
+                                   for c in fams[:self.cap()]]})
         return out
 
     def _boss_note(self, cat):
@@ -191,9 +197,11 @@ class Session:
         start = start[:self.cap()]
         bosses = self.run.get("bosses", []) if self.run.get("choosing") else self._draw_bosses()
         self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self._run_no(),
-                    "start": start, "own": lo["own"] if lo else None, "picks": [], "bosses": bosses,
+                    "start": start, "own": lo["own"] if lo else None, "sub": lo["sub"] if lo else [], "picks": [], "bosses": bosses,
                     "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None,
-                    "ult": self._ult_for(lo)}
+                    "ult": self._ult_for(lo),
+                    # 角色（大廳主角頭像編號）：這組配裝打過的場次的主角；brain 依角色分開學偏好
+                    "char": loadouts.char_of(slot=lo["slot"], cfg=self.cfg) if lo else None}
         self.stage = None
         self.state = treemod.TreeState(t, self.levels())
         for c in start:
@@ -222,14 +230,17 @@ class Session:
         return None
 
     def stage_info(self):
-        """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式）"""
+        """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式：Boss 特性 + 角色 char）"""
         mons = {k: v for k, v in _read_json(MONSTERS, {}).items()}
         out = []
         for b in self.run.get("bosses", []):
             tr = (mons.get(b["id"]) or {}).get("traits")
             if tr:
                 out.append({"id": b["id"], "boss": True, "traits": tr})
-        return {"monsters": out} if out else None
+        st = {"monsters": out} if out else {}
+        if self.run.get("char"):
+            st["char"] = self.run["char"]
+        return st or None
 
     # ---------- 出卡 ----------
     def candidates(self, s=None):
@@ -274,12 +285,12 @@ class Session:
         if not self.offer or br is None:
             return None
         cards = [self.card_input(n) for n in self.offer]
-        i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info(), self.run.get("own"))
+        i, _ = br.choose(cards, self.state, self.run["start"], self.stage_info(), self.run.get("own"), self.run.get("sub"))
         return i
 
     # ---------- 選卡 ----------
     def snapshot(self):
-        return {"start": self.run["start"], "own": self.run.get("own"), "families": list(self.state.families),
+        return {"start": self.run["start"], "own": self.run.get("own"), "sub": self.run.get("sub") or [], "families": list(self.state.families),
                 "taken": dict(self.state.taken), "picks": len(self.run["picks"]), "stage": self.stage_info()}
 
     def pick(self, i, br=None):
@@ -343,6 +354,7 @@ class Session:
                    if v and not t.nodes[k].root and t.nodes[k].category == c]
             bar.append({"name": c, "icon": icon_of(c), "el": treemod.ELEMENT.get(c, ""),
                         "lv": self.levels().get(c), "start": c in self.run["start"], "own": self._own(c),
+                        "sub": c in (self.run.get("sub") or []),
                         "ups": [{"name": n, "times": v} for n, v in ups]})
         stage = self.stage_info()
         offer = [self.card_view(n, stage) for n in self.offer]
@@ -350,7 +362,8 @@ class Session:
                         "total": RUN_PICKS, "done": self.run.get("done", False),
                         "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout")},
                 "loadouts": self.loadout_options(),
-                "start": [{"name": c, "icon": icon_of(c), "own": self._own(c)} for c in self.run["start"]],
+                "start": [{"name": c, "icon": icon_of(c), "own": self._own(c), "sub": c in (self.run.get("sub") or [])}
+                          for c in self.run["start"]],
                 "bar": bar, "cap": self.cap(), "bosses": bosses,
                 "picks": [{"name": self.label(n), "family": "角色大招" if is_ult(n) else t.nodes[n].category,
                            "icon": icon_of(n[len(ULT):] if is_ult(n) else t.nodes[n].category),
@@ -452,7 +465,7 @@ def boss_tags(n, stage):
     el = treemod.ELEMENT.get(cat)
     mons = _read_json(MONSTERS, {})
     sts = {v for k, v in brainmod.STATUS_WORDS.items() if not n.root and k in n.desc}
-    for m in stage["monsters"]:
+    for m in stage.get("monsters") or []:
         tr = m["traits"]
         name = (mons.get(m["id"]) or {}).get("name") or "Boss"
         b = brainmod.boss_block(tr, el, cat)

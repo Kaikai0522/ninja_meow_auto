@@ -299,7 +299,9 @@ class TreeState:
                     self.taken.setdefault(other, 1)
 
     def to_json(self):
-        return {"families": self.families, "taken": self.taken}
+        # 一定要給複本：模擬選卡「上一題重選」存的是這個，給本體的話選下一張時備份會跟著被改，
+        # 重選後選過的卡還留在狀態裡（2026-12-05 秘遁術增幅-乙 沒選卻顯示「這場第 2 次」）
+        return {"families": list(self.families), "taken": dict(self.taken)}
 
 
 _tree = None

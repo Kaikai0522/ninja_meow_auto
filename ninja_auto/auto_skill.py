@@ -747,7 +747,8 @@ def run(cfg, adv_flag=False):
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
     if adv_flag or cfg.get("auto_advance", False):
-        print("[init] 自動通關：開啟（3 星就繼續下一關，沒 3 星會通知並停手）")
+        print("[init] 自動通關：開啟（" + ("有通關就繼續下一關" if cfg.get("advance_any_clear") else "3 星就繼續下一關")
+              + "，沒達成會通知並停止程式）")
     det = Detector(cfg)
     auto_pick = cfg.get("auto_pick", True)
     run_id = time.strftime("%m%d-%H%M%S")
@@ -907,6 +908,9 @@ def run(cfg, adv_flag=False):
         result_ready = kind == "result" and now - result_since >= cfg.get("result_wait", 6)
         recent = [n for t_, n in star_hist if now - t_ <= cfg.get("result_check", 2)]
         three_star = result_ready and min(recent) >= 3
+        # 「3星自動進下一關」底下的子選項「沒3星但通關也繼續」（2026-12-05 使用者要求）：
+        # 有通關就至少 1 星（失敗是另一個畫面 kind == "fail"），所以 1~2 星也按確認、進下一關
+        go_on = three_star or (cfg.get("advance_any_clear", False) and result_ready and min(recent) >= 1)
 
         def save_result(n):
             try:  # 留結算畫面，判斷錯時可以回頭看
@@ -921,8 +925,8 @@ def run(cfg, adv_flag=False):
 
         def halt(msg):
             nonlocal phase
-            notify("忍者喵喵：沒拿到 3 星", msg)
-            print("[auto] 自動通關已暫停；你自己開始下一場戰鬥後會再接手")
+            notify("忍者喵喵：自動通關沒達成", msg + "，程式已停止")
+            print(f"[auto] {msg}")
             phase = "halted"
 
         if advance and battle:
@@ -936,15 +940,19 @@ def run(cfg, adv_flag=False):
                     print(f"[auto] 3 星通關（最近 {len(recent)} 張都是 3 星）→ 確認")
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
+                elif go_on:
+                    print(f"[auto] 通關 {min(recent)} 星（有開「沒3星但通關也繼續」）→ 確認、進下一關")
+                    adb.tap(*res["tap"]); tapped = True
+                    phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
-                    halt(f"這場只拿到 {min(recent)} 星（或任務失敗），已停止自動通關")
+                    halt(f"這場只拿到 {min(recent)} 星")
             elif kind == "fail" and stable:
                 save_result(0)
-                halt("任務失敗，已停止自動通關")
+                halt("任務失敗")
             elif kind == "lobby" and stable:
-                halt("戰鬥結束後直接回到大廳、沒看到 3 星結算，已停止自動通關")
+                halt("戰鬥結束後直接回到大廳、沒看到結算畫面")
             elif now - last_battle_t > timeout:
-                halt(f"超過 {timeout} 秒不在戰鬥畫面也沒看到 3 星結算（可能失敗或卡住），已停止自動通關")
+                halt(f"超過 {timeout} 秒不在戰鬥畫面也沒看到結算（可能失敗或卡住）")
         elif advance and phase in ("idle", "to_lobby", "entering"):
             want_info = (det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
                          and info_tries.get(lobby.get("stage"), 0) < 2 and now - info_tap_t > 5)
@@ -971,22 +979,30 @@ def run(cfg, adv_flag=False):
                 if phase != "entering":
                     phase_t = now
                 phase, last_tap_t = "entering", now
-            elif three_star and \
-                    (phase == "idle" or now - last_tap_t >= 3):  # 只重按還看得到 3 星的結算畫面
-                print("[auto] 3 星結算 → 確認")
+            elif go_on and \
+                    (phase == "idle" or now - last_tap_t >= 3):  # 只重按還看得到 3 星（或有開沒 3 星也繼續）的結算畫面
+                print(f"[auto] {min(recent)} 星結算 → 確認")
                 adb.tap(*res["tap"]); tapped = True
                 if phase != "to_lobby":
                     phase_t = now
                 phase, last_tap_t = "to_lobby", now
             elif phase != "idle" and now - phase_t > timeout:
                 where = "按了確認後沒回到關卡大廳" if phase == "to_lobby" else "按了進入關門後沒開始戰鬥"
-                notify("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒），已停止自動通關")
+                notify("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒），程式已停止")
                 phase = "halted"
 
-        # 沒開自動通關（或自動通關停手了）：在大廳停住時也自己點「?」看這關的妖魔、讀還沒見過的 Boss，
+        # 自動通關沒達成（沒 3 星、失敗、卡住）：程式自己停止（2026-12-05 使用者要求；以前是暫停、
+        # 讀完下一關的「?」就停在大廳等使用者自己按進入關門，看起來像卡住）。這場的紀錄平常回到大廳才寫，先寫掉
+        if advance and phase == "halted":
+            if rs is not None:
+                rs.finish()
+            print("[auto] 自動通關沒達成條件，程式停止（按「開始」再跑一次）")
+            return
+
+        # 沒開自動通關：在大廳停住時也自己點「?」看這關的妖魔、讀還沒見過的 Boss，
         # 讀完關掉回大廳，不按進入關門（使用者 2026-12-04：在大廳按開始、沒開自動通關，以前都不會讀 Boss）。
         # 每關最多試 2 次；要先讀到這次大廳的關卡號碼，且大廳停住約 1 秒（別跟使用者的操作搶）
-        if not tapped and (not advance or phase == "halted") and kind == "lobby" and det.stage is not None \
+        if not tapped and not advance and kind == "lobby" and det.stage is not None \
                 and cfg.get("read_stage_info", True) and seen >= max(3, cfg.get("stable_frames", 2)) \
                 and lobby.get("stage") is not None and now - lobby_t < 12 \
                 and info_tries.get(lobby["stage"], 0) < 2 and now - info_tap_t > 8:
@@ -1116,7 +1132,7 @@ def run(cfg, adv_flag=False):
             if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
                 if rs.active:
-                    i, out = br.choose(cards, rs.state, rs.start, rs.stage, rs.own())
+                    i, out = br.choose(cards, rs.state, rs.start, rs.stage, *rs.own_sub())
                 else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
                     import tree as treemod
                     i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))
@@ -1272,29 +1288,31 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
             ch.close()
         return False
     print(f"[load] 配裝{where}「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
-    if not scanned:  # 遊戲裡的名稱可能改過：重讀一次（面板改過的名稱優先）
-        got = ch.scan()
-        if not got:
-            print("[load] 配裝選單沒有打開，這關不換")
-            return False
-        loadouts.save_names(got)
-        names = loadouts.load_names()
-        cand = loadouts.slots_named(current, names) or cand
+    # 名稱上次讀過就不重讀整個選單（以前會再拖好幾下讀一遍，看起來像在亂點）：點第幾組是固定位置，
+    # 點完看大廳名稱對不對，不對才重讀名稱
     target, table, notes = loadouts.decide(cand, bosses, names, cats, cfg)
     for n in notes:
         print(f"[load] {n}")
     for s, n, v, fam, w, _ in sorted(table, key=lambda r: -r[2]):
         print(f"[load]   {loadouts.label(s, n)}：{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
     if target is None:
-        print("[load] 沒有不會被吸收的配裝，維持原本的")
+        print("[load] 沒有可以換的配裝，維持原本的")
         ch.close()
         return False
-    ch.pick_slot(target)
+    if not ch.pick_slot(target):
+        print("[load] 配裝選單沒有打開，這關不換")
+        return False
     tname = names[target - 1] if target <= len(names) else ""
     got = det.stage.read_lobby(S_scaled(dev.screencap())).get("loadout")
     ok = target in loadouts.slots_named(got, names)
     print(f"[load] 換成配裝{loadouts.label(target, tname)}"
-          + ("" if ok else f"（但大廳現在顯示「{got}」，可能沒換成功；名稱讀錯可以到面板「配裝」頁改）"))
+          + ("" if ok else f"（但大廳現在顯示「{got}」，可能沒換成功或遊戲裡改過名稱：重讀配裝名稱）"))
+    if not ok and not scanned:
+        got = ch.scan()
+        ch.close()
+        if got:
+            loadouts.save_names(got)
+            print("[load] 讀到 " + "、".join(f"{i + 1}.{n}" for i, n in enumerate(got)))
     return True
 
 
