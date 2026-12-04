@@ -26,6 +26,27 @@ def in_venv():
     return Path(sys.prefix).resolve() == VENV.resolve()
 
 
+# 以前裝過、現在不用的套件：opencv-contrib-python 跟 RapidOCR 要的 opencv-python-headless 都裝在 cv2 資料夾，
+# 留著會互相蓋掉；Paddle 三個（2026-12-05 換成 RapidOCR）約 1 GB
+OBSOLETE = ["opencv-contrib-python", "paddleocr", "paddlex", "paddlepaddle"]
+
+
+def install():
+    print("安裝套件（第一次要下載約 200 MB，需要幾分鐘）...", flush=True)
+    pip = [sys.executable, "-m", "pip", "--disable-pip-version-check"]
+    subprocess.call(pip + ["install", "--upgrade", "pip", "-q"])
+    have = subprocess.run(pip + ["list", "--format=freeze"], capture_output=True, text=True).stdout.lower()
+    old = [p for p in OBSOLETE if f"\n{p}==" in "\n" + have]
+    if old:  # 先移掉舊的 cv2 再裝，headless 版才會完整裝進去
+        subprocess.call(pip + ["uninstall", "-y", "-q", *old])
+    if subprocess.call(pip + ["install", "-r", str(REQ)]) != 0:
+        return 1
+    # 先下載文字辨識模型（約 20 MB），免得第一次讀大廳時才下載
+    subprocess.call([sys.executable, "-c", "import ocr; ocr.warmup()"], cwd=HERE)
+    shutil.copyfile(REQ, STAMP)
+    return 0
+
+
 def main():
     if not in_venv():
         if not VPY.exists():
@@ -35,13 +56,9 @@ def main():
         return subprocess.call([str(VPY), str(Path(__file__).resolve())])
 
     if not STAMP.exists() or STAMP.read_bytes() != REQ.read_bytes():
-        print("安裝套件（第一次要下載約 1 GB，需要幾分鐘）...", flush=True)
-        pip = [sys.executable, "-m", "pip", "--disable-pip-version-check"]
-        subprocess.call(pip + ["install", "--upgrade", "pip", "-q"])
-        if subprocess.call(pip + ["install", "-r", str(REQ)]) != 0:
+        if install() != 0:
             print("\n安裝失敗。請把上面的錯誤訊息截圖回報；修好後重新執行 start.bat 會接著裝。")
             return 1
-        shutil.copyfile(REQ, STAMP)
         print("安裝完成，開啟控制面板。", flush=True)
 
     cfg = HERE / "config.json"

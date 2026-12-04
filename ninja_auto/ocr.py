@@ -1,15 +1,13 @@
 """
 OCR 兩種：
-  read_lines     Windows 內建 OCR（繁體中文 zh-Hant-TW）：快（約 0.1 秒），讀技能卡文字用。
-                 卡片資料庫存的標題/效果都是它讀的，判斷同一張卡會拿新讀的跟存的比，所以卡片別換引擎。
-  read_accurate  PaddleOCR（PP-OCRv5 mobile）：準很多但慢（一小塊約 0.3 秒、Boss 說明框約 2 秒），
-                 讀 Boss 特性、關卡資訊、大廳文字用。2026-12-04 實測 Windows OCR 在遊戲字型上會漏單獨的字
-                 （「水/雷 屬性」→「水/屬性」）、▲▼ 讀成 A/v 或漏掉、9 讀不出來（94000%→4000%）、「暈眩」漏「眩」，
-                 PaddleOCR 全部讀對。沒裝 PaddleOCR（或載入失敗）時退回 Windows OCR。
+  read_lines     Windows 內建 OCR（繁體中文 zh-Hant-TW）：快（約 0.01 秒）但常漏字，只讀技能卡的效果/等級文字。
+                 卡片資料庫存的效果文字是它讀的，判斷同一張卡會拿新讀的跟存的逐字比，所以效果文字別換引擎。
+  read_accurate  RapidOCR（PP-OCRv5 mobile，ONNX Runtime）：準，技能卡標題約 0.08 秒。讀技能卡標題、Boss 特性、
+                 關卡資訊、大廳文字、忍術等級、配裝名稱。2026-12-05 用 34 張代表性卡片標題比過：Windows OCR 全對 16 張、
+                 PaddleOCR v5 mobile 32 張 0.15 秒、RapidOCR v5 mobile 33 張 0.08 秒、v5 server 34 張但 2.5 秒。
+                 沒裝 RapidOCR（或載入失敗）時退回 Windows OCR。
 """
 import asyncio
-import contextlib
-import os
 import threading
 
 import cv2
@@ -48,73 +46,95 @@ def read_lines(img, scale=1.0):
     return [l.replace(" ", "") for l in lines if l.strip()]
 
 
-# ---------- PaddleOCR ----------
-_plock = threading.Lock()
-_paddle, _paddle_err = None, None
+# ---------- RapidOCR ----------
+THREADS = 2  # 一次只用 2 個 CPU 核心：預設會用滿全部核心，跟模擬器搶 CPU
+# 模型會寫成簡體/日文字形的，統一成遊戲用的繁體
+_FIX = str.maketrans({"祕": "秘", "壊": "壞", "撃": "擊"})
+_rlock = threading.Lock()  # 一次只讓一個執行緒用：同時跑會各開 2 個執行緒，等於沒限制核心數
+_rapid, _rapid_err = None, None
 
 
-@contextlib.contextmanager
-def _quiet():
-    """載入時 paddle 會印一堆模型下載/快取訊息（還有子程序印的 cp950 亂碼）到 stdout/stderr，
-    面板會把它們當成紀錄顯示，所以載入那幾秒把檔案描述元 1、2 導到 nul"""
-    saved = []
+def _no_spin():
+    """ONNX Runtime 的工作執行緒做完會空轉等下一份工作：限 2 執行緒實際卻吃 2.9 個核心。關掉空轉後 1.8 個、速度一樣。
+    RapidOCR 3.10 沒開這個設定，只好包住它建 SessionOptions 的函式（requirements 固定版本；改版找不到就跳過）"""
     try:
-        null = os.open(os.devnull, os.O_WRONLY)
-        for fd in (1, 2):
-            saved.append((fd, os.dup(fd)))
-            os.dup2(null, fd)
-        os.close(null)
-    except OSError:
-        pass
-    try:
-        yield
-    finally:
-        for fd, old in saved:
-            os.dup2(old, fd)
-            os.close(old)
+        from rapidocr.inference_engine.onnxruntime import main as m
+        orig = m.OrtInferSession.__dict__["_init_sess_opts"].__func__
+    except Exception:
+        return
+
+    def opts(cfg):
+        o = orig(cfg)
+        o.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        o.add_session_config_entry("session.inter_op.allow_spinning", "0")
+        return o
+    m.OrtInferSession._init_sess_opts = staticmethod(opts)
 
 
-def _load_paddle():
-    global _paddle, _paddle_err
-    if _paddle is not None or _paddle_err is not None:
-        return _paddle
-    os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")  # 不要每次都先連線檢查模型來源
-    os.environ.setdefault("GLOG_minloglevel", "2")
+def _load_rapid():
+    global _rapid, _rapid_err
+    if _rapid is not None or _rapid_err is not None:
+        return _rapid
     try:
-        with _quiet():
-            from paddleocr import PaddleOCR
-            # enable_mkldnn=False：paddlepaddle 3.3 在 Windows 開 oneDNN 會直接丟 NotImplementedError
-            # text_det_limit_*：預設會把短邊放大到 736，Boss 說明框要 4 秒；改成長邊縮到 640，準確度一樣、快一倍
-            _paddle = PaddleOCR(use_doc_orientation_classify=False, use_doc_unwarping=False,
-                                use_textline_orientation=False, enable_mkldnn=False,
-                                text_detection_model_name="PP-OCRv5_mobile_det",
-                                text_recognition_model_name="PP-OCRv5_mobile_rec",
-                                text_det_limit_type="max", text_det_limit_side_len=640)
+        from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+        _no_spin()
+        # Det.limit_*：預設會把短邊放大到 736，卡片標題（高 110）變成 2800×736，一張 1.3 秒；改成長邊縮到 640 只要 0.08 秒
+        _rapid = RapidOCR(params={
+            "Global.log_level": "critical", "Global.use_cls": False,
+            "Det.limit_type": "max", "Det.limit_side_len": 640,
+            "EngineConfig.onnxruntime.intra_op_num_threads": THREADS,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+            "Det.ocr_version": OCRVersion.PPOCRV5, "Det.model_type": ModelType.MOBILE, "Det.lang_type": LangDet.CH,
+            "Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.model_type": ModelType.MOBILE, "Rec.lang_type": LangRec.CH})
     except Exception as e:  # 沒裝、模型下載失敗等：退回 Windows OCR
-        _paddle_err = e
-        print(f"[warn] PaddleOCR 無法使用，改用 Windows OCR（比較不準）：{e}")
-    return _paddle
+        _rapid_err = e
+        print(f"[warn] RapidOCR 無法使用，改用 Windows OCR（比較不準）：{e}")
+    return _rapid
+
+
+def warmup():
+    """偵測/辨識模型要第一次真的讀到字才載入（沒有就下載，約 20 MB）：安裝時先讀一張假的，免得第一次讀大廳才下載"""
+    img = np.zeros((80, 320, 3), np.uint8)
+    cv2.putText(img, "Lv.12", (20, 58), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255, 255, 255), 3)
+    return read_accurate(img)
+
+
+def is_loaded():
+    return _rapid is not None or _rapid_err is not None
 
 
 def has_accurate():
-    return _load_paddle() is not None
+    return _load_rapid() is not None
+
+
+def _run(img):
+    eng = _load_rapid()
+    if eng is None:
+        return None
+    with _rlock:
+        r = eng(np.ascontiguousarray(img))
+    return [(_fix(t), b) for t, b in zip(r.txts or (), r.boxes if r.boxes is not None else ()) if t.strip()]
+
+
+def _fix(t):
+    return t.strip().translate(_FIX).replace("手里劍", "手裏劍").replace("沖擊", "衝擊")
 
 
 def read_accurate(img):
-    """PaddleOCR 讀每一行；不能用時退回 Windows OCR（放大 1.5 倍）"""
-    eng = _load_paddle()
-    if eng is None:
-        return read_lines(img, 1.5)
-    with _plock:
-        r = eng.predict(np.ascontiguousarray(img))[0]
-    return [t.strip() for t in r["rec_texts"] if t.strip()]
+    """RapidOCR 讀每一行；不能用時退回 Windows OCR（放大 1.5 倍）"""
+    r = _run(img)
+    return read_lines(img, 1.5) if r is None else [t for t, _ in r]
 
 
 def read_boxes(img):
-    """PaddleOCR 讀每一行，回傳 [(文字, (x0, y0, x1, y1)), ...]（座標是 img 裡的）；不能用時回傳 []"""
-    eng = _load_paddle()
-    if eng is None:
+    """RapidOCR 讀每一行，回傳 [(文字, (x0, y0, x1, y1)), ...]（座標是 img 裡的）；不能用時回傳 []"""
+    r = _run(img)
+    if r is None:
         return []
-    with _plock:
-        r = eng.predict(np.ascontiguousarray(img))[0]
-    return [(t.strip(), tuple(int(v) for v in b)) for t, b in zip(r["rec_texts"], r["rec_boxes"]) if t.strip()]
+    out = []
+    for t, b in r:
+        b = np.asarray(b)
+        x0, y0 = b.min(0)
+        x1, y1 = b.max(0)
+        out.append((t, (int(x0), int(y0), int(x1), int(y1))))
+    return out

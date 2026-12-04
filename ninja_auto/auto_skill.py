@@ -43,6 +43,8 @@ ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭
 ULT_R = (105, 135)            # 頭像外圈洋紅色光環的內外半徑
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
+LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）時隔幾秒重讀
+LOBBY_SETTLE = 15             # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
 
 _ult_ring = np.zeros((2 * ULT_R[1], 2 * ULT_R[1]), np.uint8)
@@ -762,11 +764,18 @@ def run(cfg, adv_flag=False):
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
+    # 這次回到大廳的時間。剛從結算回大廳時關卡卡片還在換下一關的動畫，關卡號碼和「?」都讀不到
+    # （2026-12-05 第 165 關：在動畫中那張讀，號碼 None、找不到「?」就直接進關了），
+    # 所以號碼沒讀到就每 LOBBY_RETRY 秒重讀，最多等 LOBBY_SETTLE 秒
+    lobby_wait_t = 0.0
     stage_bosses, loadout_done = {}, set()  # 關卡號碼 → 讀過特性的 Boss；這關換過（或看過不用換）配裝了
     info_for = None  # 程式點「?」時大廳的關卡號碼：讀完用這個記「看過了」（「?」視窗裡讀到的號碼可能讀錯）
     # 只打一場（有勾看關卡資訊、沒勾 3 星自動下一關）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、
     # 上一次是不是這個模式（勾選改了又改回來 = 再打一場）
     enter_t, enter_tries, entered_once, once_prev = 0.0, 0, False, None
+    # 自動通關：按進入關門時大廳的關卡號碼、通關回大廳後按了幾次「>」。打的是以前輸過或 2 星的舊關時，
+    # 通關後遊戲不會自己換到下一關（只有打最新一關才會），回大廳還是同一關就自己按「>」（2026-12-05 使用者要求）
+    played_stage, next_tries = None, 0
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     while True:
         try:  # 設定檔有變（例如用選擇器存了新順序）就自動重新載入
@@ -811,7 +820,9 @@ def run(cfg, adv_flag=False):
         if battle or kind in ("cards", "wheel", "result", "fail"):
             # 離開大廳了：忘掉上次讀到的關卡號碼，回大廳時馬上重讀。3 星後大廳已經換成下一關，
             # 以前沿用舊號碼（那關看過「?」了）就直接按進入關門，下一關的「?」要到第二輪才讀
-            lobby, lobby_t = {}, 0.0
+            lobby, lobby_t, lobby_wait_t = {}, 0.0, 0.0
+        if kind == "lobby" and not lobby_wait_t:
+            lobby_wait_t = time.time()
 
         # ---------- 這一場的狀態：開始/結束、技能欄 ----------
         if rs is not None:
@@ -822,15 +833,22 @@ def run(cfg, adv_flag=False):
             if kind is None and battle and res.get("slots"):
                 rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2))
         # ---------- 關卡資訊：大廳（關卡、屬性加成、主角）、「?」畫面（出現的妖魔）----------
-        if det.stage is not None and kind == "lobby" and time.time() - lobby_t > 10:
+        quick = (lobby_t and lobby.get("stage") is None and time.time() - lobby_t > LOBBY_RETRY
+                 and time.time() - lobby_wait_t < LOBBY_SETTLE)  # 號碼還沒讀到：卡片可能還在動，很快再讀
+        if det.stage is not None and kind == "lobby" and (time.time() - lobby_t > 10 or quick):
             lobby_t = time.time()
             try:
                 import ocr
-                if ocr._paddle is None and ocr._paddle_err is None:  # 第一次要載入 PaddleOCR，約 5~8 秒，先講一聲免得以為卡住
-                    print("[stage] 在關卡大廳：載入文字辨識中（第一次約 5~8 秒）…")
+                if not ocr.is_loaded():  # 第一次要載入 RapidOCR，先講一聲免得以為卡住
+                    print("[stage] 在關卡大廳：載入文字辨識中…")
                 lobby = det.stage.read_lobby(res["s"])
-                print(f"[stage] 大廳：第 {lobby['stage']} 關，{lobby['buff_element'] or '?'}遁加成，"
-                      f"配裝「{lobby['loadout']}」，主角 {lobby['char']}{'（新）' if lobby['char_new'] else ''}")
+                if lobby["stage"] is None and quick:
+                    pass  # 還是沒讀到：上一次已經講過了，別每秒印一行
+                elif lobby["stage"] is None:
+                    print("[stage] 大廳：讀不到關卡號碼（卡片可能還在動），等一下再讀")
+                else:
+                    print(f"[stage] 大廳：第 {lobby['stage']} 關，{lobby['buff_element'] or '?'}遁加成，"
+                          f"配裝「{lobby['loadout']}」，主角 {lobby['char']}{'（新）' if lobby['char_new'] else ''}")
                 if rs is not None:
                     rs.set_lobby(lobby)
             except Exception as e:
@@ -954,18 +972,46 @@ def run(cfg, adv_flag=False):
             elif now - last_battle_t > timeout:
                 halt(f"超過 {timeout} 秒不在戰鬥畫面也沒看到結算（可能失敗或卡住）")
         elif advance and phase in ("idle", "to_lobby", "entering"):
-            want_info = (det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
+            look = det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
+            want_info = (look and lobby.get("stage") is not None
                          and info_tries.get(lobby.get("stage"), 0) < 2 and now - info_tap_t > 5)
+            # 剛通關回大廳：要知道換關了沒（沒勾看關卡資訊也要等號碼）
+            check_next = det.stage is not None and played_stage is not None and phase == "to_lobby"
+            # 還沒讀到這次大廳的關卡號碼：卡片在換關的動畫中，先別找「?」也別進關
+            settling = (look or check_next) and lobby.get("stage") is None and now - lobby_wait_t < LOBBY_SETTLE
             # 點了「?」還沒看到關卡資訊畫面（動畫中）：先別按進入關門
             info_wait = now - info_tap_t < 5 and info_tries.get(lobby.get("stage"), 0) < 99
-            if kind == "lobby" and info_wait:
+            if kind == "lobby" and check_next and lobby.get("stage") is not None and lobby["stage"] != played_stage:
+                print(f"[auto] 已換到第 {lobby['stage']} 關")
+                played_stage, next_tries = None, 0
+            if kind == "lobby" and (info_wait or settling):
                 pass
+            elif kind == "lobby" and stable and check_next and lobby.get("stage") == played_stage:
+                # 打的是舊關（以前輸過、2 星）：通關後遊戲停在同一關，自己按「>」換下一關
+                q = det.stage.find_next(res["s"])
+                if next_tries >= 2:
+                    halt(f"按了 {next_tries} 次「>」還是第 {played_stage} 關（可能有通關寶箱沒領，不能換關）")
+                elif q is None:
+                    halt(f"通關後還是第 {played_stage} 關，找不到換下一關的「>」")
+                else:
+                    next_tries += 1
+                    print(f"[auto] 通關後還停在第 {played_stage} 關（舊關不會自己換）→ 按「>」換下一關")
+                    import stageinfo
+                    adb.tap(*stageinfo.tap_point(screen, q)); tapped = True
+                    last_tap_t = now
+                    # 卡片滑動中：重讀關卡號碼（沒讀到時 settling 會等）
+                    lobby, lobby_t, lobby_wait_t = {}, 0.0, now
+                    time.sleep(0.7)
             elif kind == "lobby" and stable and want_info:
-                info_tries[lobby.get("stage")] = info_tries.get(lobby.get("stage"), 0) + 1
+                st = lobby["stage"]
+                info_tries[st] = info_tries.get(st, 0) + 1
                 q = det.stage.find_q(res["s"])
-                if q is None:
-                    print("[auto] 關卡大廳：找不到「?」，這關不看關卡資訊")
-                    info_tries[lobby.get("stage")] = 99
+                if q is None and info_tries[st] < 2:
+                    print(f"[auto] 關卡大廳：找不到第 {st} 關的「?」，5 秒後再找一次")
+                    info_tap_t = now  # info_wait 會先等 5 秒
+                elif q is None:
+                    print(f"[auto] 關卡大廳：第 2 次還是找不到第 {st} 關的「?」，這關不看關卡資訊")
+                    info_tries[st] = 99
                 else:
                     print("[auto] 關卡大廳 → 先看關卡資訊（?）")
                     import stageinfo
@@ -974,8 +1020,11 @@ def run(cfg, adv_flag=False):
                     info_tap_t = last_tap_t = now
                     info_for = lobby.get("stage")
             elif kind == "lobby" and stable and (phase != "entering" or now - last_tap_t >= 3):
+                if look and lobby.get("stage") is None:
+                    print(f"[auto] 關卡大廳：{LOBBY_SETTLE} 秒都讀不到關卡號碼，這關不看關卡資訊")
                 print("[auto] 關卡大廳 → 進入關門")
                 adb.tap(*res["tap"]); tapped = True
+                played_stage, next_tries = lobby.get("stage"), 0
                 if phase != "entering":
                     phase_t = now
                 phase, last_tap_t = "entering", now
@@ -1037,7 +1086,7 @@ def run(cfg, adv_flag=False):
             st = lobby.get("stage")
             tries = info_tries.get(st, 0)
             info_done = (det.stage is None or not cfg.get("read_stage_info", True)
-                         or (st is None and lobby_t and now - lobby_t < 12)  # 讀過大廳但認不出關卡號碼：別一直等
+                         or (st is None and lobby_wait_t and now - lobby_wait_t >= LOBBY_SETTLE)  # 一直認不出關卡號碼：別一直等
                          or tries >= 99 or (tries >= 2 and now - info_tap_t > 8))
             if info_done and enter_tries >= 3:
                 print("[warn] 按了 3 次進入關門都沒開始戰鬥，不再自動進關")

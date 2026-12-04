@@ -13,7 +13,7 @@
 
 - Windows 10/11
   - 技能卡文字用 Windows 內建 OCR，需要安裝繁體中文（zh-TW）語言套件。
-  - Boss 特性與關卡資訊用 PaddleOCR，第一次讀取時會自動下載辨識模型（約 20 MB）。
+  - 技能卡標題、Boss 特性與關卡資訊用 RapidOCR，安裝時會自動下載辨識模型（約 20 MB）。
 - Python 3.12（3.10~3.13 也可以）。還沒裝的話：
 
   ```powershell

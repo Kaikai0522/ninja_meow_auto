@@ -34,6 +34,11 @@ LOBBY_BUFF = (525, 600, 420, 1080)  # (y0, y1, x0, x1)「水遁屬性忍術傷�
 LOBBY_TITLE = (745, 840, 480, 900)  # 「第 152 關門」
 LOBBY_LOADOUT = (1630, 1715, 440, 960)  # 配裝名稱下拉選單（10 套配裝＋角色設定，使用者自己取名，例如「閃電雲」）
 PORTRAIT = (1850, 2010, 640, 800)   # 主角頭像（MAIN）
+# 關門卡片右邊的「>」（切到下一關）：發光的藍色箭頭，有下一關才有（最新一關沒有）。下層/上層位置一樣。
+# 量自 shots/shot_053546.png（上層第 95 關 2 星，有 >）、shots/gpg/231219_5_lobby.png（第 142 關最新，沒有）
+NEXT_ARROW = (1340, 1160)
+NEXT_AREA = (1050, 1280, 1260, 1400)  # (y0, y1, x0, x1) 找藍色箭頭的範圍：有箭頭約 0.026、沒有 0.0
+NEXT_TH = 0.01
 INFO_HEADER = (500, 1250, 400, 1040)  # 找「出現妖魔」樣板的範圍（下層 y≈657、上層 y≈1044，見 info_layout）
 INFO_TITLE_AREA = (300, 600, 300, 1140)  # 「第 152 關門」：下層 y≈505、上層 y≈365
 MONSTER_X = [298, 511, 723, 937, 1150]  # 妖魔頭像框中心
@@ -81,7 +86,7 @@ def _crop(s, r):
 
 
 def _ocr(img, scale=None):
-    """關卡/大廳/妖魔名稱：用準的 PaddleOCR（ocr.read_accurate，沒裝時退回 Windows OCR）"""
+    """關卡/大廳/妖魔名稱：用準的 RapidOCR（ocr.read_accurate，沒裝時退回 Windows OCR）"""
     try:
         import ocr
         return "".join(ocr.read_accurate(img)).replace(" ", "").replace("祕", "秘")
@@ -364,6 +369,12 @@ class StageReader:
         _, mx, _, loc = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
         return (x0 + loc[0] + tw // 2, y0 + loc[1] + th // 2) if mx >= Q_TH else None
 
+    def find_next(self, s):
+        """大廳關門卡片右邊有沒有「>」（有下一關）：有就回傳點擊位置（寬 1440 座標），沒有回 None"""
+        hsv = cv2.cvtColor(_crop(s, NEXT_AREA), cv2.COLOR_BGR2HSV)
+        blue = (hsv[..., 0] >= 90) & (hsv[..., 0] <= 110) & (hsv[..., 1] >= 80) & (hsv[..., 2] >= 200)
+        return NEXT_ARROW if float(blue.mean()) >= NEXT_TH else None
+
     def read_lobby(self, s):
         buff = _ocr(_crop(s, LOBBY_BUFF))
         m = re.search(f"([{ELEMENTS}])遁屬性忍術傷害", buff)
@@ -409,7 +420,7 @@ class StageReader:
         return float(orange.mean()) >= 0.4 and float((box[..., 2] < 110).mean()) >= 0.6
 
     def detail_lines(self, s):
-        """說明框 OCR，回傳 [這一頁的每一行]。PaddleOCR 讀一次就夠；退回 Windows OCR 時同一頁用三種倍率
+        """說明框 OCR，回傳 [這一頁的每一行]。RapidOCR 讀一次就夠；退回 Windows OCR 時同一頁用三種倍率
         各讀一次（單字的「雷」有時只有某個倍率讀得到），parse_traits 會各自解析再聯集"""
         box = _crop(s, DETAIL_BOX)
         out = []

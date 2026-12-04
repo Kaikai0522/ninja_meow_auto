@@ -20,7 +20,7 @@
 ## 入口
 
 - `start.bat` 是唯一的啟動檔 → `ninja_auto/panel.py`（控制面板）。面板在背景跑主迴圈和模擬選卡，不開主控台視窗。
-- Python 環境是專案根目錄的 `.venv`：`start.bat` 找到 Python 後交給 `ninja_auto/launch.py`（只用標準函式庫），第一次執行（或 `requirements.txt` 跟 `.venv\requirements.txt` 不一樣時）建立/補裝，再用 `.venv` 的 `pythonw` 開面板。面板用 `sys.executable` 開子程式，所以子程式也跑在 `.venv`。**`start.bat` 只能寫 ASCII**：cmd 會把含中文的行切壞（`chcp 65001` 也一樣），中文訊息放 `launch.py` 或用 `type` 印 `no_python.txt`。`requirements.txt` 的 Paddle 三個套件固定在實測過的版本；opencv 下限只能到 4.10（PaddleX 要 4.10，寫 4.11 會裝不起來）。
+- Python 環境是專案根目錄的 `.venv`：`start.bat` 找到 Python 後交給 `ninja_auto/launch.py`（只用標準函式庫），第一次執行（或 `requirements.txt` 跟 `.venv\requirements.txt` 不一樣時）建立/補裝，再用 `.venv` 的 `pythonw` 開面板。面板用 `sys.executable` 開子程式，所以子程式也跑在 `.venv`。**`start.bat` 只能寫 ASCII**：cmd 會把含中文的行切壞（`chcp 65001` 也一樣），中文訊息放 `launch.py` 或用 `type` 印 `no_python.txt`。`requirements.txt` 的 `rapidocr`、`onnxruntime` 固定在實測過的版本。OpenCV 用 `opencv-python-headless`（RapidOCR 依賴它）；別裝 `opencv-contrib-python`，兩個都裝在 `cv2` 資料夾會互相蓋掉。`launch.py` 的 `OBSOLETE` 補裝時先移除舊套件（contrib、Paddle 三個），裝完 `ocr.warmup()` 先下載辨識模型。
 - 指令都在 `ninja_auto/` 裡執行，模組用相對 import：
   - `python auto_skill.py`：主迴圈。`--test 圖.png` 離線辨識、`--shot` 截圖到 `shots/`、`--stats` 統計、`--advance` 強制自動通關、`--levels` 讀忍術等級、`--loadouts` 讀配裝名稱。
   - `python picker.py`：模擬選卡網頁（127.0.0.1:8765）；測試用 `--no-browser --port 8766`。
@@ -60,7 +60,9 @@
 
 兩種引擎分工固定，別混用：
 
-- `read_lines` = Windows 內建 OCR（zh-Hant-TW，`winrt-*`，快）：**只用在技能卡**，產生顯示用標籤。卡片資料庫的標題/效果是它讀的，`judge`/`_same_text` 拿新讀的跟存的逐字比，換引擎標點寫法不同（「:」→「：」）會被當成新卡；點擊前可能要讀標題，PaddleOCR 一張卡 0.75 秒太慢。OCR 會漏字，不能當卡片身分。
-- `read_accurate` = PaddleOCR PP-OCRv5 mobile（準、慢）：Boss 特性、關卡資訊、大廳文字、忍術等級。Windows OCR 在遊戲字型上會漏單獨的字（「水/雷 屬性」→「水/屬性」）、▲▼ 讀成 A/v、9 讀不出（94000%→4000%）、「暈眩」漏「眩」。沒裝 PaddleOCR 時退回 Windows OCR。
+- `read_accurate` = RapidOCR（PP-OCRv5 mobile，ONNX Runtime）：**技能卡標題**、Boss 特性、關卡資訊、大廳文字、忍術等級、配裝名稱。卡片標題約 0.04 秒、Boss 說明框約 0.4 秒。沒裝或載入失敗時退回 Windows OCR。
+- `read_lines` = Windows 內建 OCR（zh-Hant-TW，`winrt-*`，約 0.01 秒）：**只讀技能卡的等級和效果文字**。資料庫存的效果文字是它讀的，`_same_text` 拿新讀的跟存的逐字比，換引擎寫法不同會被當成新卡。OCR 會漏字，不能當卡片身分。
+- **定案**（2026-12-05 選引擎）：34 張代表性卡片標題（24 張難的 + 10 張簡單的）限 2 核心比過：Windows OCR 全對 16 張；PaddleOCR v5 mobile 32 張、0.15 秒；**RapidOCR v5 mobile 33 張、0.08 秒**；v6 small 33 張、0.11 秒；v6 tiny 22 張；v5 server 34 張但 2.5 秒；OneOCR（剪取工具的引擎）32 張、0.05 秒，但 DLL 不能散佈、剪取工具改版就可能壞。Boss 說明、大廳、忍術等級、配裝名稱 63 張截圖的解析結果跟 PaddleOCR 完全一樣，總時間 94 → 21 秒。
+- RapidOCR 設定（`ocr._load_rapid`）：`Det.limit_type="max"` + `limit_side_len=640`（預設把短邊放大到 736，卡片標題一張 1.3 秒）；ONNX Runtime 限 2 執行緒、關掉空轉（`_no_spin`，不關的話限 2 執行緒實際吃 2.9 核心），加 `_rlock` 一次只讓一個執行緒讀（三張平行讀時才不會變 6 執行緒）。**預設會用滿全部核心**，會跟模擬器搶 CPU，別拿掉限制。模型第一次讀到字時才下載到 `.venv\Lib\site-packages\rapidocr\models`，載入不會印東西。
+- 簡體/日文字形統一換掉（`ocr._fix`）：祕→秘、壊→壞、撃→擊、手里劍→手裏劍、沖擊→衝擊；卡片標題結尾的「十」是「＋」（`cards.ocr_label` 換成「+」）。
 - `ocr.read_lines` 有加鎖，保留：三張卡平行 `lookup` 時共用的 `OcrEngine` 會回傳空字串，卡被當成新卡（曾因此產生 19 張重複卡）。
-- PaddleOCR 設定（`ocr._load_paddle`）：`enable_mkldnn=False`（paddlepaddle 3.3 在 Windows 開 oneDNN 會 NotImplementedError）；`text_det_limit_type="max"` + `side_len=640`（預設把短邊放大到 736，Boss 說明框 4 秒 → 2 秒，準確度一樣）。載入約 4 秒，會把下載/快取訊息印到 fd 1/2，所以載入時導到 nul（面板會把它們當紀錄），也因此別在背景執行緒預先載入。模型在 `%USERPROFILE%\.paddlex\official_models`。PaddleOCR 寫「祕」，統一換成「秘」。

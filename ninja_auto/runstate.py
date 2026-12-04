@@ -11,6 +11,7 @@
   3. 出卡：出現 X 的升級卡 = 已經有 X
 選了「獲得X」之後，原本空著、之後亮起來的那一格一定是 X → 存成技能欄樣板 skills/_bar/X_*.png，
 之後技能欄辨識會更準（欄上的圖示跟選卡畫面的大圖示長得不完全一樣，進化後也會換圖示）。
+開場技能的那幾格也一樣（知道開場技能後，前幾格第一名是開場技能之一就存）。
 
 紀錄：
   logs/decisions.jsonl  每次選卡一筆（選之前的狀態、三個選項、選了哪個、誰選的），只是紀錄（學選法改用模擬選卡 sim.py）
@@ -39,6 +40,7 @@ BAR_GRAY = 0.3      # 變灰比例低於這個 = 亮著（有技能、不在冷�
 BAR_VOTES = 3       # 同一格同一系列看到幾次才算數
 LEARN_WAIT = 30     # 選了「獲得X」後幾秒內要看到新的一格亮起來
 BAR_MAX_TPL = 4     # 每個系列最多存幾張技能欄樣板
+START_LEARN_MIN = 0.4  # 開場技能那格第一名至少這樣才存成樣板（太低可能是畫面被蓋住）
 
 
 def _append(path, obj):
@@ -72,6 +74,7 @@ class RunState:
         self.slot_lit = [False] * 5  # 這格看過亮著
         self.picks = []
         self.pending_learn = None    # (系列, 第幾格, 期限)
+        self.learn_start = None      # 還沒存技能欄樣板的開場技能（知道開場技能後才建）
         self.lit_streak = [0] * 5
         self.bar_frames = 0
         ns = self.next_stage
@@ -179,6 +182,7 @@ class RunState:
         if self.start is None:
             self._resolve_start()
         self._learn(slots, icons)
+        self._learn_start(slots, icons)
 
     def bar_families(self):
         out = []
@@ -226,6 +230,28 @@ class RunState:
         if self.on_learn:
             self.on_learn(cat, icons[idx])
         print(f"[state] 技能欄第 {idx + 1} 格是剛選的 {cat}（原本認成 {name} {sim:.2f}），存成技能欄樣板")
+
+    def _learn_start(self, slots, icons):
+        """開場技能的那幾格（技能欄最前面 len(start) 格）也存成技能欄樣板：選卡畫面的大圖示跟欄上的
+        不像（閃電雲在欄上只有 0.45~0.58），沒有欄樣板的話開場技能永遠過不了 BAR_SIM，每場都只能用以前的補。
+        某格第一名剛好是開場技能之一、而且分數不夠好，就存那格；每個系列一場存一張"""
+        if not self.start or icons is None:
+            return
+        if self.learn_start is None:
+            self.learn_start = set(self.start)
+        if not self.learn_start:
+            return
+        for i, (name, sim, _gray, _bright) in enumerate(slots[:len(self.start)]):
+            cat = self.category(name)
+            if cat not in self.learn_start or self.lit_streak[i] < 3 or sim < START_LEARN_MIN or i >= len(icons):
+                continue
+            self.learn_start.discard(cat)
+            if sim >= 0.75 or len(list(BAR_DIR.glob(f"{cat}_*.png"))) >= BAR_MAX_TPL:
+                continue  # 已經認得很好 / 樣板夠多了
+            BAR_DIR.mkdir(parents=True, exist_ok=True)
+            if self.on_learn:
+                self.on_learn(cat, icons[i])
+            print(f"[state] 技能欄第 {i + 1} 格是開場技能 {cat}（相似度 {sim:.2f}），存成技能欄樣板")
 
     # ---------- 選卡 ----------
     def node_of(self, card):

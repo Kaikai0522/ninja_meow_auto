@@ -27,7 +27,9 @@ TITLE_TH = 0.84          # 標題 IoU 門檻；低於這個再用 OCR 標題確�
 DESC_OCR_TH = 0.75       # 效果 IoU 差一點（0.75~0.80）時，OCR 的標題和效果文字都完全一樣也算同一張（1440 寬舊截圖 vs 1080 放大後的筆畫粗細不同，同卡曾只有 0.796）
 TITLE_OCR_TH = 0.80      # OCR 標題相似度門檻
 TITLE_NOOCR_TH = 0.80    # OCR 讀不出標題（例如「增幅沙暴範圍」）時，標題 IoU 至少要這樣（同卡 0.82~0.88，衝擊強化/爆炸強化 0.72）
-OCC_TH = 0.08            # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
+LEVEL_Y = (430, 520)     # 等級區（New 是黃字，1»2 是白字＋綠字）
+NEW_TH = 0.01            # 等級區黃色比例 ≥ 這個 = New（New 卡 ≥0.044，其他卡 0）
+OCC_TH = 0.08           # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
 
 _lock = threading.Lock()
 
@@ -41,11 +43,13 @@ def _imwrite(p, img):
 
 
 def _masks(card):
-    """白色文字筆畫的二值遮罩：(標題, 效果)"""
+    """白色文字筆畫的二值遮罩：(標題, 效果, 是不是「獲得X」的 New 卡)"""
     c = cv2.resize(card, (W, H), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV)
     m = ((hsv[..., 2] >= 170) & (hsv[..., 1] <= 70)).astype(np.uint8)
-    return m[TITLE_Y[0]:TITLE_Y[1]], m[DESC_Y[0]:DESC_Y[1]]
+    lv = hsv[LEVEL_Y[0]:LEVEL_Y[1]]
+    new = ((lv[..., 0] >= 20) & (lv[..., 0] <= 35) & (lv[..., 1] >= 150) & (lv[..., 2] >= 180)).mean() >= NEW_TH
+    return m[TITLE_Y[0]:TITLE_Y[1]], m[DESC_Y[0]:DESC_Y[1]], bool(new)
 
 
 def _iou(a, b, d=SHIFT):
@@ -85,9 +89,13 @@ def _same_text(a, b):
     return all(norm(a.get(k)) and norm(a.get(k)) == norm(b.get(k)) for k in ("title", "desc"))
 
 
-def judge(t, d, read, stored, loose=True):
+def judge(t, d, read, stored, loose=True, new=False):
     """標題 IoU t、效果 IoU d 算不算同一張卡。read() 回傳這張卡的 OCR {title, desc}（需要時才讀）
-    loose = 效果 IoU 差一點時看 OCR 文字（要多讀 OCR，點擊前不用，存新卡前才用）"""
+    loose = 效果 IoU 差一點時看 OCR 文字（要多讀 OCR，點擊前不用，存新卡前才用）
+    new = 兩張都是 New 卡：一個系列只有一張「獲得X」，標題 IoU 只有 0.84 上下、OCR 又常漏字
+    （「丨得影爪」「獲得禾」），只比筆畫會被拆成兩張"""
+    if new and d >= DESC_OCR_TH:
+        return True
     if d >= DESC_TH:
         return t >= TITLE_TH or _title_ok(read()["title"], stored.get("title"), t)
     return loose and d >= DESC_OCR_TH and _same_text(read(), stored)
@@ -105,14 +113,18 @@ def occluded(card):
 
 
 def ocr_label(card):
-    """讀出 標題 / 等級 / 效果 文字（失敗就回傳空字串）"""
+    """讀出 標題 / 等級 / 效果 文字（失敗就回傳空字串）。
+    標題用 RapidOCR（準，約 0.08 秒；Windows OCR 34 張代表性標題只全對 16 張，常漏字：「獲得暗影之爪」→「丨得影爪」）；
+    等級、效果仍用 Windows OCR：資料庫存的效果文字是它讀的，_same_text 要逐字一樣"""
     try:
         import ocr
     except Exception:
         return {"title": "", "level": "", "desc": ""}
     c = cv2.resize(card, (430, 985))
     try:
-        title = "".join(ocr.read_lines(c[0:110], 2))
+        title = "".join(ocr.read_accurate(c[0:110]))
+        if title.endswith("十"):  # 標題結尾的「＋」（苦無齊射＋）RapidOCR 讀成「十」
+            title = title[:-1] + "+"
         level = "".join(ocr.read_lines(c[430:520], 2)).replace("》", "»")
         desc = "".join(ocr.read_lines(c[520:985], 2))
     except Exception:
@@ -180,7 +192,7 @@ class CardDB:
         """masks 和 cid 是不是同一張卡（card_or_text 可給圖或已讀好的 {title, desc}）"""
         t, d = card_similarity(masks, self._mask(cid))
         read = (lambda: card_or_text) if isinstance(card_or_text, dict) else _cached(lambda: ocr_label(card_or_text))
-        return judge(t, d, read, self.data[cid]), t + d
+        return judge(t, d, read, self.data[cid], new=masks[2] and self._mask(cid)[2]), t + d
 
     def find(self, card, family, masks=None, loose=False, read=None):
         masks = masks or _masks(card)
@@ -189,8 +201,9 @@ class CardDB:
         for cid, e in self.data.items():
             if e["family"] != family:
                 continue
-            t, d = card_similarity(masks, self._mask(cid))
-            if d >= DESC_OCR_TH and t + d > best_v and judge(t, d, read, e, loose):
+            m = self._mask(cid)
+            t, d = card_similarity(masks, m)
+            if d >= DESC_OCR_TH and t + d > best_v and judge(t, d, read, e, loose, new=masks[2] and m[2]):
                 best, best_v = cid, t + d
         return best
 
@@ -303,8 +316,9 @@ class CardDB:
         for o, e in self.data.items():
             if o == cid or e["family"] != self.data[cid]["family"]:
                 continue
-            t, d = card_similarity(self._mask(cid), self._mask(o))
-            out.append((o, round((t + d) / 2, 3), judge(t, d, lambda: self.data[cid], e)))
+            ma, mb = self._mask(cid), self._mask(o)
+            t, d = card_similarity(ma, mb)
+            out.append((o, round((t + d) / 2, 3), judge(t, d, lambda: self.data[cid], e, new=ma[2] and mb[2])))
         return sorted(out, key=lambda x: -x[1])[:n]
 
     def refresh_families(self, identify, lib, threshold):

@@ -4,8 +4,8 @@
 
 畫面是 4 欄的卷軸格子，每格上面是技能圖示、下面是黑底白字「Lv.19」。會捲動，所以每一欄由上往下找
 黑底標籤，標籤上方固定距離就是圖示（auto_skill.identify 認系列）。
-等級用 PaddleOCR（ocr.read_accurate）讀：這個字型的「9」「7」Windows OCR 讀不出來（Lv.19 → Lv.1），
-以前用 templates/digits/ 的數字樣板，缺 3、6 就讀不到；2026-12-04 改成 PaddleOCR，一格約 0.25 秒全部讀對。
+等級用 RapidOCR（ocr.read_accurate）讀：這個字型的「9」「7」Windows OCR 讀不出來（Lv.19 → Lv.1），
+以前用 templates/digits/ 的數字樣板，缺 3、6 就讀不到；2026-12-04 改成 PaddleOCR 全部讀對，2026-12-05 換成 RapidOCR（同一個 PP-OCRv5 模型）。
 讀不出來的標籤存到 logs/digits_unknown/，並回報讀不到。
 
 座標以寬 1440 為基準（2026-12-03 Google Play 版 shots/shot_041752.png 量的）。
