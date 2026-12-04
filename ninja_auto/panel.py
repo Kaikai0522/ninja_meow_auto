@@ -234,6 +234,8 @@ class Panel(tk.Tk):
         except Exception:
             pass
         super().__init__()
+        # 量視窗大小時會把每頁輪流顯示一次（_fit_screen），量完前先透明，免得看到分頁一頁頁閃過
+        self.attributes("-alpha", 0.0)
         global SCALE
         SCALE = self.winfo_fpixels("1i") / 96
         self.title("忍者喵喵 自動選技能")
@@ -264,14 +266,14 @@ class Panel(tk.Tk):
     def _layout(self):
         """左邊導覽列（開始/停止 + 各頁 + 模擬選卡），右邊是目前那一頁"""
         g = d(GAP)
-        rail = tk.Frame(self, bg=C["rail"], padx=d(14), pady=d(18))
+        self.rail = rail = tk.Frame(self, bg=C["rail"], padx=d(14), pady=d(18))
         rail.pack(side="left", fill="y")
         tk.Label(rail, text="忍者喵喵", bg=C["rail"], fg=C["text"], font=(UI, 15, "bold")).pack(anchor="w", padx=d(6))
         tk.Label(rail, text="自動選技能", bg=C["rail"], fg=C["hint"], font=(UI, 9)).pack(anchor="w", padx=d(6))
         self.run_btn = Btn(rail, "▶  開始", "go", self._toggle_run, font=(UI, 12, "bold"), padx=22, pady=12,
                            r=16, width=150)
         self.run_btn.pack(anchor="w", pady=(d(20), d(22)))
-        main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
+        self.main = main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
         main.pack(side="left", fill="both", expand=True)
         self.page, self.nav = {}, {}
         for name in ("狀態", "設定", "選技能", "配裝", "Boss", "進階設定"):
@@ -353,13 +355,15 @@ class Panel(tk.Tk):
         self.page[name].pack(fill="both", expand=True)
 
     def _fit_screen(self):
-        """視窗大小取三頁裡最大的；高度不超過螢幕工作區（扣掉工作列），放在正中間"""
-        w = h = 0
-        for name in self.page:
-            self.show_page(name)
-            self.update_idletasks()
-            w, h = max(w, self.winfo_reqwidth()), max(h, self.winfo_reqheight())
-        self.show_page("狀態")
+        """視窗大小取每頁裡最大的；高度不超過螢幕工作區（扣掉工作列），放在正中間
+
+        只排版一次：沒顯示的頁面也會算出自己要多大，不用每頁輪流顯示再量（那樣要多花 1.5 秒）"""
+        self.update_idletasks()
+        cur = self.page["狀態"]
+        pw = max(p.winfo_reqwidth() for p in self.page.values())
+        ph = max(p.winfo_reqheight() for p in self.page.values())
+        w = self.winfo_reqwidth() - cur.winfo_reqwidth() + pw
+        h = max(self.rail.winfo_reqheight(), self.main.winfo_reqheight() - cur.winfo_reqheight() + ph)
         x0, y0, x1, y1 = 0, 0, self.winfo_screenwidth(), self.winfo_screenheight()
         try:
             import ctypes
@@ -372,6 +376,9 @@ class Panel(tk.Tk):
         h = min(h, y1 - y0 - d(48))  # 扣掉標題列
         self.geometry(f"{w}x{h}+{x0 + max(0, (x1 - x0 - w) // 2)}+{y0 + max(0, (y1 - y0 - h - d(32)) // 2)}")
         self.minsize(min(w, d(900)), min(h, d(560)))
+        self.update_idletasks()  # 先畫好「狀態」頁、移到正中間，再顯示
+        self.attributes("-alpha", 1.0)
+        self.after(300, self._refresh_bosses)  # 面板出現後再建 Boss 卡片，第一次點 Boss 頁才不會卡
 
     # ---------- 區塊 ----------
     def _section(self, parent, title, rows):
@@ -895,8 +902,8 @@ class Panel(tk.Tk):
         wheel = lambda e: cv.yview_scroll(int(-e.delta / 120), "units")
         cv.bind("<Enter>", lambda e: cv.bind_all("<MouseWheel>", wheel))
         cv.bind("<Leave>", lambda e: cv.unbind_all("<MouseWheel>"))
-        self.boss_imgs, self._boss_mt = [], None
-        self._refresh_bosses()
+        # 卡片等第一次打開 Boss 頁（show_page）才建，啟動快 0.2 秒；清單在固定高度的捲動區裡，不影響視窗大小
+        self.boss_imgs, self._boss_mt = [], False  # False ≠ 檔案不存在時的 None，第一次一定會畫
 
     def _refresh_bosses(self, force=False):
         try:
