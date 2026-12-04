@@ -1,44 +1,55 @@
 # 忍者喵喵 自動選技能
 
-手機遊戲「忍者喵喵」的戰鬥輔助工具，跑在雷電模擬器（LDPlayer）上。程式透過 ADB 截圖，用 OpenCV 認出畫面，再模擬點擊：
+手機遊戲「忍者喵喵」的戰鬥輔助工具，支援雷電模擬器（LDPlayer，透過 ADB）和 Google Play 遊戲電腦版。程式截圖後用 OpenCV 認出畫面，再模擬點擊：
 
-- **自動選技能卡**：遇到 3 選 1 技能卡時，依照你自己排出來的卡片偏好分數選卡。
-- **Boss 轉盤**：自動按跳過或確認。
-- **角色技能**：指定技能欄裡的某一格（例如射程短的技能），那格開始出手時就放角色技能。
-- **自動通關**（選用）：拿到 3 星就自動進入下一關，沒有 3 星就通知你並停下來。
-
-卡片偏好是在本機網頁選擇器裡回答「N 選 1」問題，再用 Plackett-Luce 模型算出每張卡的分數。
+- **自動選技能卡**：遇到 3 選 1 技能卡時，看這場的開場技能（角色）、已學的技能、技能樹和這關 Boss 的特性打分選卡。
+- **學你的選法**：在本機網頁「模擬選卡」模擬一場場戰鬥讓你選，程式會學你的選法（學到的比預設準才套用）。
+- **Boss 資訊**：進關前打開關卡「?」讀妖魔的免疫、吸收、弱點；目前配裝的技能會被 Boss 吸收時，自動換成合適的配裝。
+- **Boss 轉盤**：自動按跳過。
+- **角色大招**：指定技能欄裡的某一格（例如射程短的技能），那格開始出手時就放大招。
+- **自動通關**（選用）：拿到 3 星就自動進入下一關，沒有 3 星就通知你並停止。
 
 ## 需求
 
-- Windows 10/11（技能卡文字用 Windows 內建 OCR，需要安裝繁體中文 zh-TW 語言套件；Boss 特性與關卡資訊用 PaddleOCR，第一次執行會自動下載辨識模型，約 20 MB）
-- Python 3.12
-- 雷電模擬器 14，解析度設成 1080×1920 或 1440×2560（直向）
+- Windows 10/11
+  - 技能卡文字用 Windows 內建 OCR，需要安裝繁體中文（zh-TW）語言套件。
+  - Boss 特性與關卡資訊用 PaddleOCR，第一次讀取時會自動下載辨識模型（約 20 MB）。
+- Python 3.12（3.10~3.13 也可以）。還沒裝的話：
 
-## 安裝
+  ```powershell
+  winget install Python.Python.3.12
+  ```
 
-```powershell
-pip install -r requirements.txt
-```
+- 雷電模擬器 14（解析度 1080×1920 或 1440×2560，直向），或 Google Play 遊戲電腦版。
 
-第一次執行 `start.bat` 時，會從 `ninja_auto/config.example.json` 複製一份 `config.json`。如果雷電模擬器沒有裝在預設位置，請修改 `config.json` 裡的 `adb` 路徑。
+## 安裝與啟動
+
+雙擊 **`start.bat`** 就好，不用自己裝套件：
+
+1. 第一次執行會在專案資料夾建立 Python 虛擬環境 `.venv`，並安裝 `requirements.txt` 的套件（約 1 GB，需要幾分鐘，會開一個視窗顯示進度）。套件只裝在 `.venv` 裡，不會動到電腦上其他的 Python。
+2. 從 `ninja_auto/config.example.json` 複製一份 `config.json`。雷電模擬器沒裝在預設位置的話，改 `config.json` 裡的 `adb` 路徑。
+3. 打開控制面板。之後再執行只會直接開面板；`requirements.txt` 有更新時會自動補裝。
+
+想重新安裝：刪掉 `.venv` 資料夾，再執行 `start.bat`。安裝失敗時視窗會停住顯示錯誤，修好（例如網路恢復）後重新執行 `start.bat` 會接著裝。
 
 ## 使用
 
-1. 開啟雷電模擬器和遊戲。
-2. 執行 **`start.bat`**，打開控制面板。
-3. 在控制面板設定要開啟的功能，再按按鈕啟動「自動選技能」或「選擇器」。
+1. 開啟雷電模擬器（或 Google Play 遊戲）和遊戲。
+2. 執行 `start.bat` 打開控制面板，在「設定」頁選遊戲在哪裡玩、要開哪些功能。
+3. 按「開始」。
 
 在控制面板改的設定會馬上存進 `config.json`，執行中的程式也會自動套用。
 
-### 指令列（在 `ninja_auto/` 裡執行）
+### 指令列
+
+在 `ninja_auto/` 裡用虛擬環境的 Python 執行：
 
 ```powershell
-python auto_skill.py              # 主迴圈
-python auto_skill.py --shot       # 抓一張模擬器畫面到 shots/
-python auto_skill.py --test 圖.png # 離線辨識一張截圖
-python auto_skill.py --stats      # 選卡統計
-python picker.py                  # 卡片偏好選擇器（http://127.0.0.1:8765）
+..\.venv\Scripts\python.exe auto_skill.py              # 主迴圈
+..\.venv\Scripts\python.exe auto_skill.py --shot       # 抓一張遊戲畫面到 shots/
+..\.venv\Scripts\python.exe auto_skill.py --test 圖.png # 離線辨識一張截圖
+..\.venv\Scripts\python.exe auto_skill.py --stats      # 選卡統計
+..\.venv\Scripts\python.exe picker.py                  # 模擬選卡網頁（http://127.0.0.1:8765）
 ```
 
 ## 資料夾
@@ -49,9 +60,10 @@ python picker.py                  # 卡片偏好選擇器（http://127.0.0.1:876
 | `ninja_auto/templates/` | 畫面元素樣板（暫停鈕、重新抽出、轉盤中心等） |
 | `ninja_auto/skills/` | 技能系列圖示，檔名就是系列名稱 |
 | `ninja_auto/cards/` | 卡片資料庫（`index.json` + 卡片截圖），執行時會持續新增 |
-| `ninja_auto/logs/` | 選卡紀錄、偏好回答、除錯截圖（不納入版控） |
+| `ninja_auto/logs/` | 選卡紀錄、模擬選卡的回答、除錯截圖（不納入版控） |
+| `.venv/` | `start.bat` 建立的 Python 虛擬環境（不納入版控） |
 
-開發細節、辨識門檻和已知陷阱請看 [AGENTS.md](AGENTS.md)。
+開發說明請看 [AGENTS.md](AGENTS.md) 和 [docs/dev/](docs/dev/)；遊戲規則與 UI 操作整理在 [docs/game_guide.md](docs/game_guide.md)。
 
 ## 免責聲明
 

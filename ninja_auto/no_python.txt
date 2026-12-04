@@ -1,0 +1,7 @@
+
+找不到 Python 3.10~3.13。請先安裝 Python 3.12，再重新執行 start.bat：
+
+    winget install Python.Python.3.12
+
+或到 https://www.python.org/downloads/ 下載安裝。
+

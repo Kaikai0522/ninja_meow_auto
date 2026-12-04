@@ -1,5 +1,6 @@
 numpy>=2.0
-opencv-contrib-python>=4.11
+# PaddleX 需要 opencv 4.10，下限別調高到 4.11（會裝不起來）
+opencv-contrib-python>=4.10
 winrt-runtime
 winrt-Windows.Foundation
 winrt-Windows.Foundation.Collections
@@ -7,6 +8,8 @@ winrt-Windows.Globalization
 winrt-Windows.Graphics.Imaging
 winrt-Windows.Media.Ocr
 winrt-Windows.Storage.Streams
-# 讀 Boss 特性、關卡資訊用（比 Windows OCR 準很多；沒裝會退回 Windows OCR）。會把 opencv 降到 4.10、numpy 降到 2.3
-paddlepaddle>=3.3
-paddleocr>=3.7
+# 讀 Boss 特性、關卡資訊用（比 Windows OCR 準很多；沒裝會退回 Windows OCR）。
+# 固定成實測過的版本：PaddleOCR 改版常改參數或預設值（ocr._load_paddle 依賴這些設定）
+paddlepaddle==3.3.1
+paddleocr==3.7.0
+paddlex==3.7.2

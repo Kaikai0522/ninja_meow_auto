@@ -24,3 +24,6 @@ ninja_auto/data/*.tmp
 Thumbs.db
 desktop.ini
 .claude/settings.local.json
+
+# Python 虛擬環境（start.bat 自動建立）
+.venv/
