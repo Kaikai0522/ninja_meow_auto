@@ -227,6 +227,10 @@ class Handler(BaseHTTPRequestHandler):
             mid = path[len("/monster/"):].removesuffix(".png")
             if mid.startswith("m") and mid[1:].isdigit():
                 got = _file(ROOT / "monsters" / f"{mid}.png", "image/png")
+        elif path.startswith("/char/"):
+            pid = path[len("/char/"):].removesuffix(".png")
+            if pid.startswith("p") and pid[1:].isdigit():
+                got = _file(ROOT / "characters" / f"{pid}.png", "image/png")
         if got:
             return self._send(200, *got)
         return self._send(404, b"", "text/plain")

@@ -28,6 +28,7 @@ SIM_LOG = LOGS / "sim.jsonl"          # 每一題一筆
 SESSION = LOGS / "sim_session.json"   # 目前這場（關掉網頁再開可以接著選）
 REPORT = LOGS / "sim_model.json"      # 上次學習的結果
 MONSTERS = ROOT / "monsters" / "index.json"
+CHARACTERS = ROOT / "characters" / "index.json"
 CARD_INDEX = ROOT / "cards" / "index.json"
 
 RUN_PICKS = 18      # 一場選幾次（實戰一場約 15~20 次）
@@ -155,10 +156,19 @@ class Session:
             name = names[i - 1] if 0 < i <= len(names) and names[i - 1] else ""
             own, sub = brainmod.own_sub(self.cfg, slot=i)
             out.append({"slot": i, "name": name if name and name != str(i) else "", "own": own, "sub": sub,
+                        "char": self.char_view(loadouts.char_of(slot=i, cfg=self.cfg, names=names),
+                                               self._ult_for({"slot": i, "name": name})),
                         "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c),
                                     "own": None if own is None else c in own, "sub": c in sub}
                                    for c in fams[:self.cap()]]})
         return out
+
+    def char_view(self, cid, ult=None):
+        """角色（大廳主角頭像編號）給網頁顯示：頭像 + 名字（面板沒取名就用大招當稱呼）"""
+        if not cid:
+            return None
+        name = ((_read_json(CHARACTERS, {}).get(cid) or {}).get("name") or "").strip()
+        return {"id": cid, "name": name, "ult": ult or ""}
 
     def _boss_note(self, cat):
         """這個技能對這場的 Boss：吸收 / 打不到 / 免疫（給選配裝時看）"""
@@ -360,7 +370,8 @@ class Session:
         offer = [self.card_view(n, stage) for n in self.offer]
         return {"run": {"id": self.run["id"], "no": self.run.get("no", 1), "pick": len(self.run["picks"]) + 1,
                         "total": RUN_PICKS, "done": self.run.get("done", False),
-                        "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout")},
+                        "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout"),
+                        "char": self.char_view(self.run.get("char"), self.run.get("ult"))},
                 "loadouts": self.loadout_options(),
                 "start": [{"name": c, "icon": icon_of(c), "own": self._own(c), "sub": c in (self.run.get("sub") or [])}
                           for c in self.run["start"]],

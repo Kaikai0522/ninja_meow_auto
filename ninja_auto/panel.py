@@ -651,7 +651,7 @@ class Panel(tk.Tk):
         self.slot_rows.pack(fill="x")
         self.slot_note = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w")
         self.slot_note.pack(fill="x", pady=(d(6), 0))
-        self._refresh_loadouts()
+        # 列表等切到這頁才畫（show_page 會呼叫 _refresh_loadouts）：角色頭像要載入 loadouts，放啟動時會慢 0.2 秒
 
     def _loadout_guess(self):
         """沒填的那幾組，程式自己推得出的技能：名稱 → 打過的場次開場技能"""
@@ -691,6 +691,9 @@ class Panel(tk.Tk):
         cats = self._categories()
         auto = cfg.get("loadout_auto")
         allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
+        chars = self._slot_chars(cfg)
+        self.char_imgs = []
+        av = d(32)
         bg = C["card"]
         for i in range(1, SLOTS + 1):
             name = names[i - 1] if i <= len(names) else ""
@@ -704,6 +707,13 @@ class Panel(tk.Tk):
                            insertbackground=C["text"], highlightthickness=d(1), highlightcolor=C["ring"],
                            highlightbackground=C["muted"])
             ent.pack(side="left", ipady=d(3))
+            # 這組的角色（用這組打過的場次的大廳主角頭像；沒打過就看技能一樣的另一組）
+            hold = tk.Frame(row, bg=bg, width=av, height=av)
+            hold.pack_propagate(False)
+            hold.pack(side="left", padx=(d(6), 0))
+            img = self._char_img(chars.get(i))
+            if img:
+                tk.Label(hold, image=img, bg=bg, bd=0).pack(expand=True)
             for ev in ("<FocusOut>", "<Return>"):
                 ent.bind(ev, lambda e, n=i, var=v, old=name: self._save_slot_name(n, var.get(), old))
             sk = manual.get(str(i)) or []
@@ -729,6 +739,33 @@ class Panel(tk.Tk):
             ab.pack(side="right", padx=(0, d(4)))
             tk.Label(row, text=txt, bg=bg, fg=fg, anchor="w", justify="left").pack(side="left", fill="x", expand=True,
                                                                               padx=(d(6), d(6)))
+
+    @staticmethod
+    def _slot_chars(cfg):
+        """第幾組 → 角色頭像編號（pXXXX；不知道的組不放）"""
+        try:
+            import loadouts  # 用到才載入（會連帶載入 numpy）
+            names, hist = loadouts.load_names(), loadouts.char_history()
+            out = {}
+            for i in range(1, SLOTS + 1):
+                c = loadouts.char_of(slot=i, cfg=cfg, names=names, hist=hist)
+                if c:
+                    out[i] = c
+            return out
+        except Exception:
+            return {}
+
+    def _char_img(self, cid):
+        """角色頭像（160px）縮成約 32px"""
+        if not cid:
+            return None
+        try:
+            img = tk.PhotoImage(file=str(ROOT / "characters" / f"{cid}.png"))
+            img = img.subsample(max(1, round(img.width() / d(32))))
+            self.char_imgs.append(img)
+            return img
+        except tk.TclError:
+            return None
 
     def _flip_auto(self, slot):
         """第 slot 組可不可以被自動換過去（config.json 的 loadout_auto，沒設定 = 全部可以）"""

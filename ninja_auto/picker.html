@@ -45,6 +45,9 @@
   .page.on { display: flex; }
   .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .head h1 { font-size: 22px; margin: 0; font-weight: 700; }
+  .who { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--card); font-size: 14px; }
+  .who img, .lo .hd img.av { width: 32px; height: 32px; border-radius: 50%; background: var(--muted); object-fit: cover; flex: none; }
+  .who small { color: var(--dim); }
   .head .acts { margin-left: auto; display: flex; gap: 8px; }
   .prog { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; margin: 8px 0 0; }
   .prog i { display: block; height: 100%; background: var(--primary); border-radius: 3px; transition: width .3s var(--ease); }
@@ -251,6 +254,7 @@
     <section class="page on" id="page-play">
       <div class="head">
         <h1 id="title">模擬戰鬥</h1>
+        <div class="who" id="who" hidden></div>
         <div class="acts">
           <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>上一題重選</button>
           <button class="btn" id="newrun"><svg class="i"><use href="#i-next"/></svg>換一場</button>
@@ -390,12 +394,17 @@ $("gOk").onclick = hideGuide;
 $("guide").onclick = e => { if (e.target === $("guide")) hideGuide(); };
 
 /* ---------- 模擬戰鬥 ---------- */
+// 角色沒取名字（控制面板沒填）就用大招稱呼，再不知道就用頭像編號
+const charName = c => c.name || (c.ult ? `（大招 ${c.ult}）` : c.id);
 const HOWTO = $("howto").innerHTML;
 function render(v) {
   V = v;
   const s = v.sim, r = s.run;
   const lo = r.loadout ? `・第 ${r.loadout.slot} 組${r.loadout.name ? "「" + r.loadout.name + "」" : ""}` : "";
   $("title").textContent = r.choosing ? `第 ${r.no} 場・先選配裝` : r.done ? `第 ${r.no} 場・選完了${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
+  const ch = r.char;
+  $("who").hidden = r.choosing || !ch;
+  $("who").innerHTML = ch ? `<img src="/char/${ch.id}.png" alt="" onerror="this.style.visibility='hidden'">角色 ${esc(charName(ch))}<small>${ch.name && ch.ult ? "大招 " + esc(ch.ult) : ""}</small>` : "";
   $("prog").style.width = `${r.choosing ? 0 : Math.min(100, (r.done ? r.total : r.pick - 1) / r.total * 100)}%`;
   $("newrun").hidden = r.choosing;
   $("undo").disabled = !s.can_undo;
@@ -442,7 +451,8 @@ function render(v) {
     $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
       <p>這些是你在控制面板「配裝」頁設定好技能的組，選的那組技能就是這場的開場技能。「角色」＝角色自帶的（「角色副」＝比較弱的副技能），其他是石頭給的。紅字＝這關 Boss 會吸收。</p>
       <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
-        <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}</div>
+        <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}${
+          o.char ? `<img class="av" src="/char/${o.char.id}.png" alt="" title="角色 ${esc(charName(o.char))}" onerror="this.style.visibility='hidden'" style="margin-left:auto">` : ""}</div>
         <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
           k.own === true ? `<span class="chip info">${k.sub ? "角色副" : "角色"}</span>` : ""}${
           k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "打不到Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
