@@ -112,6 +112,16 @@ def occluded(card):
     return n > 1 and st[1:, cv2.CC_STAT_AREA].max() / m.size >= OCC_TH
 
 
+def ocr_title(card):
+    """只讀標題（RapidOCR）；card 是整張卡片截圖"""
+    import ocr
+    c = cv2.resize(card, (430, 985))
+    title = "".join(ocr.read_accurate(c[0:110]))
+    if title.endswith("十"):  # 標題結尾的「＋」（苦無齊射＋）RapidOCR 讀成「十」
+        title = title[:-1] + "+"
+    return title
+
+
 def ocr_label(card):
     """讀出 標題 / 等級 / 效果 文字（失敗就回傳空字串）。
     標題用 RapidOCR（準，約 0.08 秒；Windows OCR 34 張代表性標題只全對 16 張，常漏字：「獲得暗影之爪」→「丨得影爪」）；
@@ -122,9 +132,7 @@ def ocr_label(card):
         return {"title": "", "level": "", "desc": ""}
     c = cv2.resize(card, (430, 985))
     try:
-        title = "".join(ocr.read_accurate(c[0:110]))
-        if title.endswith("十"):  # 標題結尾的「＋」（苦無齊射＋）RapidOCR 讀成「十」
-            title = title[:-1] + "+"
+        title = ocr_title(c)
         level = "".join(ocr.read_lines(c[430:520], 2)).replace("》", "»")
         desc = "".join(ocr.read_lines(c[520:985], 2))
     except Exception:

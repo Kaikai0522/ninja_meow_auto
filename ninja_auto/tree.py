@@ -32,6 +32,7 @@ SITE = "https://catshino.org"
 
 # 我們的系列名（skills/*.png 檔名）→ 網站的系列名
 ALIAS = {"冰霜監獄": "冰雪監獄"}
+ICON_NAME = {v: k for k, v in ALIAS.items()}  # 網站的系列名 → 圖示檔名
 # 系列的遁術屬性（網站技能列表）
 ELEMENT = {"苦無": "秘", "火球": "火", "冰矛": "水", "雷電": "雷", "木頭": "土", "太陽光線": "秘", "月光線": "秘",
            "冰雪監獄": "水", "連鎖閃電": "雷", "隕石": "土", "颶風": "風", "閃電網": "雷", "沙暴": "土", "龍捲風": "風",
@@ -98,6 +99,11 @@ def update():
 def _base(name):
     """去掉結尾括號說明（網站同一個技能在兩棵樹時會寫成「名稱(xx)」）"""
     return re.sub(r"[（(][^)）]*[)）]$", "", name).strip()
+
+
+def is_big(n):
+    """合成／進化類的大卡"""
+    return ("合併前置" in n.notes or "變更為" in n.desc or "獨立忍法" in n.desc) and not n.root
 
 
 class Node:
@@ -170,6 +176,24 @@ class Tree:
     def category_of(self, family):
         c = ALIAS.get(family, family)
         return c if c in self.categories else None
+
+    def family_by_title(self, title):
+        """圖示認不出來時，用卡片標題找系列（= skills/ 圖示檔名）；找不到回傳 None。
+        卡面圖示不是所屬系列圖示的不算，免得把別的圖存成這個系列的參考圖：
+        合成／進化卡（雙颶風、風暴奇點、陽電磁砲）、跨系列卡（秘遁術增幅-丙、雷遁術增幅 有自己的圖示），
+        以及好幾個系列都有的同名卡（衝擊強化：火球和沙暴都有）"""
+        t = _norm(title)
+        m = re.match(r"^獲?得(.+)", t)
+        if m:  # 「獲得X」：X 本身就是系列
+            cats = {_norm(c): c for c in self.categories}
+            cats.update({_norm(a): c for a, c in ALIAS.items()})
+            cat = cats.get(m.group(1))
+        else:
+            nid, _ = self.match_card("", title) if t else (None, 0.0)
+            n = self.nodes.get(nid)
+            same = {self.nodes[x].category for x in self.same_name.get(_base(n.name), [])} if n else set()
+            cat = n.category if n is not None and not is_big(n) and not n.cross and len(same) <= 1 else None
+        return ICON_NAME.get(cat, cat) if cat else None
 
     # ---------- 卡片 → 節點 ----------
     def match_card(self, family, title, desc="", level=""):

@@ -11,7 +11,8 @@ config.json 的 "auto_pick": false → 不幫你點技能卡（你自己選）�
 
 技能辨識靠 skills/ 資料夾裡的圖示：
     skills/閃電雲.png  → 技能名稱就是檔名（可放多張: 閃電雲_2.png，底線後面會被忽略）
-    沒見過的圖示會自動存到 skills/_unknown/，把它改名成技能名稱再移到 skills/ 即可。
+    圖示認不出來時先用卡片標題對技能樹找系列，找到就自動存成那個系列的參考圖；
+    還是找不到的存到 skills/_unknown/，把它改名成系列名稱再移到 skills/ 即可。
 優先順序寫在 config.json 的 "priority"。
 """
 import argparse
@@ -375,6 +376,38 @@ def save_unknown(icon, card=None):
     if card is not None:
         imwrite(UNKNOWN_DIR / "cards" / p.name, card)
     return p
+
+
+_TITLE_TREE = []
+
+
+def family_by_title(c, det, tree=None):
+    """圖示認不出來時用卡片標題對技能樹找系列（tree.family_by_title）。找到就把這張圖示存成
+    skills/系列_N.png、加進圖示庫，下次直接認得（例：電腦版截的月光線圖示大小不同，相似度 0.598 差一點沒到門檻）。
+    回傳 (系列名 或 None, 圖示檔路徑)"""
+    try:
+        if tree is None:  # 關掉「追蹤這場狀態」時沒有現成的技能樹
+            if not _TITLE_TREE:
+                import tree as treemod
+                _TITLE_TREE.append(treemod.load())
+            tree = _TITLE_TREE[0]
+        if tree is None:
+            return None, None
+        import cards as cardsmod
+        fam = tree.family_by_title(cardsmod.ocr_title(c["card"]))
+    except Exception as e:
+        print(f"[warn] 用卡片標題找系列失敗: {e}")
+        return None, None
+    if not fam:
+        return None, None
+    p, k = SKILL_DIR / f"{fam}.png", 2
+    while p.exists():
+        p, k = SKILL_DIR / f"{fam}_{k}.png", k + 1
+    imwrite(p, c["icon"])
+    ref = (fam, norm_icon(c["icon"]))
+    det.lib.append(ref)
+    det.bar_lib.append(ref)
+    return fam, p
 
 
 LOG = ROOT / "logs" / "picks.csv"
@@ -1125,12 +1158,18 @@ def run(cfg, adv_flag=False):
             if confirm_more and any(c["name"] == "?" for c in cards):
                 time.sleep(cfg.get("interval", 0.05))
                 continue
-            names = [f"{c['name']}({c['score']:.2f})" for c in cards]
             for c in cards:
                 if c["name"] == "?":
+                    fam, p = family_by_title(c, det, rs.tree if rs is not None else None)
+                    if fam:
+                        c["name"] = fam
+                        print(f"[new ] 圖示沒認出來（{c['score']:.2f}），卡片標題是 {fam} 系列，"
+                              f"圖示存成參考圖 {p.relative_to(ROOT)}")
+                        continue
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
                     print(f"[new ] 發現沒見過的技能圖示，已存到 {p.relative_to(ROOT)}")
+            names = [f"{c['name']}({c['score']:.2f})" for c in cards]
             # 點擊前只「查」卡片 id（三張平行查、不寫檔）；存檔、新增卡片、OCR 都等點完再做
             found = [None] * len(cards)
             if det.db is not None:

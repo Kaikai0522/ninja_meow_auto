@@ -115,9 +115,7 @@ def boss_block(t, el, cat):
     return IMMUNE if el in t.get("immune_el", []) or cat in t.get("immune_skill", []) else 0.0
 
 
-def is_big(n):
-    """合成／進化類的大卡"""
-    return ("合併前置" in n.notes or "變更為" in n.desc or "獨立忍法" in n.desc) and not n.root
+is_big = treemod.is_big  # 合成／進化類的大卡
 
 
 def own_sub(cfg, slot=None, start=None):

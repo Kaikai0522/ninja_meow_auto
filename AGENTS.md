@@ -42,7 +42,7 @@
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
-| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；`skills/_unknown/` 沒見過的；`skills/_bar/` 技能欄樣板 |
+| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；`skills/_unknown/` 標題也對不到技能樹的未知圖示；`skills/_bar/` 技能欄樣板 |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |
 | `logs/picks.csv` | 每次選卡紀錄 |
 
