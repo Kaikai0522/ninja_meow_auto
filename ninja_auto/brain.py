@@ -285,6 +285,10 @@ class Brain:
     def weights(self, start=None, stage=None):
         w = dict(DEFAULT_W)
         w.update(self.cfg.get("brain_weights") or {})
+        # 這個角色自己的權重修正量（brain_taste.char[角色].w）：同一個特徵在不同角色身上可以不一樣重
+        for k, v in (self._char((stage or {}).get("char")).get("w") or {}).items():
+            if k in w:
+                w[k] += v
         w["pref"] = 1.0  # 偏好的大小已經學在 brain_taste 裡
         return clamp_start(w)
 
@@ -326,6 +330,8 @@ FIT = [k for k in NAMES if k != "pref"]  # pref 不學權重：直接學每個�
 LAM_W, LAM_FAM, LAM_NODE = 2.0, 1.0, 2.0  # L2：權重拉回預設、偏好拉回 0（卡比系列拉得更緊，要更多資料才會動）
 # 角色自己的偏好拉得比共用的鬆：同一個角色的選法大部分記在角色自己身上，換角色時帶過去的少
 LAM_CFAM, LAM_CNODE = 0.5, 1.0
+# 角色自己的特徵權重修正量 w[角色] = w + Δw[角色]，Δw 拉回 0：資料少的角色就用共用的權重
+LAM_CW = 2.0
 
 
 def load_answers(path):
@@ -371,6 +377,7 @@ def _design(brain, rows, levels, chars=None):
     ni = np.zeros((len(rows), k), int)
     cc = np.full((len(rows), k), len(cl) * (nc + 1))
     cn = np.full((len(rows), k), len(cl) * nn)
+    wc = np.array([cidx[c] if c else len(cl) for c in chars], int)  # 這題用哪個角色的權重修正量（最後一格 = 不知道角色）
     y = np.zeros(len(rows), int)
     for a, r in enumerate(rows):
         st = r["state"]
@@ -411,28 +418,37 @@ def _design(brain, rows, levels, chars=None):
                     cn[a, b] = j * nn + nodes[nid]
         y[a] = r["chosen"]
     ok = M[np.arange(len(rows)), y]
-    return {"X": X[ok], "M": M[ok], "ci": ci[ok], "ni": ni[ok], "cc": cc[ok], "cn": cn[ok], "y": y[ok],
+    return {"X": X[ok], "M": M[ok], "ci": ci[ok], "ni": ni[ok], "cc": cc[ok], "cn": cn[ok], "wc": wc[ok], "y": y[ok],
             "g": [r.get("run", "") for r, o in zip(rows, ok) if o], "C": 2 * nc + 1, "N": 2 * nn + 1,
-            "CC": len(cl) * (nc + 1) + 1, "CN": len(cl) * nn + 1, "chars": cl}
+            "CC": len(cl) * (nc + 1) + 1, "CN": len(cl) * nn + 1, "CW": len(cl) + 1, "chars": cl}
 
 
-IDX = ("ci", "ni", "cc", "cn")  # 四種偏好的編號（對應 params[1:]）
+IDX = ("ci", "ni", "cc", "cn")  # 四種偏好的編號（對應 params[1:5]）
 SIZE = ("C", "N", "CC", "CN")
+# params = [共用權重 w, 四種偏好..., 每個角色的權重修正量 Δw (角色數 + 1, 特徵)]
 
 
 def _zeros(D, w0):
-    return [w0.copy()] + [np.zeros(D[k]) for k in SIZE]
+    return [w0.copy()] + [np.zeros(D[k]) for k in SIZE] + [np.zeros((D["CW"], len(w0)))]
 
 
 def _util(D, params, idx=None):
     sl = slice(None) if idx is None else idx
-    u = D["X"][sl] @ params[0] + sum(b[D[k][sl]] for b, k in zip(params[1:], IDX))
+    X = D["X"][sl]
+    w = params[0] + params[-1][D["wc"][sl]]  # (題數, 特徵)：每題用這題角色的權重
+    u = np.einsum("nkf,nf->nk", X, w) + sum(b[D[k][sl]] for b, k in zip(params[1:5], IDX))
     return np.where(D["M"][sl], u, -1e9)
+
+
+def _clamp_char(w, dW):
+    """每個角色實際用的權重 w + Δw 也要守 clamp_start（角色自帶 > 副技能 > 石頭）"""
+    for j in range(len(dW)):
+        dW[j] = clamp_start(w + dW[j]) - w
 
 
 def _fit(D, idx, w0, iters=400, lr=0.05):
     """條件 logit（每題是「在這幾張裡選一張」的 softmax），Adam 最大化 平均對數概似 − L2"""
-    X, M, y = (D[k][idx] for k in ("X", "M", "y"))
+    X, M, y, wc = (D[k][idx] for k in ("X", "M", "y", "wc"))
     ids = [D[k][idx] for k in IDX]
     lam = (LAM_FAM, LAM_NODE, LAM_CFAM, LAM_CNODE)
     n = max(1, len(y))
@@ -442,22 +458,30 @@ def _fit(D, idx, w0, iters=400, lr=0.05):
     m1 = [np.zeros_like(p) for p in params]
     m2 = [np.zeros_like(p) for p in params]
     for t in range(1, iters + 1):
-        w = params[0]
-        u = np.where(M, X @ w + sum(b[i] for b, i in zip(params[1:], ids)), -1e9)
+        w, dW = params[0], params[-1]
+        u = np.einsum("nkf,nf->nk", X, w + dW[wc]) + sum(b[i] for b, i in zip(params[1:5], ids))
+        u = np.where(M, u, -1e9)
         p = np.exp(u - u.max(1, keepdims=True))
         p /= p.sum(1, keepdims=True)
         R = (Y - p) * M
-        g = [np.einsum("nk,nkf->f", R, X) - 2 * LAM_W * (w - w0)]
-        for b, i, k, la in zip(params[1:], ids, SIZE, lam):
+        gr = np.einsum("nk,nkf->nf", R, X)  # 每題對權重的梯度
+        g = [gr.sum(0) - 2 * LAM_W * (w - w0)]
+        for b, i, k, la in zip(params[1:5], ids, SIZE, lam):
             gb = np.bincount(i[M], R[M], D[k]) - 2 * la * b
             gb[-1] = 0.0  # 最後一格固定 0：共用的 = 角色大招（不在技能樹裡）、角色的 = 不知道角色
             g.append(gb)
+        gw = np.zeros_like(dW)
+        np.add.at(gw, wc, gr)
+        gw -= 2 * LAM_CW * dW
+        gw[-1] = 0.0  # 不知道角色：只用共用的權重
+        g.append(gw)
         for j in range(len(params)):
             gj = g[j] / n
             m1[j] = 0.9 * m1[j] + 0.1 * gj
             m2[j] = 0.999 * m2[j] + 0.001 * gj * gj
             params[j] = params[j] + lr * (m1[j] / (1 - 0.9 ** t)) / (np.sqrt(m2[j] / (1 - 0.999 ** t)) + 1e-8)
         clamp_start(params[0])  # 角色自帶一定要比石頭給的重很多、副技能比主技能弱（使用者要求）
+        _clamp_char(params[0], params[-1])
     return params
 
 
@@ -499,7 +523,7 @@ def train(brain, path, cfg):
                      "n": len(learned)}
     D = _design(brain, rows, levels, chars)
     params = _fit(D, np.arange(len(D["y"])), w0)
-    w, bc, bn, bcc, bcn = params
+    w, bc, bn, bcc, bcn, dW = params
     rep["train_acc"] = round(float(np.mean(_hits(D, np.arange(len(D["y"])), params))), 3)
     weights = {k: round(float(v), 3) for k, v in zip(FIT, w)}
     nodes, cats = list(brain.tree.nodes), list(brain.tree.categories)
@@ -510,7 +534,8 @@ def train(brain, path, cfg):
     by_char = {}
     for j, c in enumerate(D["chars"]):
         fam = bcc[j * (nc + 1): (j + 1) * (nc + 1)]
-        e = {"fam": pick(cats, fam[:nc]), "node": pick(nodes, bcn[j * nn: (j + 1) * nn]), "ult": round(float(fam[nc]), 3)}
+        e = {"fam": pick(cats, fam[:nc]), "node": pick(nodes, bcn[j * nn: (j + 1) * nn]), "ult": round(float(fam[nc]), 3),
+             "w": pick(FIT, dW[j])}  # 這個角色的特徵權重修正量（加在共用的 brain_weights 上）
         by_char[c] = e
     taste["char"] = by_char
     rep["chars"] = {c: sum(1 for x in chars if x == c) for c in D["chars"]}
@@ -536,4 +561,8 @@ def report_text(rep, taste):
         down = "、".join(f"{k}{v:+.2f}" for k, v in f[::-1][:3] if v < -0.05)
         lines.append(f"角色 {c}（{(rep.get('chars') or {}).get(c, 0)} 題）：" + (f"特別想要 {up}" if up else "")
                      + ("；" if up and down else "") + (f"特別不想要 {down}" if down else "") + ("" if up or down else "跟共用的差不多"))
+        dw = sorted((e.get("w") or {}).items(), key=lambda kv: -abs(kv[1]))
+        dw = "、".join(f"{LABEL[k]}{v:+.2f}" for k, v in dw[:4] if abs(v) > 0.05)
+        if dw:
+            lines.append(f"  權重跟共用的不同：{dw}")
     return "\n".join(lines)

@@ -70,16 +70,81 @@ def load_config():
     return json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 
 
+def shutting_down():
+    """Windows 正在關機/登出。這時再開 adb.exe 會跳「應用程式無法正確啟動 (0xc0000142)」的錯誤視窗"""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))  # SM_SHUTTINGDOWN
+    except Exception:
+        return False
+
+
+def _ldplayer_dirs():
+    """可能裝了雷電模擬器的資料夾，新版（數字大）在前：先看登錄檔的解除安裝資訊，再看常見的安裝位置"""
+    import glob
+    import os
+    import re
+    import winreg
+    dirs = []
+    for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")):
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    try:
+                        with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sub:
+                            icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0]).strip('"').split(",")[0]
+                    except OSError:
+                        continue
+                    if icon.lower().endswith("dnplayer.exe"):
+                        dirs.append(os.path.dirname(icon))
+        except OSError:
+            pass
+    drives = [f"{c}:\\" for c in "CDEFGHIJ" if os.path.exists(f"{c}:\\")]
+    for d in drives:  # 雷電國際版預設 C:\LDPlayer\LDPlayer9，中國版 C:\leidian\LDPlayer9
+        for pat in ("LDPlayer\\*", "leidian\\*", "Program Files\\LDPlayer\\*", "Program Files (x86)\\LDPlayer\\*",
+                    "ChangZhi\\*"):
+            dirs += glob.glob(d + pat)
+    ver = lambda p: int(m.group(1)) if (m := re.search(r"(\d+)\D*$", p)) else 0
+    out = []
+    for p in sorted(dirs, key=ver, reverse=True):
+        if os.path.normcase(p) not in map(os.path.normcase, out):
+            out.append(p)
+    return out
+
+
+def find_adb(path):
+    """config.json 的 "adb" 存在就用它，否則自動找雷電的 adb.exe；都找不到就停止並說明怎麼設定"""
+    if path and Path(path).is_file():
+        return path
+    for d in _ldplayer_dirs():
+        exe = Path(d) / "adb.exe"
+        if exe.is_file():
+            if path:
+                print(f"[adb] 設定的 {path} 不存在，改用找到的 {exe}")
+            else:
+                print(f"[adb] 使用 {exe}")
+            return str(exe)
+    sys.exit("找不到雷電模擬器的 adb.exe。請確認已安裝雷電模擬器；裝在特別的位置的話，"
+             "在 ninja_auto\\config.json 的 \"adb\" 填 adb.exe 的完整路徑（例如 \"D:/LDPlayer/LDPlayer9/adb.exe\"）。"
+             "用 Google Play 遊戲電腦版玩的話，在面板「在哪裡玩」選 Google Play 遊戲。")
+
+
 class Adb:
     def __init__(self, exe, serial):
-        self.exe = exe
+        self.exe = find_adb(exe)
         self.serial = serial or self._auto_serial()
 
     def _run(self, *args, **kw):
+        if shutting_down():  # 關機時別再開 adb.exe（會跳錯誤視窗），直接結束
+            sys.exit("[sys ] Windows 正在關機/登出，停止")
         cmd = [self.exe] + (["-s", self.serial] if self.serial else []) + list(args)
         return subprocess.run(cmd, capture_output=True, timeout=15, **kw)
 
     def _auto_serial(self):
+        if shutting_down():
+            sys.exit("[sys ] Windows 正在關機/登出，停止")
         out = subprocess.run([self.exe, "devices"], capture_output=True, text=True).stdout
         devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
         if not devs:
@@ -298,7 +363,7 @@ def make_device(cfg):
         print("[init] 截圖/點擊方式：Google Play 遊戲視窗（背景截圖 + 背景點擊）")
         return Window(cfg.get("win_title") or "忍者喵喵")
     print("[init] 截圖/點擊方式：ADB（雷電模擬器）")
-    return Adb(cfg["adb"], cfg.get("serial"))
+    return Adb(cfg.get("adb"), cfg.get("serial"))
 
 
 DEVICE_KEYS = ("device", "adb", "serial", "win_title")
@@ -460,6 +525,7 @@ def hp_bar_ratio(small):
 
 STAR_POS = [(506, 80), (720, 80), (933, 80)]  # 結算畫面上方三顆星星的中心
 STAR_R = 40
+RESULT_SETTLE_MAX = 15  # 結算星數一直不穩定時，等滿 result_wait 後最多再等幾秒就照最少的星數定案
 
 
 def gold_stars(s):
@@ -508,6 +574,8 @@ def notify(title, msg):
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show("
         "[Windows.UI.Notifications.ToastNotification]::new($t))"
     )
+    if shutting_down():
+        return
     try:
         subprocess.Popen(["powershell", "-NoProfile", "-Command", ps],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
@@ -779,6 +847,7 @@ def run(cfg, adv_flag=False):
     adb = make_device(cfg)
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
+    result_waiting = False  # 已經印過「結算星數還在變」
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
     if adv_flag or cfg.get("auto_advance", False):
@@ -951,17 +1020,22 @@ def run(cfg, adv_flag=False):
 
         # 結算畫面：星星是一顆顆彈出來的，動畫中的金色光芒可能被多算成一顆星。
         # 所以不管幾星都先等 result_wait 秒，最後 result_check 秒內「每一張」都是 3 星才算 3 星。
+        # 不是 3 星時不馬上定案：星星只會越亮越多，電腦慢、動畫還沒播完時第三顆可能還沒亮，
+        # 以前等滿 result_wait 那一刻只看一次就停手，3 星被當成 2 星（2026-12-08 有人反映）。
+        # 要 result_check 秒內每張星數都一樣才算數；一直不穩定就最多再等 RESULT_SETTLE_MAX 秒。
         if kind == "result":
             result_since = result_since or now
             star_hist.append((now, res["stars"]))
         else:
-            result_since, star_hist = None, []
+            result_since, star_hist, result_waiting = None, [], False
         result_ready = kind == "result" and now - result_since >= cfg.get("result_wait", 6)
         recent = [n for t_, n in star_hist if now - t_ <= cfg.get("result_check", 2)]
         three_star = result_ready and min(recent) >= 3
+        result_settled = result_ready and (len(set(recent)) == 1
+                                           or now - result_since >= cfg.get("result_wait", 6) + RESULT_SETTLE_MAX)
         # 「3星自動進下一關」底下的子選項「沒3星但通關也繼續」（2026-12-05 使用者要求）：
         # 有通關就至少 1 星（失敗是另一個畫面 kind == "fail"），所以 1~2 星也按確認、進下一關
-        go_on = three_star or (cfg.get("advance_any_clear", False) and result_ready and min(recent) >= 1)
+        go_on = three_star or (cfg.get("advance_any_clear", False) and result_settled and min(recent) >= 1)
 
         def save_result(n):
             try:  # 留結算畫面，判斷錯時可以回頭看
@@ -985,7 +1059,12 @@ def run(cfg, adv_flag=False):
                 print("[auto] 戰鬥中")
             phase, last_battle_t, result_since = "battle", now, None
         elif advance and phase == "battle":
-            if result_ready:  # 等星星動畫播完才判斷
+            if result_ready and not three_star and not result_settled:
+                if not result_waiting:
+                    result_waiting = True
+                    print(f"[auto] 結算星數還在變（最近 {recent}），再看一下")
+            elif result_ready:  # 等星星動畫播完、星數穩定才判斷
+                result_waiting = False
                 save_result(min(recent))
                 if three_star:
                     print(f"[auto] 3 星通關（最近 {len(recent)} 張都是 3 星）→ 確認")
@@ -996,7 +1075,8 @@ def run(cfg, adv_flag=False):
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
-                    halt(f"這場只拿到 {min(recent)} 星")
+                    halt(f"這場只拿到 {min(recent)} 星" + ("" if len(set(recent)) == 1 else
+                                                     f"（{RESULT_SETTLE_MAX} 秒內星數一直在變：{recent}）"))
             elif kind == "fail" and stable:
                 save_result(0)
                 halt("任務失敗")
@@ -1381,8 +1461,10 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
     target, table, notes = loadouts.decide(cand, bosses, names, cats, cfg)
     for n in notes:
         print(f"[load] {n}")
-    for s, n, v, fam, w, _ in sorted(table, key=lambda r: -r[2]):
-        print(f"[load]   {loadouts.label(s, n)}：{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
+    pri = loadouts.order(cfg)
+    for s, n, v, fam, w, _ in sorted(table, key=loadouts.rank_key(cfg)):
+        tag = f"優先 {pri.index(s) + 1}，" if s in pri else ""
+        print(f"[load]   {loadouts.label(s, n)}：{tag}{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
     if target is None:
         print("[load] 沒有可以換的配裝，維持原本的")
         ch.close()

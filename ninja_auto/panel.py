@@ -259,6 +259,9 @@ class Panel(tk.Tk):
         self._layout()
         dark_titlebar(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
+        # Windows 關機/登出時（Tk 把 WM_QUERYENDSESSION 轉成 WM_SAVE_YOURSELF）先停掉背景程式：
+        # 不然主迴圈在關機途中還一直開 adb.exe 截圖，會跳「adb.exe 應用程式無法正確啟動 (0xc0000142)」
+        self.protocol("WM_SAVE_YOURSELF", self._end_session)
         self.after(100, self._poll)
         self._fit_screen()
 
@@ -647,6 +650,10 @@ class Panel(tk.Tk):
                  bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
         tk.Label(box.inner, text="右邊「✓ 自動可換」的組才會被程式換過去；點一下切換",
                  bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x", pady=(0, d(6)))
+        tk.Label(box.inner, text="「優先」：要換的時候先選哪組（沒被吸收的組裡照 1、2、3… 挑）。依序點想要的組，"
+                                 "再點一次取消；沒排的組排在後面、比分數",
+                 bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w", justify="left",
+                 wraplength="4.6i").pack(fill="x", pady=(0, d(6)))
         self.slot_rows = tk.Frame(box.inner, bg=C["card"])
         self.slot_rows.pack(fill="x")
         self.slot_note = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=(UI, 9), anchor="w")
@@ -691,6 +698,7 @@ class Panel(tk.Tk):
         cats = self._categories()
         auto = cfg.get("loadout_auto")
         allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
+        pri = self._loadout_order(cfg)
         chars = self._slot_chars(cfg)
         self.char_imgs = []
         av = d(32)
@@ -737,6 +745,12 @@ class Panel(tk.Tk):
             ab.minw = ab.font.measure("✓ 自動可換") + 2 * ab.padx
             ab.set()
             ab.pack(side="right", padx=(0, d(4)))
+            rk = pri.index(i) + 1 if i in pri else 0
+            pb = Btn(row, f"優先 {rk}" if rk else "優先 –", "chip_on" if rk else "chip",
+                     lambda n=i: self._flip_order(n), font=(UI, 9), padx=10, pady=3, r=CHIP_R)
+            pb.minw = pb.font.measure("優先 10") + 2 * pb.padx
+            pb.set()
+            pb.pack(side="right", padx=(0, d(4)))
             tk.Label(row, text=txt, bg=bg, fg=fg, anchor="w", justify="left").pack(side="left", fill="x", expand=True,
                                                                               padx=(d(6), d(6)))
 
@@ -766,6 +780,32 @@ class Panel(tk.Tk):
             return img
         except tk.TclError:
             return None
+
+    @staticmethod
+    def _loadout_order(cfg):
+        """config.json 的 loadout_order：要換配裝時先選的組（前面的先選）"""
+        out = []
+        for x in cfg.get("loadout_order") or []:
+            if str(x).isdigit() and 1 <= int(x) <= SLOTS and int(x) not in out:
+                out.append(int(x))
+        return out
+
+    def _flip_order(self, slot):
+        """沒排的組 → 排到最後；排了的 → 拿掉（後面的往前補）"""
+        try:
+            pri = self._loadout_order(load_cfg())
+            if slot in pri:
+                pri.remove(slot)
+                msg = f"✓ 第 {slot} 組不排優先順序（比分數）"
+            else:
+                pri.append(slot)
+                msg = f"✓ 第 {slot} 組排在優先第 {len(pri)} 個"
+            save_keys({"loadout_order": pri})
+            self.slot_note.configure(text=msg + ("　目前順序：" + " → ".join(map(str, pri)) if pri else ""),
+                                     fg=C["ok"])
+        except Exception as e:
+            self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
+        self.after(10, self._refresh_loadouts)
 
     def _flip_auto(self, slot):
         """第 slot 組可不可以被自動換過去（config.json 的 loadout_auto，沒設定 = 全部可以）"""
@@ -1467,10 +1507,18 @@ class Panel(tk.Tk):
         self.log.configure(state="disabled")
         self.last_line, self.repeat = None, 0
 
-    def _close(self):
+    def _stop_all(self):
+        self.stopping = True
         for p in [self.proc, *self.helpers]:
             if p and p.poll() is None:
                 p.terminate()
+
+    def _end_session(self):
+        self._stop_all()
+        self._append("[sys ] Windows 正在關機/登出，已停止背景程式")
+
+    def _close(self):
+        self._stop_all()
         self.destroy()
 
 

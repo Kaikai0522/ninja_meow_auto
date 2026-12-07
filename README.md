@@ -26,8 +26,8 @@
 
 雙擊 **`start.bat`** 就好，不用自己裝套件：
 
-1. 第一次執行會在專案資料夾建立 Python 虛擬環境 `.venv`，並安裝 `requirements.txt` 的套件（約 1 GB，需要幾分鐘，會開一個視窗顯示進度）。套件只裝在 `.venv` 裡，不會動到電腦上其他的 Python。
-2. 從 `ninja_auto/config.example.json` 複製一份 `config.json`。雷電模擬器沒裝在預設位置的話，改 `config.json` 裡的 `adb` 路徑。
+1. 第一次執行會在專案資料夾建立 Python 虛擬環境 `.venv`，並安裝 `requirements.txt` 的套件（約 200 MB，需要幾分鐘，會開一個視窗顯示進度）。套件只裝在 `.venv` 裡，不會動到電腦上其他的 Python。
+2. 從 `ninja_auto/config.example.json` 複製一份 `config.json`。雷電模擬器的 `adb.exe` 會自動找（登錄檔和各磁碟的 `LDPlayer`、`leidian` 資料夾）；裝在特別的位置找不到時，面板會說明，把完整路徑填進 `config.json` 的 `adb` 就好。
 3. 打開控制面板。之後再執行只會直接開面板；`requirements.txt` 有更新時會自動補裝。
 
 想重新安裝：刪掉 `.venv` 資料夾，再執行 `start.bat`。安裝失敗時視窗會停住顯示錯誤，修好（例如網路恢復）後重新執行 `start.bat` 會接著裝。

@@ -13,7 +13,9 @@ OCR 讀名稱可能讀錯，所以換配裝是點「第幾組」的固定位置�
 
 每套的分數 = Σ 技能 × (−2.5 × Boss 免疫/吸收 + 0.4 × Boss 弱點)，跟 brain 的 boss_immune / boss_weak 同一套算法。
 **只有吸收才換**（使用者 2026-12-04：吸收 = 這技能完全沒用，一定要換；免疫還打得到，石頭 75% 機率無視免疫）：
-目前這套有技能被這關的 Boss 吸收，才在「沒有技能被吸收」的配裝裡挑分數最高的；免疫只影響挑哪一套。
+目前這套有技能被這關的 Boss 吸收，才在「沒有技能被吸收」的配裝裡挑；免疫只影響挑哪一套。
+挑法：面板「配裝」頁排了優先順序（config.json 的 loadout_order = [第幾組, ...]）就照順序挑第一個沒被吸收的，
+沒排進順序的組排在後面、彼此比分數；完全沒排 = 挑分數最高的。
 
 下拉選單（2026-12-04 Google Play 版實機量，寬 1440 座標）：標題列 (700, 1670)，點開後往下列出名稱，
 一次看得到 5 列（列高約 145），要往上拖才看得到後面的；點名稱就換好、選單自己關掉。
@@ -384,9 +386,24 @@ def allowed(cfg=None):
     return {int(x) for x in v if str(x).isdigit() and 1 <= int(x) <= SLOTS}
 
 
+def order(cfg=None):
+    """使用者排的優先順序（面板「配裝」頁的「優先」）：config.json 的 loadout_order = [第幾組, ...]，前面的先選"""
+    out = []
+    for x in (cfg or {}).get("loadout_order") or []:
+        if str(x).isdigit() and 1 <= int(x) <= SLOTS and int(x) not in out:
+            out.append(int(x))
+    return out
+
+
+def rank_key(cfg=None):
+    """排序用：排了優先順序的照順序在前，其他的照分數高到低。table 的列 (第幾組, 名稱, 分數, ...)"""
+    pri = {s: i for i, s in enumerate(order(cfg))}
+    return lambda r: (pri.get(r[0], len(pri)), -r[2])
+
+
 def decide(exclude, bosses, names, categories, cfg=None):
     """目前的配裝有技能被吸收時挑要換的組。exclude = 目前可能是的組（不換回去）。
-    只在使用者允許自動換的組（allowed）裡挑。
+    只在使用者允許自動換的組（allowed）裡挑；沒被吸收的組照使用者排的優先順序（order），沒排的比分數。
     回傳 (要換的第幾組或 None, 每組的分數表 [(第幾組, 名稱, 分數, 技能, 說明, 有沒有被吸收)], 提示訊息)。
     選單沒讀到名稱的組（names 比較短、或名稱是空的），面板有填技能也算"""
     hist = history()
@@ -412,4 +429,4 @@ def decide(exclude, bosses, names, categories, cfg=None):
     elif not ok:
         notes.append(("每一套" if len(ok_slots) == SLOTS else "勾了「自動可換」的") + "知道技能的配裝都有技能被這關的 Boss 吸收")
         return None, table, notes
-    return max(ok, key=lambda r: r[2])[0], table, notes
+    return min(ok, key=rank_key(cfg))[0], table, notes

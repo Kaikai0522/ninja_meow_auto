@@ -8,6 +8,8 @@
 
 ## `adb`（雷電模擬器）
 
+- `adb.exe`：config `adb` 的路徑存在就用；不存在（別人的電腦、雷電裝在別處）由 `find_adb` 自動找：登錄檔解除安裝資訊裡 `DisplayIcon` 是 `dnplayer.exe` 的資料夾，再加 C~J 槽的 `LDPlayer\*`、`leidian\*`、`Program Files\LDPlayer\*`、`ChangZhi\*`，版本號大的優先（哪一版的 adb 都連得到任何一版的模擬器）。都找不到就 `sys.exit` 印中文說明。
+- **關機時不開 adb.exe**：Windows 關機/登出途中新開的程式會啟動失敗，跳「adb.exe 應用程式無法正確啟動 (0xc0000142)」視窗（2026-12 事件記錄的時間都落在關機那一刻）。所以 `Adb._run` 每次先看 `shutting_down()`（`GetSystemMetrics(SM_SHUTTINGDOWN)`），是就直接結束；面板也在 `WM_SAVE_YOURSELF`（Tk 由 `WM_QUERYENDSESSION` 轉來）停掉背景程式。
 - 截圖用 raw `screencap`（不加 `-p`，快 3 倍）。1440×2560 每張 0.3~0.6 秒，是整體速度瓶頸。
 - 拖曳用 `input swipe`。
 
