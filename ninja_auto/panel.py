@@ -58,8 +58,8 @@ SECTIONS = [
         ("check", "advance_any_clear", "沒3星但通關也繼續", False, {"parent": "auto_advance"}, ""),
     ]),
     ("角色大招時機", [
-        ("choice", "ult_slot", "看技能欄第幾格（由上往下）", 2, {"opts": [(i, str(i)) for i in range(1, 6)]},
-         "選射程短的技能，它一出手（變灰）就代表怪靠近了。"),
+        ("order", "ult_skills", "看哪個技能變灰", ["月光線"], None,
+         "選射程短的技能（一出手＝怪靠近了），可排好幾個。"),
         ("num", "ult_streak", "連續幾張變灰才放", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
         ("num", "ult_cooldown", "兩次至少隔幾秒", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
     ]),
@@ -287,12 +287,16 @@ class Panel(tk.Tk):
             tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=(UI, 18)).pack(anchor="w", pady=(0, g))
         Btn(rail, "◇  模擬選卡", "ghost", self._open_picker, padx=16, pady=8, width=150).pack(side="bottom", anchor="w")
 
-        # 狀態：目前在做什麼 + 計數 + 紀錄
+        # 狀態：開始前檢查（有沒做好的才顯示）+ 目前在做什麼 + 計數 + 紀錄
+        self.check_box = Box(self.page["狀態"])
+        self.check_items = None
         box = Box(self.page["狀態"])
         box.pack(fill="x", pady=(0, g))
         self._status_head(box.inner)
         self._stats(box.inner).pack(fill="x", pady=(d(12), 0))
+        self.status_box = box
         self._log(self.page["狀態"]).pack(fill="both", expand=True)
+        self._refresh_checks()
 
         # 設定：兩欄
         cols = tk.Frame(self.page["設定"], bg=C["bg"])
@@ -344,6 +348,10 @@ class Panel(tk.Tk):
         self.show_page("狀態")
 
     def show_page(self, name):
+        if hasattr(self, "lo_warn"):
+            self.lo_warn.pack_forget()
+        if name == "狀態" and hasattr(self, "check_box"):
+            self._refresh_checks()
         if name in ("選技能", "配裝") and hasattr(self, "tools"):
             self._refresh_tools()
             if name == "選技能" and hasattr(self, "lv_vars"):
@@ -422,6 +430,19 @@ class Panel(tk.Tk):
         elif kind == "choice":
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
             self._chips(row, extra["opts"], value, lambda val: self._save(key, val))
+        elif kind == "order":  # 有順序的技能清單：顯示目前的順序，按鈕開小視窗依序點選
+            line = tk.Frame(row, bg=bg)
+            line.pack(fill="x")
+            tk.Label(line, text=label, bg=bg, fg=C["text"]).pack(side="left")
+            shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=(UI, 10, "bold"), anchor="w",
+                             wraplength="3.2i", justify="left")
+
+            def show(v):
+                shown.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(v)) or "（沒選：不自動放）")
+            Btn(line, "選技能", "chip", lambda: self._pick_order(key, label, show), font=(UI, 9), padx=10, pady=3,
+                r=CHIP_R).pack(side="right")
+            shown.pack(fill="x", pady=(d(2), 0))
+            show(value if isinstance(value, list) else default)
         else:  # num
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(side="left")
             self._stepper(row, key, value, extra)
@@ -630,9 +651,14 @@ class Panel(tk.Tk):
     # ---------- 配裝頁 ----------
     def _loadout_page(self, p):
         g = d(GAP)
+        # 按「模擬選卡」但每組都還沒填技能時，切到這頁顯示這行（離開這頁就收起來）
+        self.lo_warn = tk.Label(p, text="模擬選卡要先有配裝：替至少一組點「選技能」填上開場技能（角色自帶＋石頭給的），"
+                                        "填好再按一次「模擬選卡」。",
+                                bg=C["bg"], fg=C["err"], font=(UI, 10, "bold"), wraplength="6.4i", justify="left")
         tk.Label(p, text="讀完關卡的「?」後，如果這關的Boss會吸收目前配裝的技能（打了反而幫它回血），"
                          "程式會在進關前換到沒有技能被吸收的那一組。免疫不換（石頭75%無視免疫）。",
                  bg=C["bg"], fg=C["hint"], wraplength="6.4i", justify="left").pack(anchor="w", pady=(0, g))
+        self.lo_top = p.winfo_children()[-1]
         cols = tk.Frame(p, bg=C["bg"])
         cols.pack(fill="both", expand=True)
         left, right = tk.Frame(cols, bg=C["bg"]), tk.Frame(cols, bg=C["bg"])
@@ -848,6 +874,50 @@ class Panel(tk.Tk):
         x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
         y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 3
         win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def _pick_order(self, key, title, shown):
+        """小視窗：依序點技能排順序（再點一次取消、後面的往前補），按儲存存成 config 的 key（list）"""
+        v = load_cfg().get(key)
+        cur = list(v) if isinstance(v, list) else ["月光線"]
+        win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title(title)
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=(UI, 12, "bold")).pack(anchor="w")
+        tk.Label(win, text="依序點想看的技能（1最優先），再點一次取消。這場技能欄上有哪個就看哪個，都沒有就不自動放。",
+                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.6i", justify="left").pack(anchor="w")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["text"], font=(UI, 10, "bold"), wraplength="4.6i", justify="left")
+        msg.pack(anchor="w", pady=(d(6), d(8)))
+        grid = tk.Frame(win, bg=C["bg"])
+        grid.pack(fill="x")
+        chips = {}
+
+        def paint():
+            for c, b in chips.items():
+                b.set(f"{cur.index(c) + 1}. {c}" if c in cur else c, "chip_on" if c in cur else "chip")
+            msg.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(cur)) or "（沒選：不自動放）")
+
+        def flip(c):
+            cur.remove(c) if c in cur else cur.append(c)
+            paint()
+        for i, c in enumerate(self._categories()):
+            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+            b.minw = b.font.measure("9. " + c) + 2 * b.padx
+            b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
+            chips[c] = b
+        paint()
+
+        def done():
+            self._save(key, list(cur))
+            shown(cur)
+            win.destroy()
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(10), 0))
+        Btn(acts, "儲存", "go", done, padx=18, pady=6).pack(side="right")
+        Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        self._center(win)
+        dark_titlebar(win)
+        win.grab_set()
 
     def _pick_skills(self, slot):
         """小視窗：點技能切換選/不選（最多 5 個），按完成存到 config.json 的 loadout_skills"""
@@ -1211,6 +1281,89 @@ class Panel(tk.Tk):
         dark_titlebar(win)
         win.grab_set()
 
+    # ---------- 開始前檢查 ----------
+    def _check_list(self):
+        """還沒做好的準備：[(說明, 按鈕文字, 按了做什麼)]，都做好了回傳 []"""
+        try:
+            cfg = load_cfg()
+        except (OSError, ValueError):
+            return []
+        out = []
+        cats = self._categories()
+        manual = cfg.get("loadout_skills") or {}
+        if not self._has_loadout():
+            out.append(("配裝還沒填技能：依 Boss 換配裝和模擬選卡都要知道每組帶了哪些技能",
+                        "去填配裝", lambda: self.show_page("配裝")))
+        else:
+            owns = cfg.get("loadout_own") or {}
+            miss = sorted((int(k) for k, sk in manual.items() if sk and k not in owns and k.isdigit()))
+            if miss:
+                out.append((f"第 {'、'.join(map(str, miss))} 組還沒標哪幾個技能是角色自帶的（選卡分不出角色和石頭的技能）",
+                            "去標角色", lambda: self.show_page("配裝")))
+        lv = cfg.get("skill_levels") or {}
+        if not lv:
+            out.append(("還沒讀忍術等級：會當成所有卡都會出現，可能想選還出不來的卡",
+                        "去讀等級", lambda: self.show_page("選技能")))
+        elif cats and set(cats) - set(lv):
+            out.append((f"忍術等級還有 {len(set(cats) - set(lv))} 個技能沒讀到",
+                        "去讀等級", lambda: self.show_page("選技能")))
+        if not self._taste_applied(cfg):
+            n, runs, _ = self._sim_answers()
+            out.append(((f"選卡還沒照你的偏好：模擬選卡已回答 {n} 題（{len(runs)} 場），多答幾場，學得比預設準就會自動套用"
+                         if n else "選卡還沒照你的偏好：用「模擬選卡」在模擬戰鬥裡選卡，程式學會你的選法後自動套用到自動選技能"),
+                        "開啟模擬選卡", self._open_picker))
+        return out
+
+    def _refresh_checks(self):
+        """重畫「開始前檢查」卡片；內容沒變就不動（定時呼叫才不會閃）"""
+        items = self._check_list()
+        key = [t for t, _, _ in items]
+        if key == self.check_items:
+            return
+        self.check_items = key
+        f = self.check_box.inner
+        for w in f.winfo_children():
+            w.destroy()
+        if not items:
+            self.check_box.pack_forget()
+            return
+        bg = C["card"]
+        tk.Label(f, text="開始前檢查", bg=bg, fg=C["warn"], font=(UI, 10, "bold"), anchor="w").pack(fill="x")
+        for text, btn, cmd in items:
+            row = tk.Frame(f, bg=bg)
+            row.pack(fill="x", pady=(d(6), 0))
+            Btn(row, btn, "chip", cmd, font=(UI, 9), padx=10, pady=3, r=CHIP_R).pack(side="right", anchor="n")
+            tk.Label(row, text="•", bg=bg, fg=C["text"]).pack(side="left", anchor="n", padx=(0, d(6)))
+            # 半形空格換成不換行空格：tkinter 只在半形空格斷行，「566 題（32」會被切在數字中間
+            tk.Label(row, text=text.replace(" ", " "), bg=bg, fg=C["text"], anchor="w", justify="left",
+                     wraplength="5.2i").pack(side="left", fill="x", expand=True)
+        if not self.check_box.winfo_manager():
+            self.check_box.pack(fill="x", pady=(0, d(GAP)), before=self.status_box)
+
+    @staticmethod
+    def _sim_answers():
+        """模擬選卡的回答：(題數, 場次 id 的集合, 程式事先猜中與否的清單)"""
+        n, runs, graded = 0, set(), []
+        try:
+            for line in SIM_LOG.read_text(encoding="utf-8").splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec.get("chosen"), int):
+                    n += 1
+                    runs.add(rec.get("run"))
+                    if rec.get("pred") is not None:
+                        graded.append(rec["pred"] == rec["chosen"])
+        except OSError:
+            pass
+        return n, runs, graded
+
+    @staticmethod
+    def _taste_applied(cfg):
+        """自動選技能已經套用從模擬選卡學到的選法"""
+        return bool(cfg.get("brain_taste") or cfg.get("brain_weights"))
+
     def _refresh_tools(self):
         """從 config.json、技能樹、紀錄檔算出兩個工具目前的狀態"""
         try:
@@ -1233,20 +1386,7 @@ class Panel(tk.Tk):
         else:
             t["status"].configure(text=f"已讀 {len(lv)} 個技能")
             t["sub"].configure(text="")
-        n, runs, graded = 0, set(), []
-        try:
-            for line in SIM_LOG.read_text(encoding="utf-8").splitlines():
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(rec.get("chosen"), int):
-                    n += 1
-                    runs.add(rec.get("run"))
-                    if rec.get("pred") is not None:
-                        graded.append(rec["pred"] == rec["chosen"])
-        except OSError:
-            pass
+        n, runs, graded = self._sim_answers()
         if "loadouts" in self.tools:
             t = self.tools["loadouts"]
             try:
@@ -1265,7 +1405,7 @@ class Panel(tk.Tk):
             applied, tested = rp.get("applied", True), bool(rp.get("cv"))
         except (OSError, ValueError):
             applied, tested = None, False
-        if cfg.get("brain_taste") or cfg.get("brain_weights"):
+        if self._taste_applied(cfg):
             now = "現在用：你的選法（已套用）"
         elif applied is False:
             now = ("現在用：預設選法（學到的還沒比預設準，先不套用）" if tested
@@ -1411,7 +1551,20 @@ class Panel(tk.Tk):
             self.lines.put(raw.decode("utf-8", "replace").rstrip())
         self.lines.put(("exit", proc.wait()))
 
+    def _has_loadout(self):
+        """有沒有哪一組配裝填了技能樹裡的技能（模擬選卡開場要用；判斷跟 sim.loadout_options 一樣）"""
+        try:
+            manual = load_cfg().get("loadout_skills") or {}
+        except (OSError, ValueError):
+            return False
+        cats = set(self._categories())
+        return any(c in cats or not cats for sk in manual.values() for c in sk or [])
+
     def _open_picker(self):
+        if not self._has_loadout():  # 還沒填配裝：先去「配裝」頁填，不開瀏覽器
+            self.show_page("配裝")
+            self.lo_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.lo_top)
+            return
         self.helpers = [p for p in self.helpers if p.poll() is None]
         self.helpers.append(self._spawn("picker.py"))  # 已經開著的話，它會只開瀏覽器然後自己結束
         self._flash("已開啟模擬選卡（瀏覽器）")
@@ -1450,6 +1603,9 @@ class Panel(tk.Tk):
                 self._handle(line)
         except queue.Empty:
             pass
+        if time.time() - getattr(self, "checked", 0) > 3:  # 開始前檢查：別頁改了設定、主迴圈存了新圖示
+            self.checked = time.time()
+            self._refresh_checks()
         if self.started:
             s = int(time.time() - self.started)
             self.clock.configure(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")

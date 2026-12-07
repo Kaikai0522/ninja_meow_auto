@@ -1,6 +1,7 @@
 # 忍者喵喵 自動選技能
 
 用 ADB 截取雷電模擬器（LDPlayer 14）或 Google Play 遊戲電腦版的畫面，以 OpenCV 辨識手機遊戲「忍者喵喵」戰鬥中的技能卡（3 選 1）、Boss 轉盤、大廳和關卡資訊，再模擬點擊。選卡依據技能樹＋這場狀態＋Boss 特性，加上從使用者在本機網頁「模擬選卡」的回答學到的選法。使用者用繁體中文溝通，Windows 環境。
+增加功能或修改功能時，應考慮到會有不同角色、技能、情況的方式去做出通用版本，詳細遊戲畫面會出現什麼情況可詢問使用者，因為目前測試環境只有這個帳號與這台電腦。
 
 遊戲規則和每個畫面的版面／操作：[docs/game_guide.md](docs/game_guide.md)。
 
@@ -42,7 +43,7 @@
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
-| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；`skills/_unknown/` 標題也對不到技能樹的未知圖示；`skills/_bar/` 技能欄樣板 |
+| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；技能樹沒有的卡（緊急屏障修復）用標題當檔名；`skills/_ult/` 放角色大招圖示，這個資料夾就是大招清單；`skills/_unknown/` 只放標題讀不出來、或系列不能確定的圖示；`skills/_bar/` 技能欄樣板 |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |
 | `logs/picks.csv` | 每次選卡紀錄 |
 

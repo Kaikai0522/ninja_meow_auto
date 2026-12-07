@@ -38,6 +38,9 @@ BAR_DIR = ROOT / "skills" / "_bar"
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
 BAR_GRAY = 0.3      # 變灰比例低於這個 = 亮著（有技能、不在冷卻）
 BAR_VOTES = 3       # 同一格同一系列看到幾次才算數
+# 存技能欄樣板前要連續 3 張「穩定亮著」。2026-12-08 以前是 亮 > 0.85：沙暴圖示帶灰沙色，完全亮著也只有
+# 變灰 0.14~0.15、亮 0.83~0.85，永遠存不成樣板。冷卻中（shots/ 實測）變灰 0.29~0.61、亮 0.38~0.52
+LIT_GRAY, LIT_BRIGHT = 0.2, 0.75
 LEARN_WAIT = 30     # 選了「獲得X」後幾秒內要看到新的一格亮起來
 BAR_MAX_TPL = 4     # 每個系列最多存幾張技能欄樣板
 START_LEARN_MIN = 0.4  # 開場技能那格第一名至少這樣才存成樣板（太低可能是畫面被蓋住）
@@ -169,7 +172,8 @@ class RunState:
         self.bar_frames += 1
         for i, (name, sim, gray, bright) in enumerate(slots[:5]):
             on = gray < BAR_GRAY
-            self.lit_streak[i] = self.lit_streak[i] + 1 if on and bright > 0.85 else 0
+            stable = gray < LIT_GRAY and bright > LIT_BRIGHT  # 穩定亮著（存樣板用），不是冷卻中
+            self.lit_streak[i] = self.lit_streak[i] + 1 if stable else 0
             if not on:
                 continue
             self.slot_lit[i] = True

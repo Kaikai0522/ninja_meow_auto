@@ -112,6 +112,29 @@ def occluded(card):
     return n > 1 and st[1:, cv2.CC_STAT_AREA].max() / m.size >= OCC_TH
 
 
+def is_ult_card(card):
+    """角色大招卡：卡面下半部是亮的粉紫漸層（一般卡、獲得X 卡是暗藍灰，合成/進化卡偏紫但暗）。
+    2026-12-08 資料庫 168 張量下半部（縮成 430×985 後 y 750~950）的中位數 HSV：
+    大招卡（天照、封閉花園）H 132~133 V 222；一般卡 H 109~114 V 49~57；合成卡 H 143 V 66"""
+    h, s, v = _bottom_hsv(card)
+    return 120 <= h <= 155 and s >= 60 and v >= 150
+
+
+def is_evolve_card(card):
+    """合成/進化卡：卡面下半部暗紫（H 143、S 141~147、V 66）。這種卡的圖示是它自己的，不是所屬系列的圖示
+    （2026-12-08 量：三角冰矛、陽電磁砲、月光苦無、雙颶風、火焰苦無）。反過來不一定成立：
+    風暴奇點、光線亂射是合成卡但卡面是一般的藍灰色，要靠技能樹判斷（tree.is_big）"""
+    h, s, v = _bottom_hsv(card)
+    return 135 <= h <= 160 and s >= 90 and v < 150
+
+
+def _bottom_hsv(card):
+    """卡片縮成 430×985 後下半部（y 750~950）的中位數 HSV"""
+    c = cv2.resize(card, (W, H), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(c[750:950, 40:390], cv2.COLOR_BGR2HSV)
+    return tuple(float(np.median(hsv[..., i])) for i in range(3))
+
+
 def ocr_title(card):
     """只讀標題（RapidOCR）；card 是整張卡片截圖"""
     import ocr

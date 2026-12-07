@@ -12,15 +12,18 @@ config.json 的 "auto_pick": false → 不幫你點技能卡（你自己選）�
 技能辨識靠 skills/ 資料夾裡的圖示：
     skills/閃電雲.png  → 技能名稱就是檔名（可放多張: 閃電雲_2.png，底線後面會被忽略）
     圖示認不出來時先用卡片標題對技能樹找系列，找到就自動存成那個系列的參考圖；
-    還是找不到的存到 skills/_unknown/，把它改名成系列名稱再移到 skills/ 即可。
+    技能樹完全沒有這個標題的（緊急屏障修復）用標題當名稱存進 skills/，角色大招卡存進 skills/_ult/；
+    標題讀不出來、或是合成/跨系列/同名卡這種不能確定系列的，才存到 skills/_unknown/。
 優先順序寫在 config.json 的 "priority"。
 """
 import argparse
 import json
 import random
+import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -29,6 +32,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 SKILL_DIR = ROOT / "skills"
 UNKNOWN_DIR = SKILL_DIR / "_unknown"
+ULT_DIR = SKILL_DIR / "_ult"  # 角色大招的圖示；這個資料夾就是大招清單（brain.ULT_FAMILIES）
 TPL_DIR = ROOT / "templates"
 SHOT_DIR = ROOT / "shots"
 
@@ -41,7 +45,11 @@ FAST = 0.5    # 找按鈕時先把畫面縮成一半再比對，速度快約 4 �
 WHEEL_SKIP_TAP = (720, 2288)  # 轉盤畫面下方「確認/跳過」的位置
 WHEEL_HUB = (720, 1550)       # 轉盤中央金環的中心（templates/wheel_hub.png）
 ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭像）中心
-ULT_R = (105, 135)            # 頭像外圈洋紅色光環的內外半徑
+# 放大招看哪個技能變灰：技能欄那格亮著、相似度 ≥ ULT_SLOT_SIM 的認到 ULT_SLOT_VOTES 次，才算知道那格是什麼技能
+# （2026-12-08 有技能欄樣板後，shots/ 裡月光線在欄上 0.71~1.00；沙暴沒樣板也有 0.61~0.72）
+ULT_SLOT_SIM, ULT_SLOT_VOTES = 0.6, 3
+ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤狀態）時的圖示名 → 系列名，同 tree.ALIAS
+ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
 LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）時隔幾秒重讀
@@ -410,7 +418,7 @@ def similarity(a, b):
 
 def load_library():
     lib = []
-    for p in sorted(SKILL_DIR.glob("*.png")):
+    for p in sorted(SKILL_DIR.glob("*.png")) + sorted(ULT_DIR.glob("*.png")):
         name = p.stem.split("_")[0]
         img = imread(p)
         if img is not None:
@@ -446,33 +454,72 @@ def save_unknown(icon, card=None):
 _TITLE_TREE = []
 
 
+def title_family(title):
+    """技能樹找不到的卡，用標題當系列名（= skills/ 的圖示檔名）。去掉括號（大招卡「天照」）和空白；
+    太短、有不能當檔名的字、或不是中文開頭（OCR 讀到雜訊）就回傳 None"""
+    t = re.sub(r"[\s「」『』【】]", "", title or "")
+    if len(t) < 2 or re.search(r'[\\/:*?"<>|_]', t) or not re.match(r"[一-鿿]", t):
+        return None
+    return t
+
+
+def is_ult_card(card):
+    """卡面是不是角色大招卡（亮粉紫，cards.is_ult_card）"""
+    try:
+        import cards as cardsmod
+        return cardsmod.is_ult_card(card)
+    except Exception as e:
+        print(f"[warn] 判斷角色大招卡失敗: {e}")
+        return False
+
+
 def family_by_title(c, det, tree=None):
     """圖示認不出來時用卡片標題對技能樹找系列（tree.family_by_title）。找到就把這張圖示存成
     skills/系列_N.png、加進圖示庫，下次直接認得（例：電腦版截的月光線圖示大小不同，相似度 0.598 差一點沒到門檻）。
-    回傳 (系列名 或 None, 圖示檔路徑)"""
+    卡面暗紫的合成/進化卡（cards.is_evolve_card）圖示是卡片自己的，存成節點名稱（skills/火焰苦無.png，
+    跟 陽電磁砲、雙颱風 一樣），不能當系列的參考圖。藍灰的合成卡不一定：風暴奇點用自己的圖示、光線亂射用太陽光線的，
+    分不出來就照 tree.family_by_title 不認、存 _unknown。
+    技能樹完全對不到的標題，用標題當名稱（title_family）；卡面是角色大招卡的存到 skills/_ult/，就記成大招了。
+    回傳 (系列名 或 None, 圖示檔路徑, kind)；kind = "tree" 技能樹的系列、"own" 合成卡自己的圖示、"title" 標題當名稱"""
     try:
+        import tree as treemod
         if tree is None:  # 關掉「追蹤這場狀態」時沒有現成的技能樹
             if not _TITLE_TREE:
-                import tree as treemod
                 _TITLE_TREE.append(treemod.load())
             tree = _TITLE_TREE[0]
         if tree is None:
-            return None, None
+            return None, None, None
         import cards as cardsmod
-        fam = tree.family_by_title(cardsmod.ocr_title(c["card"]))
+        title = cardsmod.ocr_title(c["card"])
+        nid = tree.match_card("", title)[0] if title and not re.match(r"^獲?得", title) else None
+        node = tree.nodes.get(nid)
+        if node is not None and cardsmod.is_evolve_card(c["card"]):
+            # 例：「火焰苦無」技能樹只寫 +[點燃]效果，看不出是合成卡，但卡面是暗紫、圖示是火焰苦無，
+            # 同一畫面別張苦無卡還是原本的苦無圖示（2026-12-08 曾被存成 苦無_2.png）
+            fam, kind = title_family(node.name), "own"
+        else:
+            fam = tree.family_by_title(title)
+            kind = "tree" if fam else None
+            # 技能樹完全對不到這個標題（例：屏障被打壞才出現的「緊急屏障修復」）：標題本身當系列名，
+            # 下次圖示就認得、資料庫也不會掛著 ?unknown。對得到節點但 family_by_title 故意不認的
+            # （藍灰的合成卡、跨系列卡、好幾個系列同名的卡）照舊存到 _unknown，免得存成錯的系列
+            if not fam and not re.match(r"^獲?得", title or "") and nid is None:
+                fam, kind = title_family(title), "title"
     except Exception as e:
         print(f"[warn] 用卡片標題找系列失敗: {e}")
-        return None, None
+        return None, None, None
     if not fam:
-        return None, None
-    p, k = SKILL_DIR / f"{fam}.png", 2
+        return None, None, None
+    d = ULT_DIR if kind == "title" and is_ult_card(c["card"]) else SKILL_DIR
+    d.mkdir(exist_ok=True)
+    p, k = d / f"{fam}.png", 2
     while p.exists():
-        p, k = SKILL_DIR / f"{fam}_{k}.png", k + 1
+        p, k = d / f"{fam}_{k}.png", k + 1
     imwrite(p, c["icon"])
     ref = (fam, norm_icon(c["icon"]))
     det.lib.append(ref)
     det.bar_lib.append(ref)
-    return fam, p
+    return fam, p, kind
 
 
 LOG = ROOT / "logs" / "picks.csv"
@@ -600,20 +647,73 @@ def skill_slots(small):
     return 0 if c is None else len(c[0])
 
 
-# 光環色相（OpenCV 0~180）：洋紅（原角色）、紅橘黃火焰（粉髮角色，實測 0.73；其他畫面含 Boss WARNING ≤ 0.02）
-ULT_HUES = ((140, 172), (0, 35))
+def ult_skills(cfg):
+    """放大招要看的技能（技能樹系列名），照順序找這場技能欄上有的第一個。舊設定只有 ult_slot（看第幾格）就用月光線"""
+    v = cfg.get("ult_skills")
+    return [s for s in v if s] if isinstance(v, list) else ["月光線"]
 
 
-def ult_ring(s, hues=ULT_HUES):
-    """角色技能按鈕外圈光環的比例（s 為寬 1440 的畫面）。每個角色光環顏色不同，取 hues 裡
-    比例最高的那種。洋紅可以放技能時約 0.6~0.7，技能卡/轉盤蓋住或還沒學 = 0，WARNING 字幕蓋到時約 0.37"""
+class UltTrigger:
+    """角色大招：使用者指定的技能（射程短的，例如月光線）變灰 = 出手了、怪到近處了 → 放。
+    直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
+    （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
+    整顆灰（正在發射）也算"""
+
+    def __init__(self):
+        self.slot_skill = [Counter() for _ in range(5)]  # 每格亮著時認到的技能（投票）
+        self.watch = None  # (技能, 第幾格) / "none" = 欄上沒有 / None = 還不知道
+        self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次放的時間
+
+    def pause(self, new_run=False):
+        """不是戰鬥畫面（選卡、轉盤…）；new_run = 回到大廳/結算，換一場要重新認每格"""
+        self.streak = 0
+        if new_run:
+            self.slot_skill, self.watch = [Counter() for _ in range(5)], None
+
+    def update(self, slots, lit, ring, cfg, rs=None, now=None):
+        """一張戰鬥畫面。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
+        th = cfg.get("ult_cd_th", 0.3)
+        for i, (name, sc, g, _b) in enumerate(slots[:5]):
+            if g < th and sc >= ULT_SLOT_SIM and not name.startswith("?"):
+                # 圖示名 → 技能樹系列名（進化後的圖示 陽電磁砲 → 太陽光線、冰霜監獄 → 冰雪監獄）
+                cat = rs.category(name) if rs is not None else ICON_ALIAS.get(name, name)
+                if cat:
+                    self.slot_skill[i][cat] += 1
+        known = {v.most_common(1)[0][0]: i for i, v in enumerate(self.slot_skill)
+                 if v and v.most_common(1)[0][1] >= ULT_SLOT_VOTES}
+        want = ult_skills(cfg)
+        pick = next(((s, known[s] + 1) for s in want if s in known), None)  # (技能, 第幾格)
+        if pick and pick != self.watch:
+            print(f"[ult ] 這場看 {pick[0]}（技能欄第 {pick[1]} 格）變灰就放角色大招")
+            self.watch = pick
+        elif not pick and self.watch is None and len(known) >= 3:  # 欄上認出 3 格了還是沒有
+            print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，不自動放角色大招")
+            self.watch = "none"
+        if not pick:
+            self.streak = 0
+            return None
+        skill, n = pick
+        gray = slots[n - 1][2]
+        # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
+        self.streak = self.streak + 1 if (lit >= cfg.get("ult_lit_min", 0.2) and gray >= th) else 0
+        now = time.time() if now is None else now
+        if self.streak >= cfg.get("ult_streak", 2) and ring >= cfg.get("ult_ring", 0.25) \
+                and now - self.last >= cfg.get("ult_cooldown", 5):
+            self.last = now
+            return f"{skill}（技能欄第 {n} 格）變灰（{gray:.2f}）"
+        return None
+
+
+def ult_ring(s):
+    """角色技能按鈕外圈光環的比例（s 為寬 1440 的畫面）：外圈鮮豔亮色的比例，不分顏色（每個角色光環顏色不同）。
+    可以放時約 0.6~0.77，WARNING 字幕蓋到約 0.37；技能卡/轉盤蓋住或還沒學 = 0。
+    紫色電球飄過按鈕也會到 0.27~0.41（誤按沒關係，使用者定的）"""
     x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_R[1]
     roi = s[y - r:y + r, x - r:x + r]
     if roi.shape[:2] != _ult_ring.shape:
         return 0.0
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[_ult_ring > 0]
-    bright = (hsv[:, 1] >= 120) & (hsv[:, 2] >= 180)
-    return max(float((bright & (hsv[:, 0] >= lo) & (hsv[:, 0] <= hi)).mean()) for lo, hi in hues)
+    return float(((hsv[:, 1] >= 120) & (hsv[:, 2] >= 180)).mean())
 
 
 def screen_lit(s):
@@ -793,7 +893,7 @@ class Detector:
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
-            res.update(ult=ult_ring(s, self.cfg.get("ult_hues", ULT_HUES)), lit=screen_lit(s),
+            res.update(ult=ult_ring(s), lit=screen_lit(s),
                        slots=bar_slots(s, self.bar_lib, icons), bar_icons=icons,
                        ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
         return res
@@ -859,10 +959,11 @@ def run(cfg, adv_flag=False):
     print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序: {cfg['priority']}")
     print(f"[init] 模式: {'自動選技能' if auto_pick else '不點技能卡（你自己選）'}，按 Ctrl+C 停止")
     last_kind, seen, handled = None, 0, False
+    info_close_t, info_close_n = 0.0, 0  # 讀完「?」按確認的時間／次數（沒關掉要重按）
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
     tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
-    slot_seen, cd_streak, last_ult_t = False, 0, 0.0  # 指定的那格這場看過亮著（有技能）、連續幾張變灰
+    ult = UltTrigger()  # 看指定技能變灰放角色大招
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
@@ -985,11 +1086,27 @@ def run(cfg, adv_flag=False):
                 now_res = det.analyze(adb.screencap())  # 讀 Boss 時畫面換過，按現在這張的確認
                 if now_res.get("kind") == "stage_info":
                     adb.tap(*now_res["tap"])
+                    info_close_t, info_close_n = time.time(), 1
                 else:
                     print(f"[warn] 讀完關卡資訊後畫面不是「?」（{now_res.get('battle_info')}），沒按確認")
                 last_kind = kind  # 沒走到迴圈下面的 last_kind，不設的話下一張同一畫面會再讀一次
                 time.sleep(cfg.get("after_tap_delay", 0.8))
                 continue
+
+        # 讀完「?」按了確認，遊戲沒吃到（電腦版背景點擊偶爾會掉）：上面的 handled 要換畫面才重設，
+        # 不重按就一直停在「?」畫面（2026-12-08 第 193 關）。2 秒後再按，最多再按 2 次
+        if kind != "stage_info":
+            info_close_t = 0.0
+        elif handled and info_close_t and time.time() - info_close_t > 2:
+            if info_close_n < 3:
+                info_close_n += 1
+                print(f"[auto] 關卡資訊（?）按了確認還沒關掉，再按一次（第 {info_close_n} 次）")
+                adb.tap(*res["tap"])
+                info_close_t = time.time()
+                time.sleep(cfg.get("after_tap_delay", 0.8))
+                continue
+            print("[warn] 關卡資訊（?）按了 3 次確認都沒關掉，請手動關掉")
+            info_close_t = 0.0
 
         if kind != "cards":
             prev_sig = None  # 判斷卡片「停住了沒」只比同一個選卡畫面裡的前後兩張
@@ -1240,11 +1357,15 @@ def run(cfg, adv_flag=False):
                 continue
             for c in cards:
                 if c["name"] == "?":
-                    fam, p = family_by_title(c, det, rs.tree if rs is not None else None)
+                    fam, p, kind = family_by_title(c, det, rs.tree if rs is not None else None)
                     if fam:
                         c["name"] = fam
-                        print(f"[new ] 圖示沒認出來（{c['score']:.2f}），卡片標題是 {fam} 系列，"
-                              f"圖示存成參考圖 {p.relative_to(ROOT)}")
+                        kind = {"tree": f"卡片標題是 {fam} 系列",
+                                "own": f"「{fam}」是合成/進化卡，圖示是它自己的，用節點名稱"}.get(
+                            kind, f"技能樹沒有「{fam}」這張卡，用標題當名稱")
+                        if p.parent == ULT_DIR:
+                            kind += "；卡面是角色大招卡，記成大招"
+                        print(f"[new ] 圖示沒認出來（{c['score']:.2f}），{kind}，圖示存成參考圖 {p.relative_to(ROOT)}")
                         continue
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
@@ -1287,6 +1408,17 @@ def run(cfg, adv_flag=False):
             if rs is not None:  # 卡片 → 技能樹節點；出了某系列的升級卡 = 已經有那個系列
                 for c in cards:
                     c["node"] = rs.node_of(c)
+                # 資料庫還沒有的卡（第一次出現，點完才存）：點之前先讀標題/等級/效果對技能樹節點，
+                # 不然只看得到系列偏好，看不到新技能、解鎖、封鎖、合成（每張約 0.1 秒，只有新卡才讀）
+                fresh = [c for c in cards if not c.get("id") and not c["node"] and not c["name"].startswith("?")
+                         and c["name"] not in brainmod.ULT_FAMILIES and c["name"] not in brainmod.SKIP_CARDS]
+                if fresh:
+                    import cards as cardsmod
+                    for c, lab in zip(fresh, pool.map(lambda c: cardsmod.ocr_label(c["card"]), fresh)):
+                        nid, sc = rs.tree.match_card(c["name"], lab["title"], lab["desc"], lab["level"])
+                        c["node"] = nid
+                        print(f"[new ] 第一次出現的卡「{lab['title'] or c['name']}」→ "
+                              + (f"技能樹 {nid}（{sc:.2f}）" if nid else "技能樹對不到，只看系列"))
                 rs.on_offer(cards)
             before = rs.snapshot() if rs is not None and rs.active else None
 
@@ -1310,7 +1442,7 @@ def run(cfg, adv_flag=False):
             elif (i := choose(cards, cfg["priority"])) is not None:  # 2. 系列優先順序
                 how, msg = "priority", "→"
             else:  # 3. 都沒有：避開「不要」的技能，照 fallback 位置選
-                avoid = set(cfg.get("avoid", []))
+                avoid = set(cfg.get("avoid", [])) | (brainmod.SKIP_CARDS if brainmod is not None else set())
                 ok = [j for j, c in enumerate(cards) if c["name"] not in avoid]
                 if ok:
                     fb = cfg.get("fallback", "left")
@@ -1356,28 +1488,14 @@ def run(cfg, adv_flag=False):
             time.sleep(cfg.get("wheel_tap_delay", 0.4))
             continue
 
-        # ---------- 角色技能：使用者指定的那一格（射程短的技能）變灰 = 出手了、怪到近處了 → 放角色技能 ----------
-        # 直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。
-        # 不認是哪個技能，只看位置 ult_slot（由上往下第幾格）；整顆灰（正在發射）也算
-        slots = res.get("slots")
+        # ---------- 角色技能：指定的技能（射程短的，例如月光線）變灰 = 怪到近處了 → 放（UltTrigger） ----------
         if not battle or kind is not None:
-            cd_streak = 0
-            if kind in ("lobby", "result"):
-                slot_seen = False  # 換一場，要重新確認那格有技能
-        elif slots and cfg.get("auto_ult", True):
-            th = cfg.get("ult_cd_th", 0.3)
-            n = min(max(int(cfg.get("ult_slot", 2)), 1), len(slots))
-            gray = slots[n - 1][2]
-            if gray < th:
-                slot_seen = True  # 看過它亮著 = 那格有技能（空格永遠是灰的）
-            # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
-            lit = res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2)
-            cd_streak = cd_streak + 1 if (slot_seen and lit and gray >= th) else 0
-            ready = res["ult"] >= cfg.get("ult_ring", 0.25)
-            if cd_streak >= cfg.get("ult_streak", 2) and ready and time.time() - last_ult_t >= cfg.get("ult_cooldown", 5):
-                print(f"[ult ] 技能欄第 {n} 格變灰（{gray:.2f}）= 怪到近處了 → 放角色大招")
+            ult.pause(new_run=kind in ("lobby", "result"))
+        elif res.get("slots") and cfg.get("auto_ult", True):
+            fire = ult.update(res["slots"], res.get("lit", 1.0), res["ult"], cfg, rs)
+            if fire:
+                print(f"[ult ] {fire}= 怪到近處了 → 放角色大招")
                 adb.tap(*res["ult_tap"])
-                last_ult_t = time.time()
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻
                     d = ROOT / "logs" / "ult"
                     d.mkdir(parents=True, exist_ok=True)
@@ -1410,9 +1528,11 @@ def test(cfg, path):
     if "ult" in res:
         print(f"  角色技能光環 {res['ult']:.2f}（≥ {cfg.get('ult_ring', 0.25)} 算可以放）")
         print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
-        want = int(cfg.get("ult_slot", 2))
+        want = ult_skills(cfg)
+        print(f"  放大招看的技能（照順序）：{'、'.join(want) or '（沒設定）'}")
         for i, (n, sc, cd, br) in enumerate(res["slots"]):
-            mark = (" ← 觸發格" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if i + 1 == want else ""
+            hit = ICON_ALIAS.get(n, n) in want and sc >= ULT_SLOT_SIM
+            mark = (" ← 看的技能" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if hit else ""
             print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
 
 
@@ -1525,8 +1645,20 @@ def read_boss_traits(dev, det, info):
             print("[warn] 關卡資訊（?）已經關掉了，Boss 特性下次再讀")
             return
         print(f"[stage] 第一次見到 Boss {m['id']}：點頭像讀它的免疫/弱點（只讀這一次）")
-        dev.tap(*S.tap_point(raw, (m["x"], m.get("y", S.MONSTER_Y))))
-        time.sleep(1.0)
+        for k in range(3):  # 點了還停在「?」畫面 = 點擊沒吃到，再點（最多 3 下）
+            dev.tap(*S.tap_point(raw, (m["x"], m.get("y", S.MONSTER_Y))))
+            time.sleep(1.0)
+            opened = False
+            for _ in range(2):  # 電腦慢時說明框的動畫還沒播完：多看 1 秒再決定要不要重點
+                raw = dev.screencap()
+                if not det.stage.is_info(S.scaled(raw)) or det.stage.is_detail(S.scaled(raw)):
+                    opened = True
+                    break
+                time.sleep(1.0)
+            if opened:
+                break
+            if k < 2:
+                print(f"[stage] 點了 Boss {m['id']} 的頭像沒反應，再點一次")
         pages, name, last = [], "", None
         for i in range(6):  # 說明框可能要捲好幾次；捲不動（內容一樣）就是到底了
             raw = dev.screencap()
@@ -1550,10 +1682,15 @@ def read_boss_traits(dev, det, info):
             print(f"[stage] Boss {m['id']} {name}：{S.describe_traits(tr)}")
         else:
             print(f"[warn] Boss {m['id']} 的詳細畫面沒有出來，下次再讀")
-        raw = dev.screencap()
-        if det.stage.is_detail(S.scaled(raw)):
+        for _ in range(3):  # 關掉說明框；點了還在就再點，不然後面「?」的確認按不到、會卡住
+            raw = dev.screencap()
+            if not det.stage.is_detail(S.scaled(raw)):
+                break
             dev.tap(*S.tap_point(raw, S.DETAIL_CONFIRM))
             time.sleep(0.8)
+        else:
+            print(f"[warn] Boss {m['id']} 的說明框按了 3 次確認都沒關掉")
+            return
 
 
 def read_skill_levels(cfg):

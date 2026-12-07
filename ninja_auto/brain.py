@@ -60,8 +60,43 @@ LABEL = dict(FEATURES)
 DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 1.5, "start_sub": 0.7, "stone": 0.2, "big": 1.5, "unlock": 0.25,
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 0.3, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
-# 角色大招卡的系列（skills/ 裡的圖示名 = 卡上的招式名）；新角色的大招卡把 skills/_unknown 的圖示改名後加進來
-ULT_FAMILIES = {"天照", "封閉花園", "角色大招"}
+class _UltFamilies:
+    """角色大招卡的系列 = skills/_ult/ 裡的圖示檔名（天照.png、封閉花園_2.png → 天照、封閉花園），資料夾就是清單。
+    主迴圈遇到沒見過的大招卡（cards.is_ult_card：卡面亮粉紫）會用標題當名稱把圖示存進去，不用手動加。
+    資料夾改了（別的程序存了新的）就重讀，所以模擬選卡、主迴圈都看得到。
+    另外的「角色大招」是模擬選卡不知道是哪個角色時的泛稱"""
+    DIR = ROOT / "skills" / "_ult"
+    GENERIC = "角色大招"
+
+    def __init__(self):
+        self._mtime, self._names = None, {self.GENERIC}
+
+    def _load(self):
+        try:
+            m = self.DIR.stat().st_mtime
+        except OSError:
+            return self._names
+        if m != self._mtime:
+            try:
+                self._names = {self.GENERIC} | {f.stem.split("_")[0] for f in self.DIR.glob("*.png")}
+                self._mtime = m
+            except OSError:
+                pass
+        return self._names
+
+    def __contains__(self, name):
+        return name in self._load()
+
+    def __iter__(self):
+        return iter(sorted(self._load()))
+
+
+ULT_FAMILIES = _UltFamilies()
+# 不選的卡（技能樹外、主迴圈用標題當名稱的）。三張裡還有別張就不選它，三張都是才照分數選。
+# 使用者 2026-12-08：「緊急屏障修復」是屏障被打壞後才出現的卡，只有快沒血、之後可能來不及回血的複雜情況才該選，先一律不選
+SKIP_CARDS = {"緊急屏障修復"}
+SKIP_PENALTY = -10.0
+LABEL["skip"] = "不選這種卡"  # 只加在選卡的分數上，不是特徵（不學權重）
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
 START_GAP = 1.0  # 角色自帶技能的權重至少比石頭給的多這麼多（學出來的也一樣）
 SUB_GAP = 0.5    # 角色副技能至少比主技能少這麼多、但不低於石頭給的
@@ -300,6 +335,8 @@ class Brain:
             f = self.features(c, s, start, stage, own, sub)
             contrib = sorted(((k, w[k] * v) for k, v in f.items() if abs(w[k] * v) > 1e-6),
                              key=lambda kv: -abs(kv[1]))
+            if c.get("name") in SKIP_CARDS:
+                contrib.insert(0, ("skip", SKIP_PENALTY))
             out.append((sum(v for _, v in contrib), contrib))
         i = max(range(len(cards)), key=lambda j: out[j][0])
         return i, out

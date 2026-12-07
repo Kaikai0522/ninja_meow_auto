@@ -41,6 +41,7 @@ W_IMM, W_WEAK = 2.5, 0.4
 CACHE = ROOT / "logs" / "loadouts.json"
 SLOTS = 10
 MAX_SKILLS = 5
+TAP_TRIES = 3  # 點了畫面沒變（電腦版背景點擊偶爾沒吃到）最多點幾下
 
 
 def norm(t):
@@ -325,12 +326,14 @@ class Chooser:
         return rows
 
     def _open(self):
+        """點配裝名稱打開選單；沒打開（點擊沒吃到）就再點，最多 3 下。回傳 True 或 None"""
         self.pos = None  # 選單會記得上次捲到哪裡
-        self._tap(HEADER)
-        time.sleep(1.0)
-        if not self.is_open(self._shot()):
-            return None
-        return True
+        for _ in range(TAP_TRIES):
+            self._tap(HEADER)
+            time.sleep(1.0)
+            if self.is_open(self._shot()):
+                return True
+        return None
 
     @staticmethod
     def _by_slot(rows, top):
@@ -366,13 +369,19 @@ class Chooser:
             return False
         self._goto(slot <= 5)
         rows = TOP_ROWS if slot <= 5 else BOTTOM_ROWS
-        self._tap((HEADER[0], rows[(slot - 1) % 5]))
+        for _ in range(TAP_TRIES):  # 點了名稱選單會自己關掉；還開著 = 沒點到，同一個位置再點
+            self._tap((HEADER[0], rows[(slot - 1) % 5]))
+            time.sleep(1.2)
+            if not self.is_open(self._shot()):
+                break
         self.pos = None
-        time.sleep(1.2)
         return True
 
     def close(self):
-        if self.is_open(self._shot()):
+        """關掉選單；點了還開著就再點（最多 3 下）。選單沒關，大廳的「進入關門」會被蓋住"""
+        for _ in range(TAP_TRIES):
+            if not self.is_open(self._shot()):
+                break
             self._tap(HEADER)
             time.sleep(0.8)
         self.pos = None
