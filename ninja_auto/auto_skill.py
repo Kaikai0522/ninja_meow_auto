@@ -1537,7 +1537,8 @@ def test(cfg, path):
 
 
 def choose_loadout(dev, det, current, bosses, cfg=None):
-    """這關 Boss 會吸收目前配裝的技能時，打開大廳的配裝選單換到沒有技能被吸收的那套。回傳有沒有換"""
+    """這關 Boss 會吸收目前配裝的技能時，打開大廳的配裝選單換到沒有技能被吸收的那套；
+    排了優先順序時，沒被吸收也換回排最前面、這關沒被吸收的那套。回傳有沒有換"""
     import loadouts
     import tree as treemod
     t = treemod.load()
@@ -1569,19 +1570,26 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
         return False
     sc, why = loadouts.score(cur_fam, bosses)
     bad = loadouts.absorbed(cur_fam, bosses)
-    if not bad:  # 只有吸收才換：免疫還打得到（石頭 75% 機率無視免疫）
-        print(f"[load] 配裝{where}「{current}」（{'、'.join(cur_fam)}）沒有技能被這關的 Boss 吸收，不換"
-              + (f"：{'、'.join(why)}" if why else ""))
-        if scanned:
-            ch.close()
-        return False
-    print(f"[load] 配裝{where}「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
+    pri = loadouts.order(cfg)
+    if not bad:  # 只有吸收才非換不可：免疫還打得到（石頭 75% 機率無視免疫）
+        # 使用者排了優先順序：沒被吸收也回到排最前面、這關沒被吸收的那套（目前這套也一起比）
+        back, _, _ = loadouts.decide(set(), bosses, names, cats, cfg) if pri else (None, None, None)
+        if back is None or back in cand or back not in pri:
+            print(f"[load] 配裝{where}「{current}」（{'、'.join(cur_fam)}）沒有技能被這關的 Boss 吸收，不換"
+                  + (f"：{'、'.join(why)}" if why else ""))
+            if scanned:
+                ch.close()
+            return False
+        bname = names[back - 1] if back <= len(names) else ""
+        print(f"[load] 配裝{where}「{current}」沒有技能被這關的 Boss 吸收，"
+              f"換回優先順序較前面的{loadouts.label(back, bname)}")
+    else:
+        print(f"[load] 配裝{where}「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
     # 名稱上次讀過就不重讀整個選單（以前會再拖好幾下讀一遍，看起來像在亂點）：點第幾組是固定位置，
     # 點完看大廳名稱對不對，不對才重讀名稱
     target, table, notes = loadouts.decide(cand, bosses, names, cats, cfg)
     for n in notes:
         print(f"[load] {n}")
-    pri = loadouts.order(cfg)
     for s, n, v, fam, w, _ in sorted(table, key=loadouts.rank_key(cfg)):
         tag = f"優先 {pri.index(s) + 1}，" if s in pri else ""
         print(f"[load]   {loadouts.label(s, n)}：{tag}{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
