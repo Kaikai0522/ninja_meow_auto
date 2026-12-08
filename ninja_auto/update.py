@@ -22,11 +22,14 @@
 中途失敗（斷電、關面板、合併出錯）：備份資料夾裡的 pending.json 記著「還沒合併回去」，這份備份不會被輪替刪掉。
 下次 start.bat（launch.py 跑 --resume）或再按更新時先把它合併完；合併可以重跑（已經加回去的會對到自己）。
 沒合併完之前面板不讓按「開始」，免得主迴圈用還沒改好的編號寫紀錄。
+合併出錯時錯誤記進 pending.json（error），面板的更新視窗顯示出來，可以「重試合併」或「略過」（--skip：
+pending.json 改名成 skipped.json，備份留著不刪）。不然合併一直出錯時程式已經是最新版、更新按鈕按不了，就永遠卡住。
 
 指令：
   python update.py --check    印出 JSON：有沒有新版、目前/最新版本、更新內容
   python update.py            更新（面板的「更新」按鈕在背景跑這個，跑完重開 start.bat）
   python update.py --resume   把上次沒合併完的備份合併回去（沒有就什麼都不做）
+  python update.py --skip     放棄合併上次沒合併完的備份（備份留著）
 """
 import hashlib
 import io
@@ -37,6 +40,8 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -57,6 +62,7 @@ NOT_MERGED = ("skills/_unknown",)
 # 本機也會改、但用新版蓋掉就好的檔案：技能樹（python tree.py --update 會重抓）
 UPSTREAM_WINS = ["data/skill_tree.json"]
 PENDING = "pending.json"        # 備份資料夾裡有這個 = 還沒合併回去
+SKIPPED = "skipped.json"        # 使用者按了「略過」：不合併，但備份留著（不輪替刪掉）
 EXIT_LATEST = 3                 # 已經是最新版（面板看到 0 才重新開啟）
 MAIN_LOCK, PICKER_PORT = 8799, 8765   # auto_skill.py 綁的鎖、picker.py 的網頁
 NO_WINDOW = 0x08000000
@@ -163,8 +169,13 @@ def git_install(st):
 # ---------- 下載版 ----------
 def _get(url, timeout=60):
     req = urllib.request.Request(url, headers={"User-Agent": "ninja-meow-auto-updater"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429) and url.startswith(API):
+            raise RuntimeError("GitHub 暫時限制查詢次數（沒登入每小時 60 次），請過一小時再試") from e
+        raise
 
 
 def _installed():
@@ -174,13 +185,15 @@ def _installed():
         return {}
 
 
-def zip_state():
+def zip_state(walk=False):
+    """walk=False（--check，每次開面板都跑）：不知道目前版本時只跟最新版比一次；
+    walk=True（真的要更新）才往回找舊版。GitHub API 沒登入每小時只有 60 次"""
     head = json.loads(_get(f"{API}/commits/{BRANCH}"))
     sha, date = head["sha"], head["commit"]["committer"]["date"][:10]
     inst = _installed()
     cur = inst.get("commit")
-    if not cur:  # 第一次：程式檔跟最新版完全一樣就記成最新版，不用更新
-        cur = _adopt(sha, date)
+    if not cur:  # 第一次：找出本機是哪一版
+        cur = _adopt(sha, date, walk)
         inst = _installed()
     st = {"mode": "zip", "latest": f"{sha[:7]} {date}", "sha": sha,
           "current": f"{cur[:7]} {inst.get('date', '')}".strip() if cur else "下載版（不知道是哪一版）"}
@@ -215,34 +228,79 @@ def _tree(sha):
     return {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
 
 
-def _adopt(sha, date):
+LOOSE = {f"ninja_auto/{f}" for f in UPSTREAM_WINS}  # 本機會改、更新時用新版蓋掉的（tree.py --update）
+
+
+def _fit(files):
+    """本機跟某一版的檔案清單 files {路徑: hash} 有多像。程式檔有一個不一樣 → None（不是這版）；
+    不然回傳 (資料檔對得上的個數, 對不上的個數（不在、或圖片內容不同）)。
+    index.json（出現次數本機會改）和 LOOSE 只看在不在。
+    圖片要比內容：卡片、頭像是流水號，本機自己新增的 c0200 跟新版的 c0200 檔名一樣、內容不同，
+    只看在不在的話，只更新資料的新版會被當成已經裝好（2026-12-09 審查發現）"""
+    ok = miss = 0
+    for rel, h in files.items():
+        if rel.startswith(DATA_PREFIX) or rel in LOOSE:
+            loose = rel in LOOSE or rel.endswith("/index.json")
+            if (TOP / rel).exists() if loose else _same_code(rel, h):
+                ok += 1
+            else:
+                miss += 1
+        elif not _same_code(rel, h):
+            return None
+    return ok, miss
+
+
+def _adopt(sha, date, walk):
     """還沒有 installed.json 的下載版：找出本機是哪一版，記進 installed.json。
-    先比最新版：程式檔（資料夾以外的）都一樣、資料夾的檔案都在 → 已經是最新版。
-    不是的話往回找程式檔完全一樣的舊版，當成「上一版」。以前找不到就沒有上一版可比，
-    合併時每張新版沒有的卡片、頭像都被當成本機新增，新版刪掉的垃圾卡又被加回去（2026-12-09 審查發現）。
-    都對不上（改過程式、或比 ADOPT_MAX 版還舊）回 None：照舊全部當本機新增，寧可多加回去也不弄丟本機的"""
+    先比最新版：程式檔都一樣、資料檔也都對得上 → 已經是最新版。
+    walk=True 才往回找舊版（每版一次 API）：程式檔一樣的那幾版裡，「對得上 − 對不上」最多的就是本機那版
+    （只更新資料的 commit 程式檔都一樣，要靠圖片分出是哪一版。不能只看對不上最少：舊版的檔案比較少，
+    對不上的一定比較少；本機刪掉的卡兩邊都算對不上）。一樣多取舊的：猜舊了只是多下載一次，
+    猜新了新版的卡會被當成本機的、本機刪掉的判斷也會錯。
+    以前找不到上一版，合併時每張新版沒有的卡片、頭像都被當成本機新增，新版刪掉的垃圾卡又被加回去。
+    都對不上（改過程式、或比 ADOPT_MAX 版還舊）回 None：照舊全部當本機新增，寧可多加回去也不弄丟本機的。
+    對不上也記進 installed.json（checked），同一個最新版不再重比：不然每次開面板都打二十幾次 API，
+    沒登入每小時 60 次很快用完，連更新都會失敗"""
+    inst = _installed()
+    if inst.get("checked") == sha and (inst.get("walked") or not walk):
+        return None
     try:
         files = _tree(sha)
     except Exception:
         return None
-    # 資料夾裡的檔案本機會改（出現次數），只看在不在；新版多了的卡片、頭像就要更新
-    if all((TOP / rel).exists() if rel.startswith(DATA_PREFIX) else _same_code(rel, h) for rel, h in files.items()):
+    fit = _fit(files)
+    if fit is not None and fit[1] == 0:
         save_installed(sha, date, files)
         return sha
-    try:
-        commits = json.loads(_get(f"{API}/commits?sha={BRANCH}&per_page={ADOPT_MAX + 1}"))
-    except Exception:
-        return None
-    for c in commits:
-        if c["sha"] == sha:
-            continue
+    if walk:
+        def score(f, i):  # 越小越像；一樣的話舊的（i 大）在前
+            return f[1] - f[0], -i
+        cands = [(score(fit, 0), sha, date, files)] if fit is not None else []
         try:
-            old = _tree(c["sha"])
+            commits = json.loads(_get(f"{API}/commits?sha={BRANCH}&per_page={ADOPT_MAX + 1}"))
         except Exception:
             return None
-        if all(_same_code(rel, h) for rel, h in old.items() if not rel.startswith(DATA_PREFIX)):
-            save_installed(c["sha"], c["commit"]["committer"]["date"][:10], old)
-            return c["sha"]
+        for i, c in enumerate(commits):
+            if c["sha"] == sha:
+                continue
+            try:
+                old = _tree(c["sha"])
+            except Exception:
+                return None  # 網路、次數用完：不記下來，下次再找
+            f = _fit(old)
+            if f is None:
+                if cands:  # 程式一樣的版本是連在一起的，再往前程式就不一樣了
+                    break
+                continue
+            cands.append((score(f, i), c["sha"], c["commit"]["committer"]["date"][:10], old))
+            if f[1] == 0:  # 全部對得上；更舊的檔案更少、分數只會更差，不用再找
+                break
+        if cands:
+            _, s, d, fl = min(cands, key=lambda x: x[0])
+            save_installed(s, d, fl)
+            return s
+    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(INSTALLED, json.dumps({"commit": None, "checked": sha, "walked": walk}))
     return None
 
 
@@ -314,7 +372,8 @@ def backup(base):
 
 def prune_backups():
     """只留最近 KEEP_BACKUPS 份；還沒合併回去的那份永遠不刪"""
-    old = sorted(p for p in BACKUPS.iterdir() if p.is_dir() and not (p / PENDING).exists())
+    old = sorted(p for p in BACKUPS.iterdir() if p.is_dir() and not (p / PENDING).exists()
+                 and not (p / SKIPPED).exists())
     for p in old[:-KEEP_BACKUPS]:
         shutil.rmtree(p, ignore_errors=True)
 
@@ -322,6 +381,31 @@ def prune_backups():
 def pending_backups():
     return sorted(p for p in BACKUPS.glob("*") if p.is_dir() and not p.name.endswith(".tmp")
                   and (p / PENDING).exists()) if BACKUPS.exists() else []
+
+
+def _pending_info(snap):
+    try:
+        return json.loads((snap / PENDING).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def last_error():
+    """上次合併失敗的錯誤（面板顯示用）；沒有失敗過回 None"""
+    for snap in reversed(pending_backups()):
+        err = _pending_info(snap).get("error")
+        if err:
+            return err
+    return None
+
+
+def skip():
+    """放棄合併：pending.json 改名成 skipped.json，備份資料夾留著（裡面是更新前的卡片、紀錄，可以自己找回來）"""
+    todo = pending_backups()
+    for snap in todo:
+        (snap / PENDING).replace(snap / SKIPPED)
+        say(f"略過合併，本機資料的備份留在 {snap}")
+    return len(todo)
 
 
 # ---------- 合併 ----------
@@ -372,6 +456,12 @@ class Merger:
         h = file_sha(self.snap / rel)
         return h is not None and h != self.base.get(rel) and h != file_sha(ROOT / rel)
 
+    def local_removed(self, rel):
+        """上一版就有、本機刪掉了（模擬選卡網頁手動刪除／合併、主迴圈自動合併重複卡、自己刪檔），新版也沒改過：
+        換成新版時它會被放回來，要再拿掉。新版改過的（作者重新截過圖）就用新版的"""
+        return rel in self.base and (self.snap / rel.split("/")[0]).is_dir() and not (self.snap / rel).exists() \
+            and file_sha(ROOT / rel) == self.base[rel]
+
     def cards(self):
         import cards as cm
         idx = self.snap / "cards" / "index.json"
@@ -411,8 +501,19 @@ class Merger:
         for k, s in stats.items():
             if k in db.data:
                 db.data[k].update(s)
+        # 本機刪掉／合併掉的卡別加回來。紀錄檔不動，跟更新前本機的樣子一樣
+        # （CardDB.merge/delete 當時只改了 picks.csv；合併到哪張這裡也不知道）。
+        # 本機有卡對到它的就留著：例如本機的 c0210 合併了上一版的 c0050，這次 c0210 對回 c0050
+        keep = set(stats) | {v for v in self.mapping.values() if v}
+        removed = 0
+        for cid in [c for c in db.data if c not in keep and self.local_removed(f"cards/{c}.png")]:
+            db.data.pop(cid)
+            db._mask_cache.pop(cid, None)
+            for suffix in (".png", "_icon.png"):
+                (cm.CARD_DIR / f"{cid}{suffix}").unlink(missing_ok=True)
+            removed += 1
         db.save()
-        self.report.append(f"卡片：保留本機新增 {added} 張，對到新版已有的 {mapped} 張")
+        self.report.append(f"卡片：保留本機新增 {added} 張，對到新版已有的 {mapped} 張，本機刪掉的 {removed} 張不加回來")
 
     def gallery(self, folder, prefix, label):
         import cv2
@@ -461,8 +562,16 @@ class Merger:
         for k, s in stats.items():
             if k in g.data:
                 g.data[k].update(s)
+        keep = set(stats) | {v for v in self.mapping.values() if v}
+        removed = 0
+        for k in [k for k in g.data if k not in keep and self.local_removed(f"{folder}/{k}.png")]:
+            g.data.pop(k)
+            g.vecs.pop(k, None)
+            g.imgs.pop(k, None)
+            (g.dir / f"{k}.png").unlink(missing_ok=True)
+            removed += 1
         g._save()
-        self.report.append(f"{label}：保留本機新增 {added} 個")
+        self.report.append(f"{label}：保留本機新增 {added} 個" + (f"，本機刪掉的 {removed} 個不加回來" if removed else ""))
 
     def icons(self):
         added = 0
@@ -481,7 +590,11 @@ class Merger:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, dst)
             added += 1
-        self.report.append(f"技能圖示：保留本機新增 {added} 個")
+        removed = 0
+        for rel in [r for r in self.base if r.startswith("skills/") and self.local_removed(r)]:
+            (ROOT / rel).unlink(missing_ok=True)
+            removed += 1
+        self.report.append(f"技能圖示：保留本機新增 {added} 個" + (f"，本機刪掉的 {removed} 個不加回來" if removed else ""))
 
     # 紀錄檔裡的編號
     def _remap(self, v):
@@ -558,11 +671,22 @@ class Merger:
 def merge_data(snap):
     """把備份 snap 合併回目前的資料夾；做完拿掉 pending.json。可以重跑"""
     m = Merger(snap)
-    m.cards()
-    m.gallery("monsters", "m", "Boss 頭像")
-    m.gallery("characters", "p", "角色頭像")
-    m.icons()
-    m.rewrite_logs()
+    try:
+        m.cards()
+        m.gallery("monsters", "m", "Boss 頭像")
+        m.gallery("characters", "p", "角色頭像")
+        m.icons()
+        m.rewrite_logs()
+    except Exception as e:
+        # 記進 pending.json：面板的更新視窗會顯示，讓使用者重試或略過（不然看不到原因、一直卡著）
+        info = _pending_info(snap)
+        info.update(error=f"{type(e).__name__}: {e}", trace=traceback.format_exc(),
+                    error_time=time.strftime("%Y-%m-%d %H:%M:%S"))
+        try:
+            _write_atomic(snap / PENDING, json.dumps(info, ensure_ascii=False))
+        except OSError:
+            pass
+        raise
     (snap / PENDING).unlink()
     return m
 
@@ -614,7 +738,7 @@ def run():
     resume()
     git = has_git()
     say("檢查新版…")
-    st = git_state() if git else zip_state()
+    st = git_state() if git else zip_state(walk=True)
     if st.get("problem"):
         raise RuntimeError(st["problem"])
     if _latest(st):
@@ -652,12 +776,17 @@ def main():
         print(json.dumps(check(), ensure_ascii=False))
         return 0
     try:
+        if "--skip" in sys.argv:
+            skip()
+            return 0
         if "--resume" in sys.argv:
             resume()
             return 0
         changed = run()
     except Exception as e:
         say(f"[錯誤] {e}")
+        for ln in traceback.format_exc().rstrip().splitlines():  # 寫進 run.log，回報問題時看得到在哪一行
+            say("  " + ln)
         return 1
     return 0 if changed else EXIT_LATEST
 

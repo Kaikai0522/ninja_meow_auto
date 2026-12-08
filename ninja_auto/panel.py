@@ -357,6 +357,8 @@ class Panel(tk.Tk):
         self.upd_info, self.upd_win, self.upd_proc = None, None, None
         self.upd_btn = Btn(rail, "檢查更新", "link", self._update_dialog, font=(UI, 9), padx=16, pady=4, width=150)
         self.upd_btn.pack(side="bottom", anchor="w", pady=(0, d(6)))
+        if updater.pending_backups():
+            self.upd_btn.set("⚠  更新沒做完", "stop")
 
         # 狀態：開始前檢查（有沒做好的才顯示）+ 目前在做什麼 + 計數 + 紀錄
         self.check_box = Box(self.page["狀態"])
@@ -1751,8 +1753,9 @@ class Panel(tk.Tk):
         """上次更新還沒把本機資料合併回去（launch.py 會接著做）：先別讓主迴圈、模擬選卡用舊編號寫紀錄"""
         if not updater.pending_backups():
             return False
-        self._append("[warn] 上次更新還沒做完：請關掉面板再用 start.bat 開一次，會自動接著做完", "warn")
+        self._append("[warn] 上次更新還沒把本機資料合併回去，在跳出的更新視窗重試或略過", "warn")
         self.show_page("狀態")
+        self._update_dialog()
         return True
 
     def _open_picker(self):
@@ -1991,7 +1994,9 @@ class Panel(tk.Tk):
     def _update_event(self, kind, val):
         if kind == "upd_info":
             self.upd_info = val
-            if val.get("available"):
+            if updater.pending_backups():
+                self.upd_btn.set("⚠  更新沒做完", "stop")
+            elif val.get("available"):
                 self.upd_btn.set("⬆  有新版本", "go")
             if self.upd_win is not None and self.upd_win.winfo_exists() and not self.upd_proc:
                 self._fill_update()
@@ -2010,7 +2015,9 @@ class Panel(tk.Tk):
                                  creationflags=subprocess.CREATE_NEW_CONSOLE)
                 self.destroy()
                 return
-            if self.upd_win is not None and self.upd_win.winfo_exists():
+            if self.upd_win is not None and self.upd_win.winfo_exists() and updater.pending_backups():
+                self._fill_update()  # 合併失敗：顯示錯誤，換成「重試合併」／「略過」
+            elif self.upd_win is not None and self.upd_win.winfo_exists():
                 latest = val == updater.EXIT_LATEST
                 self.upd_msg.configure(text="已經是最新版" if latest else
                                        "更新失敗，看上面的訊息。本機資料有備份，重新開啟面板時會接著合併回去。",
@@ -2044,6 +2051,8 @@ class Panel(tk.Tk):
         self.upd_go = Btn(acts, "更新並重新開啟", "go", self._run_update, padx=16, pady=6)
         self.upd_go.pack(side="right")
         Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
+        # 合併一直失敗時的退路：放棄合併（備份留著），面板才能繼續用；平常不顯示
+        self.upd_skip = Btn(acts, "略過", "ghost", self._skip_merge, padx=14, pady=6)
         self._fill_update()
         if self.upd_info is None or self.upd_info.get("error"):  # 還沒檢查過、上次失敗：再檢查一次
             self.upd_info = None
@@ -2053,8 +2062,21 @@ class Panel(tk.Tk):
 
     def _fill_update(self):
         info = self.upd_info
+        self.upd_go.cmd = self._run_update
+        self.upd_skip.pack_forget()
         self.upd_text.configure(state="normal")
         self.upd_text.delete("1.0", "end")
+        if updater.pending_backups():  # 上次更新還沒把本機資料合併回去：先處理這個
+            err = updater.last_error()
+            self.upd_ver.configure(text="上次更新已換成新版，但本機的卡片等資料還沒合併回去")
+            if err:
+                self.upd_text.insert("end", err)
+                self.upd_skip.pack(side="right", padx=(0, d(8)))
+            self.upd_msg.configure(text="合併失敗。可以再試一次；一直失敗就按「略過」（本機資料的備份會留著）"
+                                   if err else "", fg=C["err"])
+            self.upd_go.set("重試合併", "go")
+            self.upd_text.configure(state="disabled")
+            return
         if info is None:
             self.upd_ver.configure(text="檢查中…")
             self.upd_go.set("更新並重新開啟", "ghost")
@@ -2072,8 +2094,11 @@ class Panel(tk.Tk):
 
     def _run_update(self):
         info = self.upd_info
-        if self.upd_proc or not info or not info.get("available") or info.get("error") or info.get("problem"):
+        resume = bool(updater.pending_backups())  # 上次沒合併完：只重跑合併（程式已經是新版，更新按鈕本來按不了）
+        if self.upd_proc or not resume and (not info or not info.get("available") or info.get("error")
+                                             or info.get("problem")):
             return
+        self.upd_skip.pack_forget()
         self.upd_msg.configure(text="更新中，請不要關掉面板…", fg=C["hint"])
         self.upd_go.set("更新中…", "ghost")
         self.upd_text.configure(state="normal")
@@ -2090,11 +2115,32 @@ class Panel(tk.Tk):
                 except subprocess.TimeoutExpired:
                     p.kill()
                     p.wait()
-            proc = self.upd_proc = self._spawn("update.py", capture=True)
+            proc = self.upd_proc = self._spawn("update.py", *(["--resume"] if resume else []), capture=True)
             for raw in proc.stdout:
                 self.lines.put(("upd_line", raw.decode("utf-8", "replace").rstrip()))
             self.lines.put(("upd_exit", proc.wait()))
         threading.Thread(target=work, daemon=True).start()
+
+    def _skip_merge(self):
+        """放棄合併上次更新的本機資料（update.py --skip）：面板才能繼續用；備份資料夾留著"""
+        if self.upd_proc or not updater.pending_backups():
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno("略過合併", "這次更新前本機新增的卡片、Boss、頭像不會加回來，"
+                                             "紀錄檔裡的編號也不會改。備份會留在 logs\\update_backup。\n\n確定略過？",
+                                   parent=self.upd_win):
+            return
+        try:
+            out = subprocess.run([python_exe(), "update.py", "--skip"], cwd=ROOT, capture_output=True, timeout=30,
+                                 creationflags=NO_WINDOW, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+            for ln in out.stdout.decode("utf-8", "replace").splitlines():
+                self.runlog.write("[更新] " + ln)
+        except (OSError, subprocess.SubprocessError) as e:
+            self.upd_msg.configure(text=f"略過失敗：{e}", fg=C["err"])
+            return
+        self.upd_btn.set("檢查更新", "link")
+        self.upd_win.destroy()
+        self._flash("已略過，可以按「開始」了")
 
     def _stop_all(self):
         self.stopping = True

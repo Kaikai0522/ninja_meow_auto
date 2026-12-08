@@ -73,8 +73,13 @@ def main():
         shutil.copyfile(HERE / "config.example.json", cfg)
 
     # 上次更新到一半停掉（關面板、斷電）：還沒把本機的卡片等資料合併回去的，先做完（沒有的話馬上結束）
-    if (HERE / "update.py").exists():
-        subprocess.call([sys.executable, "update.py", "--resume"], cwd=HERE)
+    # 失敗的話停下來讓使用者看到錯誤（不然視窗馬上關掉，面板又不讓按「開始」，看不出為什麼）
+    if (HERE / "update.py").exists() and subprocess.call([sys.executable, "update.py", "--resume"], cwd=HERE):
+        print("\n上次更新的本機資料沒能合併回去（錯誤在上面）。開啟面板後點左下的「更新沒做完」可以重試或略過。")
+        try:
+            input("按 Enter 開啟控制面板...")
+        except EOFError:
+            pass
 
     subprocess.Popen([str(VPYW), "panel.py"], cwd=HERE, close_fds=True,
                      creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
