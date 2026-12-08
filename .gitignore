@@ -12,6 +12,8 @@ ninja_auto/logs/
 ninja_auto/shots/
 ninja_auto/skills/_unknown/
 ninja_auto/data/*.tmp
+# 下載版（沒有 .git）目前是哪一版，更新功能（update.py）寫的
+ninja_auto/data/installed.json
 
 # 會放進版本庫、大家共用的辨識資料（新環境打開就能用）：
 #   data/skill_tree.json（技能樹，來源 catshino.org，可用 python tree.py --update 更新）

@@ -49,6 +49,23 @@
 - **zip**：`logs/reports/回報_時間.zip`，只留最近 10 個。內容有 `描述.txt`、`環境.txt`（版本：有 git 就寫 commit 和日期，沒有就寫「下載版」＋程式檔最新修改日；Windows、Python、遊戲在哪跑、截圖解析度）、`run.log`、`config.json`、`截圖/`。
 - 不自動上傳：上傳要放金鑰，不適合公開 repo。
 
+### 更新（`update.py`）
+
+2026-12-09 使用者要求：別人照網路教學 `git pull` 會失敗或把自己記錄的卡片刪掉，所以做成面板按鈕。
+
+- **問題**：`cards/`、`monsters/`、`characters/`、`skills/` 放進版本庫共用，但主迴圈一直寫（`index.json` 的出現次數每場都變），編號又是流水號，兩台電腦各自新增會撞號（都叫 c0334 卻是不同張）。
+- **面板**：導覽列左下「檢查更新」。開面板時背景跑 `update.py --check`，有新版就變成「⬆ 有新版本」。點了開視窗：目前／最新版本、這次的 commit 標題、不能自動更新的原因（紅字）、「更新並重新開啟」。按下先停掉主迴圈和模擬選卡並等它們結束，背景跑 `update.py`，輸出顯示在視窗也寫進 run.log（`[更新]`）；結束代碼 0 = 換了新版 → 用新主控台開 `start.bat`（requirements 變了 `launch.py` 會補裝）再關掉面板；3 = 已經是最新；其他 = 失敗。
+- **兩種安裝方式**：
+  - 有 `.git` 而且 `git` 指令能用：`git fetch`，資料夾還原成 HEAD（`checkout` + `clean`，不加 `-x`，`skills/_unknown` 不動）再 `merge --ff-only`。資料夾以外的程式檔有改過、或有自己的 commit（作者的開發環境）就拒絕，請使用者自己用 git。git 指令一律加 `-c core.quotepath=off`，不然中文檔名會變成八進位跳脫字元、對不到上一版。
+  - 下載版：GitHub API 拿 main 的 commit，下載 codeload 的 zip 整個蓋過去；上一版有、新版刪掉、本機沒改過的檔案一起刪。版本記在 `data/installed.json`（commit、日期、每個檔案的 git blob hash，不進版本庫）。還沒有這個檔時用 API 的檔案清單比對：程式檔都一樣、資料夾的檔案都在，就直接記成最新版，剛下載的人不會看到「有新版本」。比對時容許 CRLF。
+- **合併**（`Merger`）：先把資料夾和 `logs/*.json*`、`logs/*.csv`、`config.json` 備份到 `logs/update_backup/時間/`（留 2 份），換成新版後拿備份比。「本機新增」= 備份的檔案跟上一版（git HEAD 或 `installed.json`）、新版都不一樣。
+  - 卡片：沒改過、新版也有 → 同一張。其他的用 `CardDB.find`（同系列、loose）在新版找同一張卡；找不到又是上一版就有的 → 新版刪掉了（編號對到 None）；找不到的本機新卡 → 加進去，編號沒被占用就沿用，不然換新編號。
+  - Boss／角色頭像：頭像向量相似 ≥ `stageinfo.MATCH_TH` 就是同一隻；本機有 `traits_manual`（手動修改）或新版還沒讀到特性的，用本機的特性；名稱新版沒填就用本機的。
+  - 技能圖示（含 `_ult`、`_cards`、`_bar`）：同資料夾已有一樣內容的就跳過；檔名被占用就換成 `系列_N.png`。
+  - 出現次數、第一次／最後一次看到的時間保留本機的（幾筆對到同一個編號就加起來）。
+  - 換了編號的：`logs/` 的 `.json`、`.jsonl`、`.csv` 和 `config.json` 裡完全等於舊編號的字串（含 dict 的 key）一次換掉。
+- **測試**：別在這個資料夾按更新（會被「改過程式碼」擋下，但 `--check` 會 `git fetch`）。用暫存資料夾：`git clone --bare` 當遠端，clone 一份當作者、一份當使用者，兩邊各自新增撞號的卡片／Boss／頭像／圖示再跑 `update.py`；下載版用 `git archive` 做 zip，把 `update._get` 換成讀本機檔案。
+
 ## 模擬選卡網頁（`picker.py` + `picker.html` + `sim.py`）
 
 本機網頁 http://127.0.0.1:8765，從面板導覽列「模擬選卡」或「選技能」頁「教程式照你的想法選卡」開。按的時候面板先看 `loadout_skills` 有沒有任何一組填了技能樹的技能（`Panel._has_loadout`）；都沒填就不開瀏覽器，切到「配裝」頁並在頂端顯示紅字提示（離開那頁就收起來）。網頁裡「還沒有設定好的配裝／先用隨機的開場技能」只在面板以外的方式開網頁時才看得到。模擬一場場戰鬥讓使用者選卡，程式從中學選法（學習見 [brain.md](brain.md#從模擬選卡學braintrain)，出卡規則見 [brain.md](brain.md#模擬出卡simsessiondraw)）。

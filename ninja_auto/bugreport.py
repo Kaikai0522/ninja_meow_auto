@@ -163,6 +163,11 @@ def version():
             return v + ("（有改過的檔案）" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         pass
+    try:  # 用面板「更新」裝過的下載版會記下 commit（update.py）
+        inst = json.loads((ROOT / "data" / "installed.json").read_text(encoding="utf-8"))
+        return f"下載版 {inst['commit'][:7]} {inst.get('date', '')}".strip()
+    except (OSError, ValueError, KeyError):
+        pass
     newest = max((p.stat().st_mtime for p in ROOT.glob("*.py")), default=0)
     return "下載版，程式檔最新修改 " + time.strftime("%Y-%m-%d", time.localtime(newest))
 

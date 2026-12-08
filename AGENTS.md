@@ -43,6 +43,7 @@
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
+| `update.py` | 面板「更新」：備份 → 換成 GitHub 新版（git 或下載 zip）→ 把本機新增的卡片、Boss、頭像、技能圖示合併回去，撞號就換編號並改寫紀錄檔，見 [ui.md](docs/dev/ui.md#更新updatepy) |
 | `bugreport.py` | 問題回報：`logs/run.log`、`logs/recent_shots/`（主迴圈存的最近截圖）、打包 `logs/reports/*.zip`、GitHub issue 網址，見 [ui.md](docs/dev/ui.md#問題回報bugreportpy) |
 | `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；技能樹沒有的卡（緊急屏障修復）用標題當檔名；`skills/_ult/` 放角色大招圖示，這個資料夾就是大招清單；`skills/_unknown/` 只放標題讀不出來、或系列不能確定的圖示；`skills/_bar/` 技能欄樣板 |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |

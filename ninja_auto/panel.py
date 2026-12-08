@@ -271,6 +271,7 @@ class Panel(tk.Tk):
         self.protocol("WM_SAVE_YOURSELF", self._end_session)
         self.after(100, self._poll)
         self._fit_screen()
+        self._check_update()
 
     # ---------- 版面 ----------
     def _layout(self):
@@ -293,6 +294,9 @@ class Panel(tk.Tk):
             self.page[name] = p = tk.Frame(main, bg=C["bg"])
             tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=(UI, 18)).pack(anchor="w", pady=(0, g))
         Btn(rail, "◇  模擬選卡", "ghost", self._open_picker, padx=16, pady=8, width=150).pack(side="bottom", anchor="w")
+        self.upd_info, self.upd_win, self.upd_proc = None, None, None
+        self.upd_btn = Btn(rail, "檢查更新", "link", self._update_dialog, font=(UI, 9), padx=16, pady=4, width=150)
+        self.upd_btn.pack(side="bottom", anchor="w", pady=(0, d(6)))
 
         # 狀態：開始前檢查（有沒做好的才顯示）+ 目前在做什麼 + 計數 + 紀錄
         self.check_box = Box(self.page["狀態"])
@@ -1643,6 +1647,9 @@ class Panel(tk.Tk):
                 if isinstance(line, tuple) and line[0] == "tool":  # 選技能頁的工具跑完了
                     self._tool_done(line[1], line[2])
                     continue
+                if isinstance(line, tuple) and line[0].startswith("upd"):  # 檢查更新／更新的輸出
+                    self._update_event(*line)
+                    continue
                 if isinstance(line, tuple) and line[0] == "crash":  # 輸出裡有 Traceback
                     self._offer_report(line[1])
                     continue
@@ -1782,6 +1789,125 @@ class Panel(tk.Tk):
         Btn(acts, "取消" if not source else "不用", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
         self._center(win)
         dark_titlebar(win)
+
+    # ---------- 更新（update.py） ----------
+    def _check_update(self):
+        """背景跑 update.py --check；有新版就把導覽列的「檢查更新」換成「有新版本」"""
+        def work():
+            try:
+                r = subprocess.run([python_exe(), "update.py", "--check"], cwd=ROOT, capture_output=True,
+                                   timeout=180, creationflags=NO_WINDOW,
+                                   env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                info = json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+            except Exception as e:
+                info = {"error": f"檢查更新失敗：{e}"}
+            self.lines.put(("upd_info", info))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_event(self, kind, val):
+        if kind == "upd_info":
+            self.upd_info = val
+            if val.get("available"):
+                self.upd_btn.set("⬆  有新版本", "go")
+            if self.upd_win is not None and self.upd_win.winfo_exists() and not self.upd_proc:
+                self._fill_update()
+        elif kind == "upd_line":
+            self.runlog.write("[更新] " + val)
+            if self.upd_win is not None and self.upd_win.winfo_exists():
+                self.upd_text.configure(state="normal")
+                self.upd_text.insert("end", val + "\n")
+                self.upd_text.see("end")
+                self.upd_text.configure(state="disabled")
+        elif kind == "upd_exit":
+            self.upd_proc = None
+            if val == 0:  # 換成新版了：用 start.bat 重開（requirements 有變的話 launch.py 會補裝套件）
+                self.runlog.write("[sys ] 更新完成，重新開啟")
+                subprocess.Popen(["cmd", "/c", "start.bat"], cwd=ROOT.parent,
+                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
+                self.destroy()
+                return
+            if self.upd_win is not None and self.upd_win.winfo_exists():
+                self.upd_msg.configure(text="已經是最新版" if val == 3 else
+                                       "更新失敗，看上面的訊息；本機資料沒有遺失（備份在 logs\\update_backup）",
+                                       fg=C["ok"] if val == 3 else C["err"])
+                self.upd_go.set("關閉", "ghost")
+                self.upd_go.cmd = self.upd_win.destroy
+
+    def _update_dialog(self):
+        if self.upd_win is not None and self.upd_win.winfo_exists():
+            self.upd_win.lift()
+            return
+        win = self.upd_win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title("更新")
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text="更新", bg=C["bg"], fg=C["text"], font=(UI, 12, "bold")).pack(anchor="w")
+        self.upd_ver = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9), justify="left")
+        self.upd_ver.pack(anchor="w", pady=(d(6), d(4)))
+        self.upd_text = tk.Text(win, bg=C["card"], fg=C["text"], relief="flat", bd=0, wrap="char", font=(UI, 9),
+                                width=60, height=9, padx=d(8), pady=d(6), highlightthickness=0)
+        self.upd_text.pack(fill="x")
+        tk.Label(win, text="你記錄到的卡片、Boss、角色頭像、技能圖示，還有設定、模擬選卡的回答和紀錄都會保留，"
+                           "更新前也會先備份。執行中的自動選技能和模擬選卡會先停止，更新完自動重新開啟。",
+                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.8i", justify="left").pack(anchor="w",
+                                                                                                pady=(d(8), 0))
+        self.upd_msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=(UI, 9), wraplength="4.8i",
+                                justify="left")
+        self.upd_msg.pack(anchor="w")
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(10), 0))
+        self.upd_go = Btn(acts, "更新並重新開啟", "go", self._run_update, padx=16, pady=6)
+        self.upd_go.pack(side="right")
+        Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
+        self._fill_update()
+        if self.upd_info is None or self.upd_info.get("error"):  # 還沒檢查過、上次失敗：再檢查一次
+            self.upd_info = None
+            self._check_update()
+        self._center(win)
+        dark_titlebar(win)
+
+    def _fill_update(self):
+        info = self.upd_info
+        self.upd_text.configure(state="normal")
+        self.upd_text.delete("1.0", "end")
+        if info is None:
+            self.upd_ver.configure(text="檢查中…")
+            self.upd_go.set("更新並重新開啟", "ghost")
+        else:
+            self.upd_ver.configure(text=f"目前版本：{info.get('current', '?')}\n最新版本：{info.get('latest', '?')}")
+            if info.get("changes"):
+                self.upd_text.insert("end", "這次更新的內容：\n" + "\n".join("・" + c for c in info["changes"]))
+            elif info.get("available"):
+                self.upd_text.insert("end", "不知道目前是哪一版，更新後就會記下來。")
+            problem = info.get("error") or info.get("problem")
+            ok = info.get("available") and not problem
+            self.upd_msg.configure(text=problem or ("" if ok else "已經是最新版"), fg=C["err"] if problem else C["ok"])
+            self.upd_go.set("更新並重新開啟", "go" if ok else "ghost")
+        self.upd_text.configure(state="disabled")
+
+    def _run_update(self):
+        info = self.upd_info
+        if self.upd_proc or not info or not info.get("available") or info.get("error") or info.get("problem"):
+            return
+        self._stop_all()
+        for p in [self.proc, *self.helpers]:  # 等背景程式真的結束（主迴圈會寫卡片資料庫）
+            if p:
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        self.upd_msg.configure(text="更新中，請不要關掉面板…", fg=C["hint"])
+        self.upd_go.set("更新中…", "ghost")
+        self.upd_text.configure(state="normal")
+        self.upd_text.delete("1.0", "end")
+        self.upd_text.configure(state="disabled")
+        proc = self.upd_proc = self._spawn("update.py", capture=True)
+
+        def read():
+            for raw in proc.stdout:
+                self.lines.put(("upd_line", raw.decode("utf-8", "replace").rstrip()))
+            self.lines.put(("upd_exit", proc.wait()))
+        threading.Thread(target=read, daemon=True).start()
 
     def _stop_all(self):
         self.stopping = True
