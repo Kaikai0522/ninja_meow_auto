@@ -1550,7 +1550,8 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
     if not loadouts.slots_named(current, names):  # 還不知道目前這套是第幾組：先讀一次選單
         got = ch.scan()
         if not got:
-            print("[load] 配裝選單沒有打開，這關不換")
+            ch.close()
+            print(f"[load] {ch.why}，這關不換（到面板「配裝」頁按「讀取配裝名稱」）")
             return False
         loadouts.save_names(got)
         names = loadouts.load_names()
@@ -1598,7 +1599,7 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
         ch.close()
         return False
     if not ch.pick_slot(target):
-        print("[load] 配裝選單沒有打開，這關不換")
+        print("[load] 配裝選單沒有打開，或拖不到選單的頭尾，這關不換")
         return False
     tname = names[target - 1] if target <= len(names) else ""
     got = det.stage.read_lobby(S_scaled(dev.screencap())).get("loadout")
@@ -1626,7 +1627,12 @@ def read_loadout_names(cfg):
     print("[load] 讀取配裝名稱中（約 10 秒）…")
     names = ch.scan()
     if not names:
-        print("[warn] 配裝選單沒有打開：請在遊戲停在任務大廳（看得到「進入關門」）再按一次")
+        ch.close()
+        if ch.why == "配裝選單沒有打開":
+            print("[warn] 配裝選單沒有打開：請在遊戲停在任務大廳（看得到「進入關門」）再按一次")
+        else:  # 讀不完整就整份不存，免得存進錯的組
+            print(f"[warn] 配裝名稱沒讀完整（{ch.why}），這次不存。請在遊戲把配裝先切到第 1 組、停在任務大廳，"
+                  "再按一次；還是不行請把 ninja_auto/shots/loadmenu 資料夾傳給作者")
         return
     ch.close()
     loadouts.save_names(names)

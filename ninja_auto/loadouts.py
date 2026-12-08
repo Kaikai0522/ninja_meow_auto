@@ -19,7 +19,7 @@ OCR 讀名稱可能讀錯，所以換配裝是點「第幾組」的固定位置�
 
 下拉選單（2026-12-04 Google Play 版實機量，寬 1440 座標）：標題列 (700, 1670)，點開後往下列出名稱，
 一次看得到 5 列（列高約 145），要往上拖才看得到後面的；點名稱就換好、選單自己關掉。
-選單會記得上次捲到哪裡，所以先讀看得到的列、跟上次讀到的名稱比，不在最上面才拖（每拖一下都讀一次，到了就停）。清單底色是半透明紫（BGR≈91,52,52，關著時同一處≈30,15,14），
+選單打開時會捲到目前選的那組（起點不一定在頭尾），所以一律拖到「拖了不動、第一列停在固定位置」才算到頂，讀名稱時一路用同名的列算移動距離（Chooser.scan）。清單底色是半透明紫（BGR≈91,52,52，關著時同一處≈30,15,14），
 後面大廳的字（「第155關門」「自動重複」）會透出來被讀到，所以只收置中（x≈700）的文字。
 """
 import json
@@ -35,8 +35,14 @@ ROOT = Path(__file__).resolve().parent
 HEADER = (700, 1670)              # 配裝名稱（下拉選單標題列）
 LIST = (1720, 2480, 440, 1010)    # 點開後清單的範圍 (y0, y1, x0, x1)
 PAGE_SWIPE = ((700, 2300), (700, 1880))  # 往上拖約 3 列
-TOP_ROWS = (1795, 1940, 2085, 2230, 2375)     # 捲到最上面時第 1~5 組的 y
-BOTTOM_ROWS = (1805, 1952, 2100, 2245, 2392)  # 捲到最下面時第 6~10 組的 y
+TOP_ROWS = (1793, 1939, 2086, 2232, 2377)     # 捲到最上面時第 1~5 組的 y（2026-12-08 電腦版實測）
+BOTTOM_ROWS = (1806, 1952, 2097, 2244, 2387)  # 捲到最下面時第 6~10 組的 y
+ROW_H = 146                                   # 列高
+FULL_SCROLL = TOP_ROWS[0] + 5 * ROW_H - BOTTOM_ROWS[0]  # 從最上面捲到最下面共移動多少（約 717 px）
+ALIGN_TOL = 40                                # 列的位置誤差
+MAX_SWIPES = 10                               # 拖到頂（底）最多拖幾下：一下約捲 2.7 組，模擬器可能更少
+DIGIT_FIX = str.maketrans({"q": "9", "g": "9", "o": "0", "O": "0", "l": "1", "I": "1", "|": "1", "i": "1",
+                           "s": "5", "S": "5", "z": "2", "Z": "2", "b": "6", "B": "8"})
 W_IMM, W_WEAK = 2.5, 0.4
 CACHE = ROOT / "logs" / "loadouts.json"
 SLOTS = 10
@@ -282,6 +288,7 @@ class Chooser:
             t = norm(t)
             if t and by1 - by0 >= 30 and abs(x0 + (bx0 + bx1) / 2 - HEADER[0]) <= 60:
                 out.append((t, y0 + (by0 + by1) // 2))
+        self._log({"rows": out}, s)
         return out
 
     def _swipe(self, up=True):
@@ -291,39 +298,170 @@ class Chooser:
         raw = self.dev.screencap()
         self.dev.swipe(*self.S.tap_point(raw, (xa, ya)), *self.S.tap_point(raw, (xb, yb)), 0.5)
         time.sleep(1.0)
+        self._log({"swipe": "up" if up else "down"})
 
-    def _raw_names(self):
-        """上次從選單讀到的名稱（遊戲裡顯示的，不含面板改的），用來判斷清單現在捲到哪"""
-        return list(_cache().get("names") or [])
-
-    def _at_end(self, rows, top, raw):
-        """看得到的列是不是已經在清單最上面（top）／最下面：第一列（最後一列）是第 1（最後一）組、而且在固定位置"""
-        if not rows or len(raw) < SLOTS:
-            return None  # 不知道名稱：只能拖了看有沒有動
-        t, y = rows[0] if top else rows[-1]
-        want = raw[0] if top else raw[SLOTS - 1]
-        ref = TOP_ROWS[0] if top else BOTTOM_ROWS[-1]
-        return t == want and abs(y - ref) <= 45
-
-    def _goto(self, top):
-        """選單開著：捲到最上面（top）或最下面。先看現在的位置，已經到了就不拖
-        （以前固定拖 3 下：選單本來就在最上面時，拖了清單不會動，看起來像在亂點畫面）。回傳最後看到的列"""
-        if self.pos == ("top" if top else "bottom"):
+    @staticmethod
+    def _shift(a, b):
+        """兩次讀到的列 → 清單移動了多少 px（b 的 y − a 的 y）。用同名的列對：兩組可能同名，所以取
+        最多對組都同意的位移。沒有同名的列（拖太遠、讀不到）回傳 None"""
+        ds = [yb - ya for ta, ya in a for tb, yb in b if ta == tb]
+        if not ds:
             return None
-        raw = self._raw_names()
-        rows = self._rows(self._shot())
-        for _ in range(4):
-            end = self._at_end(rows, top, raw)
-            if end:
-                break
+        return max(ds, key=lambda d: (sum(abs(d - e) <= 12 for e in ds), -abs(d)))
+
+    @staticmethod
+    def _aligned(rows, top):
+        """捲到最上面（最下面）時，第一列（最後一列）一定停在固定位置"""
+        if not rows:
+            return False
+        y = rows[0][1] if top else rows[-1][1]
+        return abs(y - (TOP_ROWS[0] if top else BOTTOM_ROWS[-1])) <= ALIGN_TOL
+
+    def _goto(self, top, confirm=1):
+        """選單開著：一直拖到最上面（top）或最下面。拖了清單沒動、而且第一（最後）列停在固定位置才算到了；
+        拖了 MAX_SWIPES 下還沒到、選單被關掉 → 回傳 None。到了回傳那時看到的列。
+        選單打開時會捲到目前選的那組，所以起點可能在任何位置；以前最多拖 4 下、沒檢查就當作到了，
+        拖一下捲得比較少的模擬器（雷電 ADB）停在中間，第 1~5 組全部對不上（2026-12-08 使用者回報）"""
+        if self.pos == ("top" if top else "bottom"):
+            return self._rows(self._shot())
+        rows = self._settled()
+        if confirm == 1 and self._known_end(rows, top):  # 已經在頂（底）就不拖：拖了不動，看起來像在亂點
+            self.pos = "top" if top else "bottom"
+            return rows
+        still = 0
+        for _ in range(MAX_SWIPES + confirm):
+            if not rows:
+                return None
             self._swipe(not top)
             new = self._rows(self._shot())
-            if [t for t, _ in new] == [t for t, _ in rows]:  # 拖了沒動 = 到底了（名稱跟上次讀的不一樣時靠這個）
-                rows = new
-                break
+            d = self._shift(rows, new)
+            still = still + 1 if d is not None and abs(d) <= 10 and self._aligned(new, top) else 0
+            if still >= confirm:  # confirm=2：拖曳偶爾沒被遊戲收到，連續兩下都沒動才算
+                self.pos = "top" if top else "bottom"
+                return new
             rows = new
-        self.pos = "top" if top else "bottom"
+        return None
+
+    def _settled(self, tries=3):
+        """等清單停下來再讀：選單剛打開時還在往上滑的動畫中（2026-12-08 實測第一張比停好的位置高 42 px），
+        連續兩張位置一樣才回傳"""
+        rows = self._rows(self._shot())
+        for _ in range(tries):
+            time.sleep(0.4)
+            new = self._rows(self._shot())
+            d = self._shift(rows, new)
+            if d is not None and abs(d) <= 10:
+                return new
+            rows = new
         return rows
+
+    def _known_end(self, rows, top):
+        """不用拖就知道已經在頂（底）：第一（最後）列是上次讀到的第 1（10）組、這個名稱只有一組在用、位置也對"""
+        names = list(_cache().get("names") or [])
+        if len(names) < SLOTS or not self._aligned(rows, top):
+            return False
+        want = names[0] if top else names[SLOTS - 1]
+        return bool(want) and names.count(want) == 1 and (rows[0] if top else rows[-1])[0] == want
+
+    @staticmethod
+    def _slot_text(t, slot):
+        """沒取名的組顯示編號，OCR 偶爾把「9」讀成「q」之類：換掉常見的錯字後剛好是這組的編號，就當作編號"""
+        if t == str(slot):
+            return t
+        fixed = t.translate(DIGIT_FIX)
+        return fixed if fixed == str(slot) else t
+
+    def scan(self, tries=3):
+        """打開選單、讀全部名稱（不關選單）；讀不完整就從頭再讀，最多 tries 次。說明見 _scan_once"""
+        self._log_reset()
+        for i in range(tries):
+            names = self._scan_once(confirm=1 if i == 0 else 2)  # 重讀時頭尾都連續確認兩下
+            if names or self.why == "配裝選單沒有打開":
+                return names
+            self._log({"retry": i + 1, "why": self.why})
+            self.pos = None
+        return None
+
+    def _scan_once(self, confirm=1):
+        """打開選單、讀全部名稱（不關選單）。回傳 10 組的名稱清單；選單沒打開、或讀不完整回傳 None（原因在 self.why）。
+        先拖到最上面，第 1 列 = 第 1 組；再一下一下往下拖到最下面，每拖一下用同名的列算清單移動了多少，
+        把每列換算回「捲到最上面時的位置」→ 第幾組。拖到底時總共移動的距離一定是 5 組（約 717 px），
+        不是就表示中間有一步沒對上（例如以為到頂其實沒有），不採用"""
+        self.why = ""
+        if not self.is_open(self._shot()) and self._open() is None:
+            self.why = "配裝選單沒有打開"
+            return None
+        rows = self._goto(True, confirm)
+        if rows is None:
+            self.why = "拖不到選單最上面"
+            return None
+        seen = {}  # 第幾組 → [讀到的名稱, ...]
+        offset = 0  # 清單從最上面往上捲了多少 px
+
+        def collect(rows):
+            for t, y in rows:
+                k = (y + offset - TOP_ROWS[0]) / ROW_H
+                slot = round(k) + 1
+                if abs(k - round(k)) * ROW_H <= ALIGN_TOL and 1 <= slot <= SLOTS:
+                    seen.setdefault(slot, []).append(self._slot_text(t, slot))
+
+        collect(rows)
+        still = 0
+        for _ in range(MAX_SWIPES + confirm):
+            self._swipe(True)
+            new = self._rows(self._shot())
+            if not new:
+                self.why = "選單在讀的途中被關掉了"
+                return None
+            d = self._shift(rows, new)
+            if d is None:
+                self.why = "拖一下之後對不上前一張的名稱"
+                return None
+            offset -= d
+            collect(new)
+            rows = new
+            still = still + 1 if abs(d) <= 10 and self._aligned(new, False) else 0
+            # 從頂端算起已經捲了整整 5 組、最後一列也對齊 = 一定到底了（不能再往下捲），不用再拖一下確認
+            if still >= confirm or (confirm == 1 and abs(offset - FULL_SCROLL) <= 15 and self._aligned(new, False)):
+                break
+        else:
+            self.why = "拖不到選單最下面"
+            return None
+        self.pos = "bottom"
+        if abs(offset - FULL_SCROLL) > ALIGN_TOL:
+            self.why = f"從最上面拖到最下面移動了 {offset} px，應該是約 {FULL_SCROLL} px"
+            return None
+        names = [Counter(seen[i]).most_common(1)[0][0] if i in seen else "" for i in range(1, SLOTS + 1)]
+        missing = [i for i in range(1, SLOTS + 1) if not names[i - 1]]
+        if missing:
+            self.why = "第 " + "、".join(map(str, missing)) + " 組沒讀到"
+            return None
+        self._log({"names": names, "offset": offset})
+        return names
+
+    # ---- 除錯紀錄：最近一次讀選單的每張截圖（選單那塊）和讀到的列，放 shots/loadmenu/，使用者回報讀錯時看這個 ----
+    def _log_reset(self):
+        d = ROOT / "shots" / "loadmenu"
+        try:
+            for p in d.glob("*"):
+                p.unlink()
+        except OSError:
+            pass
+        self._n = 0
+
+    def _log(self, rec, img=None):
+        try:
+            import cv2
+            d = ROOT / "shots" / "loadmenu"
+            d.mkdir(parents=True, exist_ok=True)
+            if img is not None:
+                self._n = getattr(self, "_n", 0) + 1
+                rec = {"n": self._n, **rec}
+                cv2.imencode(".png", img[1600:2560, 300:1140])[1].tofile(str(d / f"{self._n:02d}.png"))
+            with open(d / "rows.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": time.strftime("%H:%M:%S"), **rec}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
 
     def _open(self):
         """點配裝名稱打開選單；沒打開（點擊沒吃到）就再點，最多 3 下。回傳 True 或 None"""
@@ -335,39 +473,16 @@ class Chooser:
                 return True
         return None
 
-    @staticmethod
-    def _by_slot(rows, top):
-        """捲到最上面（最下面）時看得到的列 → {第幾組: 名稱}：照固定位置對，滑到一半、半截的列不算"""
-        ys = TOP_ROWS if top else BOTTOM_ROWS
-        out = {}
-        for t, y in rows:
-            k = min(range(5), key=lambda i: abs(ys[i] - y))
-            if abs(ys[k] - y) <= 45:
-                out[k + 1 + (0 if top else 5)] = t
-        return out
-
-    def scan(self):
-        """打開選單、讀全部名稱（不關選單）。回傳 10 組的名稱清單（讀不到的那組是空字串）或 None（選單沒打開）。
-        只讀「最上面」和「最下面」兩頁，照固定位置對第幾組：以前每拖一下就把新看到的名稱接在後面，
-        滑到一半的列被讀成「闪電雲」多出一組，後面的組號全部錯位"""
-        if self._open() is None:
-            return None
-        rows = self._goto(True)
-        got = self._by_slot(rows if rows is not None else self._rows(self._shot()), True)
-        rows = self._goto(False)
-        got.update(self._by_slot(rows if rows is not None else self._rows(self._shot()), False))
-        if not got:
-            return None
-        return [got.get(i, "") for i in range(1, SLOTS + 1)]
-
     def pick_slot(self, slot):
         """點第 slot 組。用固定位置（捲到最上面 1~5 組、捲到最下面 6~10 組），不靠 OCR 讀名稱；
-        選單沒開會先打開。回傳有沒有點"""
+        選單沒開會先打開。回傳有沒有點（拖不到頂／底就不點，回傳 False）"""
         if not 1 <= slot <= SLOTS:
             return False
         if not self.is_open(self._shot()) and self._open() is None:
             return False
-        self._goto(slot <= 5)
+        if self._goto(slot <= 5, confirm=2) is None:  # 沒確定捲到頂（底），點固定位置會點到別組
+            self.close()
+            return False
         rows = TOP_ROWS if slot <= 5 else BOTTOM_ROWS
         for _ in range(TAP_TRIES):  # 點了名稱選單會自己關掉；還開著 = 沒點到，同一個位置再點
             self._tap((HEADER[0], rows[(slot - 1) % 5]))
