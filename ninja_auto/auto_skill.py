@@ -52,8 +52,12 @@ ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤�
 ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
+LOBBY_SLIDE = 1.2             # 進大廳後等畫面停住才讀（頭像位置才對）
 LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）時隔幾秒重讀
-LOBBY_SETTLE = 15             # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
+LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
+LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
+LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
+LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
 
 _ult_ring = np.zeros((2 * ULT_R[1], 2 * ULT_R[1]), np.uint8)
@@ -76,6 +80,39 @@ def imwrite(p, img):
 
 def load_config():
     return json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+
+
+PLAY_MODES = ("manual", "once", "latest", "repeat")
+MODE_NAMES = {"manual": "不自動進關", "once": "只打一場", "latest": "一直打最新一關", "repeat": "重複打同一關"}
+FAIL_OK = (720, 2358)  # 任務失敗畫面的「確認」（上面常疊一個「成長的TIP」，第一下先關掉它）
+
+
+def track_taps(dev):
+    """包住裝置的 tap，記下程式最後一次點擊的時間（dev.tapped_at）：點完常有載入、換場動畫，
+    那段時間認不出畫面不是使用者停錯地方，不要通知"""
+    orig = dev.tap
+    dev.tapped_at = 0.0
+
+    def tap(*a, **k):
+        dev.tapped_at = time.time()
+        return orig(*a, **k)
+    dev.tap = tap
+    return dev
+
+
+def play_mode(cfg):
+    """面板「打法」：manual 不自動進關／once 只打一場／latest 一直打最新一關／repeat 重複打同一關。
+    舊設定沒有 play_mode：照以前兩個勾選算（3星自動進下一關 → latest；有勾看「?」→ once）"""
+    m = cfg.get("play_mode")
+    if m in PLAY_MODES:
+        return m
+    return "latest" if cfg.get("auto_advance") else "once" if cfg.get("read_stage_info", True) else "manual"
+
+
+def latest_partial(cfg):
+    """一直打最新一關、沒 3 星但通關時：next 打下一關／retry 重打這關／stop 停下來"""
+    v = cfg.get("latest_partial")
+    return v if v in ("next", "retry", "stop") else ("next" if cfg.get("advance_any_clear") else "stop")
 
 
 def shutting_down():
@@ -1072,15 +1109,18 @@ def setup_state(cfg, det):
 
 # ---------- 主程式 ----------
 def run(cfg, adv_flag=False):
-    adb = make_device(cfg)
+    adb = track_taps(make_device(cfg))
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
     result_waiting = False  # 已經印過「結算星數還在變」
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
-    if adv_flag or cfg.get("auto_advance", False):
-        print("[init] 自動通關：開啟（" + ("有通關就繼續下一關" if cfg.get("advance_any_clear") else "3 星就繼續下一關")
-              + "，沒達成會通知並停止程式）")
+    mode0 = "latest" if adv_flag else play_mode(cfg)
+    extra = {"latest": {"next": "，沒3星但通關就打下一關", "retry": "，沒3星就重打到3星",
+                        "stop": "，沒3星就停"}[latest_partial(cfg)],
+             "repeat": f"：{ {'lower': '下層', 'upper': '上層', 'extreme': '極意'}.get(cfg.get('repeat_tab'), '下層') }"
+                       f"第 {cfg.get('repeat_stage', 1)} 關 × {cfg.get('repeat_times', 10)} 場"}.get(mode0, "")
+    print(f"[init] 打法：{MODE_NAMES[mode0]}{extra}")
     det = Detector(cfg)
     auto_pick = cfg.get("auto_pick", True)
     run_id = time.strftime("%m%d-%H%M%S")
@@ -1108,6 +1148,17 @@ def run(cfg, adv_flag=False):
     # 自動通關：按進入關門時大廳的關卡號碼、通關回大廳後按了幾次「>」。打的是以前輸過或 2 星的舊關時，
     # 通關後遊戲不會自己換到下一關（只有打最新一關才會），回大廳還是同一關就自己按「>」（2026-12-05 使用者要求）
     played_stage, next_tries = None, 0
+    lost_t, lost_warned = 0.0, False  # 從什麼時候開始一直認不出畫面、通知過了沒
+    known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
+    # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
+    # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
+    retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
+    try:
+        import navigate
+        nav = navigate.Navigator()
+    except Exception as e:
+        nav = None
+        print(f"[warn] 載入選關功能失敗（不會自己找關卡）：{e}")
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     from bugreport import ShotSaver
     shots = ShotSaver()
@@ -1121,7 +1172,7 @@ def run(cfg, adv_flag=False):
                 det.cfg = cfg
                 if any(old.get(k) != cfg.get(k) for k in DEVICE_KEYS):  # 面板切換了截圖/點擊方式
                     try:
-                        adb = make_device(cfg)
+                        adb = track_taps(make_device(cfg))
                     except (Exception, SystemExit) as e:
                         print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的：{e}")
                 auto_pick = cfg.get("auto_pick", True)
@@ -1149,6 +1200,31 @@ def run(cfg, adv_flag=False):
             flip = 0
 
         kind = res["kind"]
+        mode = "latest" if adv_flag else play_mode(cfg)
+        # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
+        # 按了開始就要自己動）。「不自動進關」不動，使用者可能在看別的分頁
+        on_main = not kind and not battle and nav is not None and mode != "manual" \
+            and nav.is_main(navigate.scaled(screen))
+        if on_main and time.time() - home_t > 2.5:
+            home_t = time.time()
+            try:
+                act = nav.to_lobby(adb, screen)
+                if act:
+                    print(f"[nav ] 主畫面：{act}")
+            except Exception as e:
+                print(f"[warn] 主畫面點擊失敗：{e}")
+        # 認不出來的畫面（設定、活動視窗…）停了 LOST_WARN 秒：通知使用者開到要打的關卡；
+        # 回到認得的畫面再說一聲，面板狀態列的紅字才會換掉
+        if kind or battle or on_main:
+            if lost_warned:
+                print(f"[stat] 找到了（{res.get('battle_info') or '戰鬥畫面'}），繼續自動操作")
+            lost_t, lost_warned, known_t = 0.0, False, time.time()
+        elif not lost_t:
+            lost_t = time.time()
+        elif not lost_warned and time.time() - lost_t > LOST_WARN and time.time() - adb.tapped_at > LOST_AFTER_TAP \
+                and (not known_t or time.time() - known_t > LOST_RECENT):
+            lost_warned = True
+            notify("忍者喵喵：找不到關卡", "請在遊戲裡開到要打的關卡（大廳的關卡大門），程式會自動接著做")
         shots.add(screen, kind or ("battle" if battle else None))  # 問題回報用的最近截圖（背景存檔）
         if kind != last_kind:
             seen, handled = 0, False
@@ -1170,7 +1246,10 @@ def run(cfg, adv_flag=False):
         # ---------- 關卡資訊：大廳（關卡、屬性加成、主角）、「?」畫面（出現的妖魔）----------
         quick = (lobby_t and lobby.get("stage") is None and time.time() - lobby_t > LOBBY_RETRY
                  and time.time() - lobby_wait_t < LOBBY_SETTLE)  # 號碼還沒讀到：卡片可能還在動，很快再讀
-        if det.stage is not None and kind == "lobby" and (time.time() - lobby_t > 10 or quick):
+        # 剛進大廳（從主畫面點「任務」、換關）畫面還在滑：等 LOBBY_SLIDE 秒再讀，不然主角頭像偏掉會被存成新角色
+        # （2026-12-09 實機：同一個角色多存了 p0004、p0005）
+        if det.stage is not None and kind == "lobby" and time.time() - lobby_wait_t >= LOBBY_SLIDE \
+                and (time.time() - lobby_t > 10 or quick):
             lobby_t = time.time()
             try:
                 import ocr
@@ -1252,7 +1331,7 @@ def run(cfg, adv_flag=False):
         last_kind = kind
 
         # ---------- 自動通關：3 星就按確認、進下一關；沒 3 星（含失敗）就通知並停手 ----------
-        advance = adv_flag or cfg.get("auto_advance", False)
+        advance = mode in ("latest", "repeat")
         now = time.time()
         timeout = cfg.get("advance_timeout", 90)
         stable = seen >= cfg.get("stable_frames", 2)
@@ -1285,7 +1364,19 @@ def run(cfg, adv_flag=False):
         three_star = result_settled and stars >= 3
         # 「3星自動進下一關」底下的子選項「沒3星但通關也繼續」（2026-12-05 使用者要求）：
         # 有通關就至少 1 星（失敗是另一個畫面 kind == "fail"），所以 1~2 星也按確認、進下一關
-        go_on = three_star or (cfg.get("advance_any_clear", False) and result_settled and stars >= 1)
+        # 打法：重複打同一關 = 有結算就繼續（場數到了另外停）；一直打最新一關 = 3 星，或沒 3 星但選了打下一關／重打這關
+        partial = result_settled and stars < 3
+        go_on = three_star or (mode == "repeat" and result_settled) or \
+            (mode == "latest" and partial and stars >= 1 and latest_partial(cfg) in ("next", "retry"))
+        repeat_n = max(1, int(cfg.get("repeat_times", 10) or 1))
+
+        def finish_repeat(done):
+            """重複打同一關打滿場數：寫這場紀錄、通知、程式停止（結算畫面不按確認，留給使用者看）"""
+            if rs is not None:
+                rs.end(kind, stars if kind == "result" else None)
+                rs.finish()
+            notify("忍者喵喵：打完了", f"第 {played_stage or '?'} 關打了 {repeat_done} 場（最後一場{done}），程式已停止")
+            print(f"[auto] 重複打同一關打滿 {repeat_done} 場，程式停止（按「開始」再打一輪）")
 
         def save_result(n):
             try:  # 留結算畫面，判斷錯時可以回頭看
@@ -1318,16 +1409,43 @@ def run(cfg, adv_flag=False):
                 save_result(stars)
                 how = (f"最近 {len(recent)} 張都是 {stars} 星" if len(set(recent)) == 1
                        else f"等了 {RESULT_SETTLE_MAX} 秒星數還在變，照最後連續的 {stars} 星：{recent}")
-                if three_star:
+                if mode == "repeat":
+                    repeat_done += 1
+                    print(f"[auto] 第 {repeat_done}/{repeat_n} 場：{stars} 星（{how}）")
+                    if repeat_done >= repeat_n:
+                        finish_repeat(f" {stars} 星")
+                        return
+                    adb.tap(*res["tap"]); tapped = True
+                    phase, phase_t, last_tap_t = "to_lobby", now, now
+                elif three_star:
                     print(f"[auto] 3 星通關（{how}）→ 確認")
+                    if retry_stage is not None:
+                        print(f"[auto] 第 {retry_stage} 關重打到 3 星了，接著打最新一關")
+                        retry_stage = None
+                    adb.tap(*res["tap"]); tapped = True
+                    phase, phase_t, last_tap_t = "to_lobby", now, now
+                elif go_on and latest_partial(cfg) == "retry":
+                    retry_stage = played_stage
+                    print(f"[auto] 通關 {stars} 星（{how}；選了「重打這關」）→ 確認、再打第 {played_stage or '?'} 關")
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on:
-                    print(f"[auto] 通關 {stars} 星（{how}；有開「沒3星但通關也繼續」）→ 確認、進下一關")
+                    print(f"[auto] 通關 {stars} 星（{how}；選了「打下一關」）→ 確認、進下一關")
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
                     halt(f"這場只拿到 {stars} 星（{how}）")
+            elif kind == "fail" and stable and mode == "repeat":
+                save_result(0)
+                repeat_done += 1
+                print(f"[auto] 第 {repeat_done}/{repeat_n} 場：任務失敗")
+                if repeat_done >= repeat_n:
+                    finish_repeat("任務失敗")
+                    return
+                print("[auto] 任務失敗 → 確認、再打一場")
+                import stageinfo
+                adb.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                phase, phase_t, last_tap_t = "to_lobby", now, now
             elif kind == "fail" and stable:
                 save_result(0)
                 halt("任務失敗")
@@ -1339,33 +1457,53 @@ def run(cfg, adv_flag=False):
             look = det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
             want_info = (look and lobby.get("stage") is not None
                          and info_tries.get(lobby.get("stage"), 0) < 2 and now - info_tap_t > 5)
-            # 剛通關回大廳：要知道換關了沒（沒勾看關卡資訊也要等號碼）
-            check_next = det.stage is not None and played_stage is not None and phase == "to_lobby"
-            # 還沒讀到這次大廳的關卡號碼：卡片在換關的動畫中，先別找「?」也別進關
-            settling = (look or check_next) and lobby.get("stage") is None and now - lobby_wait_t < LOBBY_SETTLE
+            # 還沒讀到這次大廳的關卡號碼：卡片在換關的動畫中，先別找「?」、別切關也別進關
+            settling = det.stage is not None and lobby.get("stage") is None and now - lobby_wait_t < LOBBY_SETTLE
             # 點了「?」還沒看到關卡資訊畫面（動畫中）：先別按進入關門
             info_wait = now - info_tap_t < 5 and info_tries.get(lobby.get("stage"), 0) < 99
-            if kind == "lobby" and check_next and lobby.get("stage") is not None and lobby["stage"] != played_stage:
-                print(f"[auto] 已換到第 {lobby['stage']} 關")
-                played_stage, next_tries = None, 0
-            if kind == "lobby" and (info_wait or settling):
-                pass
-            elif kind == "lobby" and stable and check_next and lobby.get("stage") == played_stage:
-                # 打的是舊關（以前輸過、2 星）：通關後遊戲停在同一關，自己按「>」換下一關
-                q = det.stage.find_next(res["s"])
-                if next_tries >= 2:
-                    halt(f"按了 {next_tries} 次「>」還是第 {played_stage} 關（可能有通關寶箱沒領，不能換關）")
-                elif q is None:
-                    halt(f"通關後還是第 {played_stage} 關，找不到換下一關的「>」")
+            # 打法要的關卡：重複打同一關 = 指定的分頁和關卡；一直打最新一關 = 有「>」（後面還有關）就按 📍 跳到最新一關，
+            # 選了「重打這關」就回到沒 3 星的那關（取代以前通關後按「>」換一關）
+            goal = None
+            if mode == "repeat":
+                goal = (cfg.get("repeat_tab") or "lower", max(1, int(cfg.get("repeat_stage", 1) or 1)))
+            elif mode == "latest" and retry_stage is not None:
+                goal = (None, retry_stage)
+            elif mode == "latest" and kind == "lobby" and lobby.get("stage") is not None and lobby["stage"] != latest_at \
+                    and det.stage is not None and det.stage.find_next(res["s"]) is not None:
+                goal = (None, "latest")
+            need = False
+            if goal and nav is not None and kind == "lobby" and stable and lobby.get("stage") is not None \
+                    and not info_wait:
+                tab, want_st = goal
+                need = (tab is not None and nav.lobby_tab(res["s"]) != tab) or \
+                    (want_st != "latest" and lobby["stage"] != want_st) or want_st == "latest"
+            if need and nav_fail >= 2:
+                halt("切不到要打的關卡（" + (f"第 {goal[1]} 關" if goal[1] != "latest" else "最新一關")
+                     + "；可能還沒開放、或有通關寶箱沒領不能換關）")
+            elif need:
+                where = (f"{navigate.TAB_NAMES[goal[0]]} " if goal[0] else "") + \
+                    (f"第 {goal[1]} 關" if goal[1] != "latest" else "最新一關")
+                print(f"[auto] 關卡大廳是第 {lobby['stage']} 關 → 切到{where}")
+                got = nav.goto(adb, goal[0], goal[1])
+                if got is None:
+                    nav_fail += 1
                 else:
-                    next_tries += 1
-                    print(f"[auto] 通關後還停在第 {played_stage} 關（舊關不會自己換）→ 按「>」換下一關")
-                    import stageinfo
-                    adb.tap(*stageinfo.tap_point(screen, q)); tapped = True
-                    last_tap_t = now
-                    # 卡片滑動中：重讀關卡號碼（沒讀到時 settling 會等）
-                    lobby, lobby_t, lobby_wait_t = {}, 0.0, now
-                    time.sleep(0.7)
+                    nav_fail = 0
+                    print(f"[auto] 已切到第 {got} 關")
+                    if goal[1] == "latest":
+                        latest_at = got
+                tapped = True
+                lobby, lobby_t, lobby_wait_t = {}, 0.0, time.time()  # 換了關：重讀大廳
+                played_stage = None
+            elif kind == "fail" and mode == "repeat" and now - last_tap_t >= 2:
+                # 失敗畫面按了確認還在（第一下只關掉「成長的TIP」）：再按
+                import stageinfo
+                adb.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                last_tap_t = now
+            elif need or tapped or (kind == "lobby" and (info_wait or settling)):
+                pass
+            elif kind == "lobby" and goal and goal[1] != "latest" and lobby.get("stage") != goal[1]:
+                pass  # 要打指定的關，還沒讀到號碼（或讀錯）：等大廳重讀，不進錯的關
             elif kind == "lobby" and stable and want_info:
                 st = lobby["stage"]
                 info_tries[st] = info_tries.get(st, 0) + 1
@@ -1415,7 +1553,7 @@ def run(cfg, adv_flag=False):
         # 只打一場（有勾看關卡資訊、沒勾 3 星自動進下一關）打完：寫這場的紀錄、通知、程式自己停止
         # （2026-12-08 使用者要求；以前停在結算畫面但主迴圈還在跑，使用者按停止時這場還沒回大廳、紀錄沒寫）。
         # 程式開始時已經在戰鬥中也算這一場。結算畫面不按確認，留給使用者看
-        if cfg.get("read_stage_info", True) and not advance:
+        if mode == "once":
             if battle and kind in (None, "cards", "wheel"):
                 once_fought = True
             done = None
@@ -1458,10 +1596,10 @@ def run(cfg, adv_flag=False):
                 info_tap_t = now
                 info_for = lobby["stage"]
         # 進關由兩個勾選決定（2026-12-03 使用者規定，不要另外加開關）：
-        #   有勾「進關前先讀關卡資訊（?）」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
+        #   有勾「進關前看「?」＋依Boss換配裝」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
         #     打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）
         #   兩個都勾 → 上面 advance 那段：看完資訊進關，3 星就確認回大廳、看下一關的資訊、再進關
-        once = cfg.get("read_stage_info", True) and not advance
+        once = mode == "once"
         if once != once_prev:
             if once and once_prev is not None:
                 entered_once, enter_tries = False, 0
@@ -1742,7 +1880,7 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
             return False
         bname = names[back - 1] if back <= len(names) else ""
         print(f"[load] 配裝{where}「{current}」沒有技能被這關的 Boss 吸收，"
-              f"換回優先順序較前面的{loadouts.label(back, bname)}")
+              f"換回「先用」排較前面的{loadouts.label(back, bname)}")
     else:
         print(f"[load] 配裝{where}「{current}」的 {'、'.join(bad)} 會被這關的 Boss 吸收（打了等於幫它回血），找別套配裝…")
     # 名稱上次讀過就不重讀整個選單（以前會再拖好幾下讀一遍，看起來像在亂點）：點第幾組是固定位置，
@@ -1751,7 +1889,7 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
     for n in notes:
         print(f"[load] {n}")
     for s, n, v, fam, w, _ in sorted(table, key=loadouts.rank_key(cfg)):
-        tag = f"優先 {pri.index(s) + 1}，" if s in pri else ""
+        tag = f"先用 {pri.index(s) + 1}，" if s in pri else ""
         print(f"[load]   {loadouts.label(s, n)}：{tag}{v:+.1f}（{'、'.join(fam)}{'；' + '、'.join(w) if w else ''}）")
     if target is None:
         print("[load] 沒有可以換的配裝，維持原本的")
@@ -1918,7 +2056,7 @@ def main():
     ap.add_argument("--levels", action="store_true", help="讀目前畫面（貓莊園→忍術）每個技能的等級，存到 skill_levels")
     ap.add_argument("--loadouts", action="store_true", help="在任務大廳打開配裝選單，讀全部配裝名稱（第幾組）")
     ap.add_argument("--advance", action="store_true",
-                    help="自動通關：3 星就繼續下一關，沒 3 星就通知並停手（也可在 config.json 設 auto_advance）")
+                    help="這次用「一直打最新一關」打法（面板「打法」也可以選）")
     a = ap.parse_args()
     cfg = load_config()
     if a.levels:

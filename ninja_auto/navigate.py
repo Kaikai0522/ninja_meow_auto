@@ -1,0 +1,221 @@
+"""走到要打的關卡：主畫面分頁 → 大廳 →「任務」→ 選關（下層/上層/極意、第幾關、最新一關）
+
+座標都是寬 1440（BASE_W）的畫面，量自 Google Play 版實機（2026-12-09）：
+  主畫面最下面五個分頁（雜貨店、忍者、大廳、貓莊園、抽獎），「大廳」分頁有大顆的「任務」按鈕；
+  任務大廳上方是 下層/上層/極意任務 三個分頁，關門標題「第 N 關門 ▼」點 ▼ 開選關視窗：
+  Episode ◀ ▶（一次 100 關，例如 101 - 200）、MIN − 第 N 關門 + MAX、拉桿（點哪就跳到那附近）、📍（最新一關）、確認。
+"""
+import re
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+TPL = ROOT / "templates"
+BASE_W = 1440
+
+TABS = ("lower", "upper", "extreme")
+TAB_NAMES = {"lower": "下層任務", "upper": "上層任務", "extreme": "極意任務"}
+NAV_LABEL_H = 200              # 主畫面分頁列：畫面最下面這麼高的範圍裡找「雜貨店」字樣
+NAV_LOBBY = (720, -150)        # 「大廳」分頁（y 從畫面底部算）
+NAV_TH = 0.6                   # 主畫面 ≥ 0.91，其他畫面 ≤ 0.2
+TASK_AREA = (1850, 2250, 600, 1440)  # (y0, y1, x0, x1) 找「任務」按鈕的範圍
+TASK_TH = 0.7                  # 「大廳」分頁 ≥ 0.92，其他畫面 ≤ 0.42
+TAB_BOX = {"lower": (320, 440, 90, 460), "upper": (320, 440, 530, 910), "extreme": (320, 440, 975, 1350)}
+TAB_TAP = {"lower": (275, 380), "upper": (718, 380), "extreme": (1162, 380)}
+LOBBY_TITLE = (745, 840, 480, 900)   # 大廳「第 N 關門」（下層、上層一樣）
+DROP = (894, 793)              # 關門標題旁的 ▼
+SEL_PREV, SEL_NEXT = (254, 698), (1190, 698)   # Episode ◀ ▶
+SEL_RANGE = (715, 790, 560, 880)     # 「101 - 200」
+SEL_NUM = (1380, 1460, 570, 870)     # 「第 151 關門」
+SEL_MINUS, SEL_PLUS = (506, 1416), (934, 1416)
+SEL_SLIDER = (194, 1256, 1580)       # 拉桿左端 x、右端 x、y（點下去就跳到那附近）
+SEL_PIN, SEL_OK, SEL_CLOSE = (248, 1812), (720, 1812), (1304, 592)
+
+
+def _imread(p):
+    return cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+def scaled(screen):
+    k = BASE_W / screen.shape[1]
+    return screen if screen.shape[1] == BASE_W else cv2.resize(screen, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+
+
+def _cream(img):
+    """分頁名稱的米黃色字"""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = (hsv[..., 0] >= 12) & (hsv[..., 0] <= 35) & (hsv[..., 1] >= 30) & (hsv[..., 1] <= 170) & (hsv[..., 2] >= 200)
+    return (m * 255).astype(np.uint8)
+
+
+def _white(img):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    return (((hsv[..., 1] <= 40) & (hsv[..., 2] >= 230)) * 255).astype(np.uint8)
+
+
+def _best(img, tpl):
+    if tpl is None or img.shape[0] < tpl.shape[0] or img.shape[1] < tpl.shape[1]:
+        return 0.0
+    r = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+    return float(np.nan_to_num(r, nan=-1).max())
+
+
+def _ocr_num(img):
+    try:
+        import ocr
+        t = "".join(ocr.read_accurate(img)).replace(" ", "")
+    except Exception:
+        return None
+    m = re.search(r"(\d+)", t)
+    return int(m.group(1)) if m else None
+
+
+class Navigator:
+    def __init__(self):
+        self.nav_tpl = _imread(TPL / "nav_label.png")
+        self.task_tpl = _imread(TPL / "home_task.png")
+
+    # ---------- 認畫面 ----------
+    def nav_score(self, s):
+        return _best(_cream(s[s.shape[0] - NAV_LABEL_H:]), self.nav_tpl)
+
+    def is_main(self, s):
+        """主畫面（最下面有 雜貨店…抽獎 分頁列）"""
+        return self.nav_score(s) >= NAV_TH
+
+    def task_score(self, s):
+        y0, y1, x0, x1 = TASK_AREA
+        return _best(_white(s[y0:y1, x0:x1]), self.task_tpl)
+
+    def lobby_tab(self, s):
+        """任務大廳現在選的是哪個分頁（金色外框最多的那個），認不出來回 None"""
+        gold = {}
+        for t, (y0, y1, x0, x1) in TAB_BOX.items():
+            hsv = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+            gold[t] = float(((hsv[..., 0] >= 15) & (hsv[..., 0] <= 30) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 150)).mean())
+        best = max(gold, key=gold.get)
+        rest = max(v for k, v in gold.items() if k != best)
+        return best if gold[best] >= 0.05 and gold[best] >= 3 * rest else None
+
+    def lobby_stage(self, s):
+        y0, y1, x0, x1 = LOBBY_TITLE
+        return _ocr_num(s[y0:y1, x0:x1])
+
+    def sel_stage(self, s):
+        y0, y1, x0, x1 = SEL_NUM
+        return _ocr_num(s[y0:y1, x0:x1])
+
+    def sel_range(self, s):
+        y0, y1, x0, x1 = SEL_RANGE
+        try:
+            import ocr
+            t = "".join(ocr.read_accurate(s[y0:y1, x0:x1])).replace(" ", "")
+        except Exception:
+            return None
+        m = re.search(r"(\d+)\D+(\d+)", t)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    # ---------- 動作 ----------
+    def to_lobby(self, dev, raw):
+        """raw = 原始截圖。在主畫面：在「大廳」分頁就點「任務」，不然先點「大廳」分頁。回傳做了什麼（不在主畫面回 None）"""
+        s = scaled(raw)
+        if not self.is_main(s):
+            return None
+        k = raw.shape[1] / BASE_W
+        if self.task_score(s) >= TASK_TH:
+            dev.tap(910 * k, 2060 * k)
+            return "點「任務」進任務大廳"
+        dev.tap(NAV_LOBBY[0] * k, (s.shape[0] + NAV_LOBBY[1]) * k)
+        return "點下方「大廳」分頁"
+
+    def goto(self, dev, tab=None, stage=None, log=print):
+        """在任務大廳切到 tab 分頁的第 stage 關；stage = "latest" 是最新一關（📍）。
+        回傳切好後大廳的關卡號碼，失敗回 None（會先關掉選關視窗）"""
+        def cap():
+            raw = dev.screencap()
+            return scaled(raw), raw.shape[1] / BASE_W
+
+        def tap(p, wait=0.6):
+            dev.tap(p[0] * k, p[1] * k)
+            time.sleep(wait)
+
+        s, k = cap()
+        if tab and self.lobby_tab(s) != tab:
+            log(f"[nav ] 切到「{TAB_NAMES[tab]}」")
+            for _ in range(2):
+                tap(TAB_TAP[tab], 1.5)
+                s, k = cap()
+                if self.lobby_tab(s) == tab:
+                    break
+            else:
+                log(f"[nav ] 切不到「{TAB_NAMES[tab]}」")
+                return None
+        cur = self.lobby_stage(s)
+        if isinstance(stage, int) and cur == stage:
+            return cur
+        tap(DROP, 1.2)
+        s, k = cap()
+        n = self.sel_stage(s)
+        if n is None:  # 選關視窗還沒開好：再等一下
+            time.sleep(0.8)
+            s, k = cap()
+            n = self.sel_stage(s)
+        if n is None:
+            log("[nav ] 打不開選關視窗（讀不到「第 N 關門」）")
+            return None
+
+        def fail(msg):
+            log(f"[nav ] {msg}")
+            tap(SEL_CLOSE, 1.0)
+            return None
+
+        if stage == "latest":
+            tap(SEL_PIN, 0.8)
+        else:
+            # 1. 換 Episode（一次 100 關）
+            for _ in range(30):
+                s, k = cap()
+                n = self.sel_stage(s)
+                if n is None:
+                    return fail("讀不到選關視窗的關卡號碼")
+                d = (stage - 1) // 100 - (n - 1) // 100
+                if d == 0:
+                    break
+                tap(SEL_NEXT if d > 0 else SEL_PREV, 0.7)
+                s2, k = cap()
+                if self.sel_stage(s2) == n:  # 按了沒變：已經到頭（還沒打到那關）
+                    return fail(f"第 {stage} 關還沒開放（選關最多到第 {n} 關）")
+            # 2. 拉桿點到大概的位置
+            rg = self.sel_range(s) or ((stage - 1) // 100 * 100 + 1, (stage - 1) // 100 * 100 + 100)
+            lo, hi = rg
+            if not lo <= stage <= hi:
+                return fail(f"第 {stage} 關還沒開放（這一段只到第 {hi} 關）")
+            if hi > lo:
+                x0, x1, y = SEL_SLIDER
+                tap((x0 + (x1 - x0) * (stage - lo) / (hi - lo), y), 0.6)
+            # 3. ＋－微調
+            for _ in range(12):
+                s, k = cap()
+                n = self.sel_stage(s)
+                if n == stage:
+                    break
+                if n is None:
+                    time.sleep(0.4)
+                    continue
+                tap(SEL_PLUS if n < stage else SEL_MINUS, 0.4)
+            else:
+                return fail(f"選關停在第 {n} 關，調不到第 {stage} 關")
+        tap(SEL_OK, 1.5)
+        for _ in range(3):
+            s, k = cap()
+            got = self.lobby_stage(s)
+            if got is not None:
+                break
+            time.sleep(0.8)
+        if isinstance(stage, int) and got != stage:
+            log(f"[nav ] 選完大廳是第 {got} 關，不是第 {stage} 關")
+            return None
+        return got

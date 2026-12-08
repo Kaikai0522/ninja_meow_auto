@@ -56,9 +56,24 @@ SECTIONS = [
         ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動放角色大招", True, None, ""),
-        ("check", "read_stage_info", "進關前先讀關卡資訊（?）", True, None, ""),
-        ("check", "auto_advance", "3星自動進下一關", False, None, ""),
-        ("check", "advance_any_clear", "沒3星但通關也繼續", False, {"parent": "auto_advance"}, ""),
+        ("check", "read_stage_info", "進關前看「?」＋依Boss換配裝", True, None, ""),
+    ]),
+    # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
+    # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；
+    # 上層的 "notes" = 沒有子選項的值要顯示的一行短說明（子選項區高度固定，換選項時版面不跳）
+    ("打法", [
+        ("choice", "play_mode", "進關", "once",
+         {"opts": [("manual", "不自動進關"), ("once", "只打一場"), ("latest", "一直打最新一關"), ("repeat", "重複打同一關")],
+          "wrap": 2, "notes": {"manual": "自己進關，只幫忙選卡、轉盤、大招", "once": "打大廳現在這關，打完就停"}}, ""),
+        ("choice", "latest_partial", "沒3星但通關時", "stop",
+         {"opts": [("next", "打下一關"), ("retry", "重打這關"), ("stop", "停下來")],
+          "parent": "play_mode", "when": "latest"}, ""),
+        ("choice", "repeat_tab", "哪一種任務", "lower",
+         {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
+          "parent": "play_mode", "when": "repeat"}, ""),
+        ("num", "repeat_stage", "第幾關", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
+        ("num", "repeat_times", "打幾場（輸了也算）", 10,
+         {"lo": 1, "hi": 999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
     ]),
     ("角色大招時機", [
         ("order", "ult_skills", "看哪個技能變灰", ["月光線"], None,
@@ -175,10 +190,43 @@ BTN_COLORS = {  # (底色, 滑過底色, 文字)；底色 None = 平常不畫底
     "ghost": (C["muted"], C["hover"], C["text"]),
     "chip": (C["muted"], C["hover"], C["hint"]),
     "chip_on": (C["sel"], C["sel"], C["sel_fg"]),
+    "seg": (None, C["hover"], C["hint"]),        # 分段單選：沒選到的只有文字
+    "seg_on": (C["sel"], C["sel"], C["sel_fg"]),
     "nav": (None, C["hover"], C["hint"]),
     "nav_on": (C["sel"], C["sel"], C["sel_fg"]),
     "link": (None, None, C["hint"]),
 }
+
+
+class Tip:
+    """滑鼠停在元件上 0.4 秒顯示的小提示：細節放這裡，畫面上只留短標題"""
+
+    def __init__(self, w, text):
+        self.w, self.text, self.win, self.job = w, text, None, None
+        w.bind("<Enter>", self._wait, add="+")
+        w.bind("<Leave>", self._hide, add="+")
+        w.bind("<ButtonPress>", self._hide, add="+")
+
+    def _wait(self, _=None):
+        self._hide()
+        self.job = self.w.after(400, self._show)
+
+    def _show(self):
+        x, y = self.w.winfo_rootx(), self.w.winfo_rooty() + self.w.winfo_height() + d(4)
+        self.win = tw = tk.Toplevel(self.w)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        tw.attributes("-topmost", True)
+        tk.Label(tw, text=self.text, bg=C["muted"], fg=C["text"], font=(UI, 9), justify="left",
+                 padx=d(8), pady=d(5)).pack()
+
+    def _hide(self, _=None):
+        if self.job:
+            self.w.after_cancel(self.job)
+            self.job = None
+        if self.win:
+            self.win.destroy()
+            self.win = None
 
 
 class Btn(tk.Canvas):
@@ -193,7 +241,7 @@ class Btn(tk.Canvas):
         for ev, fn in (("<Enter>", lambda e: self._set(hover=True)), ("<Leave>", lambda e: self._set(hover=False)),
                        ("<ButtonRelease-1>", self._click), ("<space>", lambda e: self.cmd()),
                        ("<Return>", lambda e: self.cmd()), ("<FocusIn>", lambda e: self._set(focus=True)),
-                       ("<FocusOut>", lambda e: self._set(focus=False))):
+                       ("<FocusOut>", lambda e: self._set(focus=False)), ("<Configure>", lambda e: self.draw())):
             self.bind(ev, fn)
         self.set(text, kind)
 
@@ -214,7 +262,8 @@ class Btn(tk.Canvas):
 
     def draw(self):
         self.delete("all")
-        W, H, m = int(self.cget("width")), int(self.cget("height")), d(3)
+        # 被 grid/pack 拉寬時照實際大小畫（分段單選每格等寬）
+        W, H, m = max(int(self.cget("width")), self.winfo_width()), max(int(self.cget("height")), self.winfo_height()), d(3)
         x0, y0, x1, y1 = m, m, W - m - 1, H - m - 1
         bg, hi, fg = BTN_COLORS[self.kind]
         fill = hi if self.hover and hi else bg
@@ -256,8 +305,18 @@ class Panel(tk.Tk):
         self.prompted = set()   # 這次已經問過「要回報嗎」的來源（主迴圈每次開始重設），一個來源只問一次
         self.report_win = None
         self.report_callback_exception = self._panel_error  # 面板自己出錯（按鈕、計時器裡的例外）
+        self.bind_all("<Button-1>", self._blur, add="+")  # 點輸入框以外的地方 = 輸入完了
         threading.excepthook = lambda a: self._panel_error(a.exc_type, a.exc_value, a.exc_traceback)
         self.cfg = load_cfg()
+        if "play_mode" not in self.cfg:  # 舊設定（兩個勾選）換成「打法」單選，算法跟 auto_skill.play_mode 一樣
+            mode = ("latest" if self.cfg.get("auto_advance") else
+                    "once" if self.cfg.get("read_stage_info", True) else "manual")
+            part = "next" if self.cfg.get("advance_any_clear") else "stop"
+            try:
+                save_keys({"play_mode": mode, "latest_partial": part})
+                self.cfg.update(play_mode=mode, latest_partial=part)
+            except Exception:
+                pass
         style = ttk.Style(self)  # ttk 只拿來畫深色捲軸（Windows 原生捲軸改不了顏色）
         style.theme_use("clam")
         style.configure("Log.Vertical.TScrollbar", troughcolor=C["log_bg"], background=C["muted"],
@@ -408,39 +467,44 @@ class Panel(tk.Tk):
         tk.Label(box.inner, text=title, bg=C["card"], fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w", pady=(0, d(4)))
         for row in rows:
             self._row(box.inner, *row)
+        for key in getattr(self, "stacks", {}):
+            if key in self.rows and self.rows[key].master is box.inner:
+                self._show_subs(key, self.cfg.get(key, next(r[3] for r in rows if r[1] == key)))
         return box
 
     def _row(self, box, kind, key, label, default, extra, hint):
         value, extra = self.cfg.get(key, default), extra or {}
         bg = box.cget("bg")
+        parent = extra.get("parent")  # 子選項：放在上層底下的固定高度區，上層選到對應的值才顯示
+        if parent:
+            box = self._sub_page(parent, extra.get("when"))
         row = tk.Frame(box, bg=bg)
-        parent = extra.get("parent")  # 子選項：縮排放在上層開關底下，上層關掉時藏起來
-        kw = {"fill": "x", "pady": d(4), "padx": (d(22) if parent else 0, 0)}
-        row.pack(**kw)
+        row.pack(fill="x", pady=d(4))
         self.rows = getattr(self, "rows", {})
         self.rows[key] = row
-        if parent:
-            self.subrows = getattr(self, "subrows", {})
-            self.subrows.setdefault(parent, []).append((row, kw))
-            if not self.cfg.get(parent):
-                row.pack_forget()
         if kind == "check":
             line = tk.Frame(row, bg=bg)
             line.pack(fill="x")
 
+            self.sw_sync = getattr(self, "sw_sync", {})
+
             def changed(on):
                 self._save(key, on)
-                last = self.rows[key]
-                for sub, skw in getattr(self, "subrows", {}).get(key, []):
-                    if on:
-                        sub.pack(after=last, **skw)
-                        last = sub
-                    else:
-                        sub.pack_forget()
-            self._switch(line, ("└ " if parent else "") + label, bool(value), changed)
+                for s in self.sw_sync.get(key, []):  # 別頁同一個欄位的開關（例：配裝頁的「依Boss自動換配裝」）
+                    if s is not setter:
+                        s(on)
+                self._show_subs(key, on)
+            setter = self._switch(line, label, bool(value), changed)
+            self.sw_sync.setdefault(key, []).append(setter)
         elif kind == "choice":
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
-            self._chips(row, extra["opts"], value, lambda val: self._save(key, val))
+
+            def picked(val):
+                self._save(key, val)
+                self._show_subs(key, val)
+            self._chips(row, extra["opts"], value, picked, wrap=extra.get("wrap"))
+            if any((r[4] or {}).get("parent") == key for _, rs in SECTIONS for r in rs):
+                self._sub_stack(box, key, extra.get("notes") or {})
         elif kind == "order":  # 有順序的技能清單：顯示目前的順序，按鈕開小視窗依序點選
             line = tk.Frame(row, bg=bg)
             line.pack(fill="x")
@@ -463,6 +527,41 @@ class Panel(tk.Tk):
         if hint:
             tk.Label(row, text=hint, bg=bg, fg=C["hint"], font=(UI, 9), wraplength="3.2i",
                      justify="left").pack(anchor="w", pady=(d(2), 0))
+
+    @staticmethod
+    def _sub_visible(value, when):
+        return value == when if when is not None else bool(value)
+
+    def _sub_stack(self, box, key, notes):
+        """上層底下的子選項區：每個值一頁疊在同一格，換選項只換最上面那頁，
+        區塊高度 = 最高那頁，所以版面不會跳動"""
+        bg = box.cget("bg")
+        stack = tk.Frame(box, bg=bg)
+        stack.pack(fill="x", pady=(d(2), 0))
+        stack.grid_columnconfigure(0, weight=1)
+        stack.grid_rowconfigure(0, weight=1)
+        self.stacks = getattr(self, "stacks", {})
+        self.stacks[key] = {"frame": stack, "pages": {}}
+        self._sub_page(key, "")  # 沒有子選項、也沒有說明的值顯示空白頁
+        for val, text in notes.items():
+            tk.Label(self._sub_page(key, val), text=text, bg=bg, fg=C["hint"], font=(UI, 9),
+                     anchor="w").pack(fill="x", pady=d(4))
+
+    def _sub_page(self, parent, when):
+        st = self.stacks[parent]
+        if when not in st["pages"]:
+            page = tk.Frame(st["frame"], bg=st["frame"].cget("bg"))
+            page.grid(row=0, column=0, sticky="nsew")
+            st["pages"][when] = page
+        return st["pages"][when]
+
+    def _show_subs(self, key, value):
+        """上層改了：把對應的子選項頁移到最上面"""
+        st = getattr(self, "stacks", {}).get(key)
+        if not st:
+            return
+        hit = next((k for k in st["pages"] if k != "" and self._sub_visible(value, None if k is None else k)), "")
+        st["pages"][hit].tkraise()
 
     def _switch(self, row, label, on, changed):
         """開關：點文字、點滑塊、Tab 選到後按空白鍵都能切換"""
@@ -504,13 +603,19 @@ class Panel(tk.Tk):
         cv.bind("<FocusIn>", lambda e: setv("focus", True))
         cv.bind("<FocusOut>", lambda e: setv("focus", False))
         draw()
+        return lambda on: setv("on", bool(on))  # 從外面改狀態（不觸發 changed）
 
-    def _chips(self, row, opts, value, changed):
-        """單選：一排小方塊，選到的變色並打勾"""
-        frame = tk.Frame(row, bg=row.cget("bg"))
-        frame.pack(anchor="w", pady=(d(4), 0))
+    def _chips(self, row, opts, value, changed, wrap=None):
+        """單選：分段按鈕（一條底色軌道，每格等寬，選到的那格變色）；
+        wrap = 每行最多幾格（選項字多時排兩行）。寬度固定，換選項不會跳動"""
+        track = Box(row, fill=C["muted"], pad=(4, 4), r=CHIP_R + 4)
+        track.pack(fill="x", pady=(d(6), 0))
+        f = track.inner
+        cols = wrap or len(opts)
+        for c in range(cols):
+            f.grid_columnconfigure(c, weight=1, uniform="seg")
         cur = {"v": str(value)}
-        chips = []
+        segs = []
 
         def pick(val):
             cur["v"] = str(val)
@@ -518,14 +623,12 @@ class Panel(tk.Tk):
             changed(val)
 
         def paint():
-            for b, val, text in chips:
-                on = str(val) == cur["v"]
-                b.set(("✓ " if on else "") + text, "chip_on" if on else "chip")
-        for val, text in opts:
-            b = Btn(frame, text, "chip", lambda v=val: pick(v), padx=12, pady=4, r=CHIP_R)
-            b.minw = b.font.measure("✓ " + text) + 2 * b.padx  # 寬度以有打勾為準，換選項時不會跳動
-            b.pack(side="left", padx=(0, d(4)))
-            chips.append((b, val, text))
+            for b, val in segs:
+                b.set(None, "seg_on" if str(val) == cur["v"] else "seg")
+        for i, (val, text) in enumerate(opts):
+            b = Btn(f, text, "seg", lambda v=val: pick(v), padx=10, pady=5, r=CHIP_R)
+            b.grid(row=i // cols, column=i % cols, sticky="ew")
+            segs.append((b, val))
         paint()
 
     def _stepper(self, row, key, value, extra):
@@ -665,9 +768,15 @@ class Panel(tk.Tk):
         # 按「模擬選卡」但每組都還沒填技能時，切到這頁顯示這行（離開這頁就收起來）
         self.lo_warn = tk.Label(p, text="模擬選卡要用配裝開場：先替一組按「選技能」填好技能。",
                                 bg=C["bg"], fg=C["err"], font=(UI, 10, "bold"), wraplength="6.4i", justify="left")
-        tk.Label(p, text="Boss會吸收目前配裝的技能時，進關前自動換成沒被吸收的那組。只是免疫不換（飾品有75%機率無視免疫）。",
-                 bg=C["bg"], fg=C["hint"], wraplength="7.5i", justify="left").pack(anchor="w", pady=(0, g))
-        self.lo_top = p.winfo_children()[-1]
+        # 最上面就是這頁功能的開關（跟「設定」頁同一個 read_stage_info，兩邊同步），一句話說做什麼
+        top = Box(p)
+        top.pack(fill="x", pady=(0, g))
+        self.lo_top = top
+        line = tk.Frame(top.inner, bg=C["card"])
+        line.pack(fill="x")
+        self._sync_switch(line, "read_stage_info", "依Boss自動換配裝", True)
+        tk.Label(top.inner, text="這關Boss會吸收你目前的技能時，進關前換成另一組", bg=C["card"], fg=C["hint"],
+                 font=(UI, 9)).pack(anchor="w", pady=(d(2), 0))
         box = Box(p)
         box.pack(fill="both", expand=True)
         f, bg = box.inner, C["card"]
@@ -682,16 +791,17 @@ class Panel(tk.Tk):
         sub.pack(side="right", padx=(0, d(10)))
         status = tk.Label(head, text="", bg=bg, fg=C["text"], font=(UI, 9, "bold"))
         status.pack(side="right", padx=(0, d(6)))
-        legend = tk.Frame(f, bg=bg)
-        legend.pack(fill="x", pady=(d(6), d(6)))
-        for r, (k, v) in enumerate((("讀取名稱", "遊戲停在任務大廳時按，自動打開配裝選單讀每組名稱"),
-                                    ("名稱", "可直接改，按Enter存；清空＝用遊戲讀到的"),
-                                    ("優先", "要換時先挑哪組：依序點，再點一次取消；沒排的比分數"),
-                                    ("自動換", "關掉的組不會被換過去"),
-                                    ("選技能", "填這組帶的技能（最多5個），並標出角色自帶的"))):
-            tk.Label(legend, text=k, bg=bg, fg=C["text"], font=(UI, 9, "bold")).grid(
-                row=r, column=0, sticky="nw", padx=(0, d(10)))
-            tk.Label(legend, text=v, bg=bg, fg=C["hint"], font=(UI, 9), anchor="w").grid(row=r, column=1, sticky="w")
+        Tip(btn, "遊戲停在任務大廳時按")
+        # 欄位標題（跟每一列同一套欄寬才對得齊）；詳細說明放滑鼠移上去的提示，不佔版面
+        cols = self._slot_grid(tk.Frame(f, bg=bg))
+        cols.pack(fill="x", pady=(d(10), d(2)))
+        for c, text, tip in ((2, "名稱", "可以直接改，按Enter存；清空＝用遊戲讀到的"),
+                             (3, "帶的技能", "按「選技能」填，並標出哪些是角色自帶的"),
+                             (4, "先用", "平常用1，1被Boss吸收就用2…\n點一下排入，再點一下取消"),
+                             (5, "可換成這組", "關掉的組不會被自動換過去（例如還沒練好的角色）")):
+            lab = tk.Label(cols, text=text + " ⓘ", bg=bg, fg=C["hint"], font=(UI, 9))
+            lab.grid(row=0, column=c, sticky="w", padx=(d(10), 0) if c == 3 else 0)
+            Tip(lab, tip)
         self.slot_rows = tk.Frame(f, bg=bg)
         self.slot_rows.pack(fill="x")
         # 存檔訊息、讀取配裝名稱的結果都顯示在列表下面這行
@@ -700,6 +810,33 @@ class Panel(tk.Tk):
                                   "result": self.slot_note}
         self.slot_note.pack(fill="x", pady=(d(6), 0))
         # 列表等切到這頁才畫（show_page 會呼叫 _refresh_loadouts）：角色頭像要載入 loadouts，放啟動時會慢 0.2 秒
+
+    def _slot_grid(self, fr):
+        """配裝列表的欄寬（標題列和每一列共用才對得齊）：第N組｜頭像｜名稱｜技能｜先用｜可換成這組｜選技能"""
+        if not hasattr(self, "slot_cols"):
+            f9, f10b = tkfont.Font(font=(UI, 9)), tkfont.Font(font=(UI, 10, "bold"))
+            probe = tk.Entry(self, width=12)
+            ent = probe.winfo_reqwidth()
+            probe.destroy()
+            self.slot_cols = {0: f10b.measure("第 10 組") + d(8), 1: d(40), 2: ent + d(4),
+                              4: f9.measure("先用 ⓘ") + d(16), 5: f9.measure("可換成這組 ⓘ") + d(12),
+                              6: f9.measure("選技能") + d(24)}
+        for c, w in self.slot_cols.items():
+            fr.columnconfigure(c, minsize=w)
+        fr.columnconfigure(3, weight=1)
+        return fr
+
+    def _sync_switch(self, parent, key, label, default):
+        """綁 config 欄位的開關；同一個欄位在別頁也有開關時兩邊一起變"""
+        self.sw_sync = getattr(self, "sw_sync", {})
+
+        def changed(on):
+            self._save(key, on)
+            for s in self.sw_sync[key]:
+                if s is not setter:
+                    s(on)
+        setter = self._switch(parent, label, bool(self.cfg.get(key, default)), changed)
+        self.sw_sync.setdefault(key, []).append(setter)
 
     def _loadout_guess(self):
         """沒填的那幾組，程式自己推得出的技能：名稱 → 打過的場次開場技能"""
@@ -747,9 +884,8 @@ class Panel(tk.Tk):
         for i in range(1, SLOTS + 1):
             name = names[i - 1] if i <= len(names) else ""
             # 一組一行：第N組｜頭像｜名稱｜技能（太長會換行）｜按鈕
-            row = tk.Frame(self.slot_rows, bg=bg)
+            row = self._slot_grid(tk.Frame(self.slot_rows, bg=bg))
             row.pack(fill="x", pady=d(3))
-            row.columnconfigure(3, weight=1)
             tk.Label(row, text=f"第 {i} 組", bg=bg, fg=C["text"], font=(UI, 10, "bold"), width=6,
                      anchor="w").grid(row=0, column=0, sticky="w")
             # 這組的角色（用這組打過的場次的大廳主角頭像；沒打過就看技能一樣的另一組）
@@ -765,8 +901,6 @@ class Panel(tk.Tk):
                            insertbackground=C["text"], highlightthickness=d(1), highlightcolor=C["ring"],
                            highlightbackground=C["muted"])
             ent.grid(row=0, column=2, sticky="w", ipady=d(3))
-            acts = tk.Frame(row, bg=bg)
-            acts.grid(row=0, column=4, sticky="e", padx=(d(8), 0))
             for ev in ("<FocusOut>", "<Return>"):
                 ent.bind(ev, lambda e, n=i, var=v, old=name: self._save_slot_name(n, var.get(), old))
             sk = manual.get(str(i)) or []
@@ -783,20 +917,19 @@ class Panel(tk.Tk):
             else:
                 auto = list(guess.get(name, [])) + [c for c in cats if name and c in name and c not in guess.get(name, [])]
                 txt, fg = ("未填，猜是：" + "、".join(auto)) if auto else "未填技能，不會被換過去", C["hint"]
+            # 先用：1、2…（沒排是「–」），點一下排到最後、再點取消
             rk = pri.index(i) + 1 if i in pri else 0
-            pb = Btn(acts, f"優先 {rk}" if rk else "優先 –", "chip_on" if rk else "chip",
-                     lambda n=i: self._flip_order(n), font=(UI, 9), padx=10, pady=3, r=CHIP_R)
-            pb.minw = pb.font.measure("優先 10") + 2 * pb.padx
+            pb = Btn(row, str(rk) if rk else "–", "chip_on" if rk else "chip",
+                     lambda n=i: self._flip_order(n), font=(UI, 9, "bold"), padx=10, pady=3, r=CHIP_R)
+            pb.minw = pb.font.measure("10") + 2 * pb.padx
             pb.set()
-            pb.pack(side="left", padx=(0, d(4)))
-            on = i in allow
-            ab = Btn(acts, "✓ 自動換" if on else "不自動換", "chip_on" if on else "chip",
-                     lambda n=i: self._flip_auto(n), font=(UI, 9), padx=10, pady=3, r=CHIP_R)
-            ab.minw = ab.font.measure("✓ 不自動換") + 2 * ab.padx
-            ab.set()
-            ab.pack(side="left", padx=(0, d(4)))
-            Btn(acts, "選技能", "chip", lambda n=i: self._pick_skills(n), font=(UI, 9), padx=10, pady=3,
-                r=CHIP_R).pack(side="left")
+            pb.grid(row=0, column=4, sticky="w")
+            # 可換成這組：開關
+            sw = tk.Frame(row, bg=bg)
+            sw.grid(row=0, column=5, sticky="w")
+            self._switch(sw, "", i in allow, lambda on, n=i: self._flip_auto(n))
+            Btn(row, "選技能", "chip", lambda n=i: self._pick_skills(n), font=(UI, 9), padx=10, pady=3,
+                r=CHIP_R).grid(row=0, column=6, sticky="e")
             sk_lab = tk.Label(row, text=txt, bg=bg, fg=fg, font=(UI, 9), anchor="w", justify="left",
                               wraplength="3i")
             sk_lab.grid(row=0, column=3, sticky="ew", padx=(d(10), 0))
@@ -844,10 +977,10 @@ class Panel(tk.Tk):
             pri = self._loadout_order(load_cfg())
             if slot in pri:
                 pri.remove(slot)
-                msg = f"✓ 第 {slot} 組取消優先"
+                msg = f"✓ 第 {slot} 組不排先用順序"
             else:
                 pri.append(slot)
-                msg = f"✓ 第 {slot} 組排優先第 {len(pri)}"
+                msg = f"✓ 第 {slot} 組排第 {len(pri)} 個先用"
             save_keys({"loadout_order": pri})
             self.slot_note.configure(text=msg + ("　順序：" + " → ".join(map(str, pri)) if pri else ""),
                                      fg=C["ok"])
@@ -862,7 +995,7 @@ class Panel(tk.Tk):
             allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
             allow ^= {slot}
             save_keys({"loadout_auto": sorted(allow)})
-            self.slot_note.configure(text=f"✓ 第 {slot} 組" + ("會自動換" if slot in allow else "不自動換"),
+            self.slot_note.configure(text=f"✓ 第 {slot} 組" + ("可以換過去" if slot in allow else "不會被換過去"),
                                      fg=C["ok"])
         except Exception as e:
             self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
@@ -1741,6 +1874,19 @@ class Panel(tk.Tk):
         self.last_line, self.repeat = None, 0
 
     # ---------- 問題回報 ----------
+    @staticmethod
+    def _blur(e):
+        """點到輸入框以外的地方：焦點移到那個視窗本身，輸入框收到 FocusOut 就會存
+        （Tk 點標籤、空白處不會搶焦點，不加這個的話游標會一直停在輸入框裡）"""
+        w = e.widget
+        if not isinstance(w, tk.Misc) or isinstance(w, (tk.Entry, tk.Text, tk.Spinbox, ttk.Entry)):
+            return
+        try:
+            if isinstance(w.focus_get(), (tk.Entry, ttk.Entry)):
+                w.winfo_toplevel().focus_set()
+        except (KeyError, tk.TclError):  # 下拉選單等 Tk 內部元件
+            pass
+
     def _panel_error(self, typ, val, tb):
         """面板自己的例外：寫進 run.log、問要不要回報（可能在背景執行緒，所以經過佇列）"""
         import traceback

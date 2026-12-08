@@ -10,7 +10,7 @@
 | 要動的地方 | 先讀 |
 |---|---|
 | 控制面板 `panel.py`、模擬選卡網頁 `picker.py` / `picker.html` 的介面 | [docs/dev/ui.md](docs/dev/ui.md) |
-| 畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、自動通關/進關方式、任務失敗、座標 | [docs/dev/screens.md](docs/dev/screens.md) |
+| 畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、打法/進關方式、切關、任務失敗、座標 | [docs/dev/screens.md](docs/dev/screens.md) |
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點 | [docs/dev/cards.md](docs/dev/cards.md) |
 | 選卡打分 `brain.py`、學習、這場狀態 `runstate.py`、技能樹規則、模擬出卡 `sim.py` | [docs/dev/brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | [docs/dev/stage.md](docs/dev/stage.md) |
@@ -41,6 +41,7 @@
 | `picker.py` + `picker.html` | 模擬選卡網頁伺服器與前端 |
 | `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像存 `monsters/mXXXX.png`、`characters/pXXXX.png`（放進版本庫共用；Boss 特性在 `monsters/index.json`）。不進版本庫的只有個人資料：`config.json`（含模擬選卡學到的偏好）、`logs/`（含模擬選卡的回答）、`shots/`、`skills/_unknown/` |
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
+| `navigate.py` | 走到要打的關卡：主畫面分頁 → 大廳「任務」、選關視窗（分頁、第幾關、📍 最新一關） |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
 | `update.py` | 面板「更新」：備份 → 換成 GitHub 新版（git 或下載 zip）→ 把本機新增的卡片、Boss、頭像、技能圖示合併回去，撞號就換編號並改寫紀錄檔，見 [ui.md](docs/dev/ui.md#更新updatepy) |
