@@ -1289,6 +1289,9 @@ class Panel(tk.Tk):
         except (OSError, ValueError):
             return []
         out = []
+        if not cfg.get("game_settings_ok"):  # 遊戲內的設定程式看不到，只能請使用者自己確認一次
+            out.append(("先到遊戲的「設置」：技能特效設定選「不套用造型專屬特效」，並勾選「自動進入最高關卡」",
+                        "已設定好", self._game_settings_done))
         cats = self._categories()
         manual = cfg.get("loadout_skills") or {}
         if not self._has_loadout():
@@ -1313,6 +1316,13 @@ class Panel(tk.Tk):
                          if n else "選卡還沒照你的偏好：到「模擬選卡」的模擬戰鬥裡選卡，程式學會你的選法後會自動套用"),
                         "開啟模擬選卡", self._open_picker))
         return out
+
+    def _game_settings_done(self):
+        try:
+            save_keys({"game_settings_ok": True})
+        except Exception as e:
+            return self._flash(f"儲存失敗：{e}", error=True)
+        self._refresh_checks()
 
     def _refresh_checks(self):
         """重畫「開始前檢查」卡片；內容沒變就不動（定時呼叫才不會閃）"""
