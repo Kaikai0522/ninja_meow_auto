@@ -186,8 +186,10 @@ class Adb:
 class Window:
     """
     Google Play 遊戲電腦版（沒有 ADB）：
-    - 截圖：PrintWindow 擷取遊戲子視窗 CROSVM_*（只有遊戲畫面，不含 Google Play 的標題列/側欄），
-      視窗被其他視窗蓋住也抓得到，最小化就抓不到。抓到的是遊戲內部繪圖面（比視窗大），見 _probe。
+    - 截圖：Windows Graphics Capture（windows-capture 套件，OBS 用的同一套）擷取 Google Play 頂層視窗，
+      再切出遊戲子視窗 CROSVM_* 那塊（不含標題列/側欄）。被蓋住也抓得到，最小化就抓不到。
+      以前用 PrintWindow(PW_RENDERFULLCONTENT)：每抓一張遊戲就掉一格，一直截圖時角色一直抽動
+      （2026-12-08 實測 8 秒 49 張截圖 → 遊戲重複畫格 21 格，WGC 0 格）。WGC 開不起來才退回 PrintWindow（_probe/_grab）。
     - 點擊：PostMessage 把滑鼠訊息直接送給 CROSVM_* 子視窗，不搶前景、不動游標，被蓋住也點得到。
     """
 
@@ -204,6 +206,12 @@ class Window:
         self.top = self.game = None
         self.surf, self.surf_client, self.surf_t = None, None, 0.0  # 遊戲繪圖面大小（見 _probe）
         self.last_tap = None  # 上一下點的視窗座標（見 tap）
+        self.wgc = None        # Windows Graphics Capture 的 (擷取的頂層視窗, CaptureControl)
+        self.wgc_failed = False  # 開不起來（沒裝套件、系統不支援）就一直用 PrintWindow
+        self.wgc_frame = None  # 最新一張遊戲畫面（已切成遊戲子視窗那塊，BGR）
+        self.wgc_t = 0.0
+        import threading
+        self.wgc_lock = threading.Lock()
 
     def _find(self):
         c, W, u = self.c, self.W, self.u
@@ -283,6 +291,99 @@ class Window:
             return None
         return sw, sh
 
+    def _game_box(self, fw, fh):
+        """遊戲子視窗在 WGC 畫面（fw×fh）裡的位置 (x, y, w, h)，可能有小數。
+        WGC 的畫面是整個頂層視窗（GetWindowRect）縮到 DWM 外框（EXTENDED_FRAME_BOUNDS）的大小：
+        2026-12-08 實測視窗 1440×2443、畫面 1437×2440，跟 PrintWindow 比左上角對齊、往右下越偏，
+        右下角差 3 像素。以前只照外框位置切、沒算縮放，技能欄（在右側）偏 3~4 像素，跟舊樣板只剩 0.57~0.67，
+        每場都另存新的欄樣板"""
+        c, W, u = self.c, self.W, self.u
+        r = W.RECT()
+        u.GetWindowRect(self.top, c.byref(r))
+        p = W.POINT(0, 0)
+        u.ClientToScreen(self.game, c.byref(p))
+        cw, ch = self._client()
+        sx, sy = fw / max(1, r.right - r.left), fh / max(1, r.bottom - r.top)
+        return (p.x - r.left) * sx, (p.y - r.top) * sy, cw * sx, ch * sy
+
+    def _wgc_start(self):
+        from windows_capture import WindowsCapture
+        top = self.top
+        cap = None
+        for border in (False, None):  # 不畫黃框要 Windows 11；不支援就用預設
+            try:
+                cap = WindowsCapture(cursor_capture=False, draw_border=border, window_hwnd=int(top))
+                break
+            except Exception:
+                if border is None:
+                    raise
+
+        @cap.event
+        def on_frame_arrived(frame, ctl):
+            if self.wgc is None or self.wgc[0] != top:
+                ctl.stop()
+                return
+            buf = frame.frame_buffer
+            fh, fw = buf.shape[:2]
+            try:
+                x, y, w, h = self._game_box(fw, fh)
+                cw, ch = self._client()
+            except Exception:
+                return
+            if w < 100 or h < 100 or x < -1 or y < -1 or x + w > fw + 1 or y + h > fh + 1:
+                return  # 視窗正在改大小：畫面跟視窗位置對不上，等下一張
+            # 切出遊戲那塊並放大回視窗內容區大小（點擊座標就是截圖座標，不用換算）
+            m = np.float32([[w / cw, 0, x], [0, h / ch, y]])
+            img = cv2.warpAffine(buf[..., :3], m, (cw, ch), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                 borderMode=cv2.BORDER_REPLICATE)
+            with self.wgc_lock:
+                self.wgc_frame, self.wgc_t = img, time.time()
+
+        @cap.event
+        def on_closed():
+            if self.wgc is not None and self.wgc[0] == top:
+                self.wgc = None
+
+        with self.wgc_lock:
+            self.wgc_frame = None
+        self.wgc = (top, None)
+        self.wgc = (top, cap.start_free_threaded())
+
+    def _wgc_stop(self):
+        if self.wgc is not None and self.wgc[1] is not None:
+            try:
+                self.wgc[1].stop()
+            except Exception:
+                pass
+        self.wgc = None
+
+    def _wgc_grab(self):
+        """WGC 最新一張畫面；開不起來就回傳 None（改用 PrintWindow）。
+        畫面沒變時 WGC 不會送新的，所以留著最後一張用"""
+        if self.wgc_failed:
+            return None
+        if self.wgc is None or self.wgc[0] != self.top:
+            self._wgc_stop()
+            try:
+                self._wgc_start()
+            except Exception as e:
+                self.wgc_failed = True
+                print(f"[win ] Windows Graphics Capture 開不起來，改用 PrintWindow（遊戲畫面可能會抽動）：{e}")
+                return None
+            print("[win ] 用 Windows Graphics Capture 截圖")
+        t0 = time.time()
+        while True:
+            with self.wgc_lock:
+                img = self.wgc_frame
+            if img is not None:
+                return img
+            if time.time() - t0 > 3:
+                self._wgc_stop()
+                self.wgc_failed = True
+                print("[win ] Windows Graphics Capture 3 秒都沒送畫面來，改用 PrintWindow（遊戲畫面可能會抽動）")
+                return None
+            time.sleep(0.02)
+
     def screencap(self):
         self._hwnd()
         if self.u.IsIconic(self.top):
@@ -290,6 +391,14 @@ class Window:
         cw, ch = self._client()
         if cw < 100 or ch < 100:
             raise RuntimeError("遊戲視窗太小")
+        img = self._wgc_grab()
+        if img is not None:
+            if img.shape[:2] != (ch, cw):  # 視窗剛改大小：等下一張
+                raise RuntimeError("遊戲視窗大小在變，稍後再試")
+            self.surf = None  # WGC 截圖就是視窗內容區座標，點擊不用換算
+            if img.max() < 8:
+                raise RuntimeError("擷取到全黑畫面（遊戲還在載入，或視窗被最小化）")
+            return img.copy()
         now = time.time()
         if self.surf is None or self.surf_client != (cw, ch) or now - self.surf_t > 30:
             surf = self._probe(cw, ch)
@@ -572,7 +681,26 @@ def hp_bar_ratio(small):
 
 STAR_POS = [(506, 80), (720, 80), (933, 80)]  # 結算畫面上方三顆星星的中心
 STAR_R = 40
-RESULT_SETTLE_MAX = 15  # 結算星數一直不穩定時，等滿 result_wait 後最多再等幾秒就照最少的星數定案
+RESULT_SETTLE_MAX = 15  # 結算星數一直不穩定時，等滿 result_wait 後最多再等幾秒就定案
+RESULT_TAIL_MIN = 3     # 等到上限時，最後連續幾張一樣的星數才算數（不夠就照最近的最少星數）
+
+
+def settle_stars(star_hist, now, since, wait, check):
+    """結算畫面的星數定案。star_hist = 這個結算畫面每張截圖的 [(時間, 星數)]，since = 第一次看到結算的時間。
+    回傳 (ready, settled, stars, recent)：ready = 等滿 wait 秒；settled = 星數可以定案；
+    stars = 定案的星數（還沒定案時是最近 check 秒內最少的）；recent = 最近 check 秒的星數。
+    等到 wait + RESULT_SETTLE_MAX 秒還在變時看「最後一段連續一樣的星數」：星星動畫播完前會讀成 0，
+    以前取最近幾張的最少值，[0,0,0,0,0,0,3,3,…,3] 後面 11 張都 3 星還被當成 0 星而停手（2026-12-08 有人反映）。"""
+    recent = [n for t_, n in star_hist if now - t_ <= check]
+    ready = now - since >= wait
+    if len(set(recent)) == 1:
+        return ready, ready, recent[0], recent
+    if not ready or now - since < wait + RESULT_SETTLE_MAX:
+        return ready, False, min(recent), recent
+    tail = 1
+    while tail < len(star_hist) and star_hist[-1 - tail][1] == star_hist[-1][1]:
+        tail += 1
+    return True, True, star_hist[-1][1] if tail >= RESULT_TAIL_MIN else min(recent), recent
 
 
 def gold_stars(s):
@@ -976,6 +1104,7 @@ def run(cfg, adv_flag=False):
     # 只打一場（有勾看關卡資訊、沒勾 3 星自動下一關）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、
     # 上一次是不是這個模式（勾選改了又改回來 = 再打一場）
     enter_t, enter_tries, entered_once, once_prev = 0.0, 0, False, None
+    once_fought, once_stage = False, None  # 只打一場：打過戰鬥了沒、進的是第幾關（通知用）
     # 自動通關：按進入關門時大廳的關卡號碼、通關回大廳後按了幾次「>」。打的是以前輸過或 2 星的舊關時，
     # 通關後遊戲不會自己換到下一關（只有打最新一關才會），回大廳還是同一關就自己按「>」（2026-12-05 使用者要求）
     played_stage, next_tries = None, 0
@@ -1145,14 +1274,15 @@ def run(cfg, adv_flag=False):
             star_hist.append((now, res["stars"]))
         else:
             result_since, star_hist, result_waiting = None, [], False
-        result_ready = kind == "result" and now - result_since >= cfg.get("result_wait", 6)
-        recent = [n for t_, n in star_hist if now - t_ <= cfg.get("result_check", 2)]
-        three_star = result_ready and min(recent) >= 3
-        result_settled = result_ready and (len(set(recent)) == 1
-                                           or now - result_since >= cfg.get("result_wait", 6) + RESULT_SETTLE_MAX)
+        if kind == "result":
+            result_ready, result_settled, stars, recent = settle_stars(
+                star_hist, now, result_since, cfg.get("result_wait", 6), cfg.get("result_check", 2))
+        else:
+            result_ready, result_settled, stars, recent = False, False, 0, []
+        three_star = result_settled and stars >= 3
         # 「3星自動進下一關」底下的子選項「沒3星但通關也繼續」（2026-12-05 使用者要求）：
         # 有通關就至少 1 星（失敗是另一個畫面 kind == "fail"），所以 1~2 星也按確認、進下一關
-        go_on = three_star or (cfg.get("advance_any_clear", False) and result_settled and min(recent) >= 1)
+        go_on = three_star or (cfg.get("advance_any_clear", False) and result_settled and stars >= 1)
 
         def save_result(n):
             try:  # 留結算畫面，判斷錯時可以回頭看
@@ -1176,24 +1306,25 @@ def run(cfg, adv_flag=False):
                 print("[auto] 戰鬥中")
             phase, last_battle_t, result_since = "battle", now, None
         elif advance and phase == "battle":
-            if result_ready and not three_star and not result_settled:
+            if result_ready and not result_settled:
                 if not result_waiting:
                     result_waiting = True
                     print(f"[auto] 結算星數還在變（最近 {recent}），再看一下")
             elif result_ready:  # 等星星動畫播完、星數穩定才判斷
                 result_waiting = False
-                save_result(min(recent))
+                save_result(stars)
+                how = (f"最近 {len(recent)} 張都是 {stars} 星" if len(set(recent)) == 1
+                       else f"等了 {RESULT_SETTLE_MAX} 秒星數還在變，照最後連續的 {stars} 星：{recent}")
                 if three_star:
-                    print(f"[auto] 3 星通關（最近 {len(recent)} 張都是 3 星）→ 確認")
+                    print(f"[auto] 3 星通關（{how}）→ 確認")
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on:
-                    print(f"[auto] 通關 {min(recent)} 星（有開「沒3星但通關也繼續」）→ 確認、進下一關")
+                    print(f"[auto] 通關 {stars} 星（{how}；有開「沒3星但通關也繼續」）→ 確認、進下一關")
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
-                    halt(f"這場只拿到 {min(recent)} 星" + ("" if len(set(recent)) == 1 else
-                                                     f"（{RESULT_SETTLE_MAX} 秒內星數一直在變：{recent}）"))
+                    halt(f"這場只拿到 {stars} 星（{how}）")
             elif kind == "fail" and stable:
                 save_result(0)
                 halt("任務失敗")
@@ -1278,6 +1409,30 @@ def run(cfg, adv_flag=False):
             print("[auto] 自動通關沒達成條件，程式停止（按「開始」再跑一次）")
             return
 
+        # 只打一場（有勾看關卡資訊、沒勾 3 星自動進下一關）打完：寫這場的紀錄、通知、程式自己停止
+        # （2026-12-08 使用者要求；以前停在結算畫面但主迴圈還在跑，使用者按停止時這場還沒回大廳、紀錄沒寫）。
+        # 程式開始時已經在戰鬥中也算這一場。結算畫面不按確認，留給使用者看
+        if cfg.get("read_stage_info", True) and not advance:
+            if battle and kind in (None, "cards", "wheel"):
+                once_fought = True
+            done = None
+            if once_fought and result_settled:
+                save_result(stars)
+                done = f"{stars} 星通關"
+            elif once_fought and kind == "fail" and stable:
+                save_result(0)
+                done = "任務失敗"
+            elif once_fought and kind == "lobby" and stable:
+                done = "已回到大廳"
+            if done:
+                if rs is not None:
+                    rs.end(kind, stars if kind == "result" else None)
+                    rs.finish()
+                where = f"第 {once_stage} 關" if once_stage is not None else "這場"
+                notify("忍者喵喵：打完了", f"{where}：{done}，程式已停止")
+                print(f"[auto] 只打一場打完（{where}：{done}），程式停止（按「開始」再打一場）")
+                return
+
         # 沒開自動通關：在大廳停住時也自己點「?」看這關的妖魔、讀還沒見過的 Boss，
         # 讀完關掉回大廳，不按進入關門（使用者 2026-12-04：在大廳按開始、沒開自動通關，以前都不會讀 Boss）。
         # 每關最多試 2 次；要先讀到這次大廳的關卡號碼，且大廳停住約 1 秒（別跟使用者的操作搶）
@@ -1324,6 +1479,7 @@ def run(cfg, adv_flag=False):
             elif info_done:
                 print("[auto] 讀完關卡資訊 → 進入關門（只打這一場）")
                 adb.tap(*res["tap"]); tapped = True
+                once_stage = lobby.get("stage")
                 enter_t, enter_tries = now, enter_tries + 1
         if tapped:
             seen = 0
@@ -1432,7 +1588,7 @@ def run(cfg, adv_flag=False):
             if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
                 if rs.active:
-                    i, out = br.choose(cards, rs.state, rs.start, rs.stage, *rs.own_sub())
+                    i, out = br.choose(cards, rs.state, rs.start_guess(), rs.stage, *rs.own_sub())
                 else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
                     import tree as treemod
                     i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))

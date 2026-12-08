@@ -11,4 +11,6 @@ winrt-Windows.Storage.Streams
 # 讀技能卡標題、Boss 特性、關卡資訊用（比 Windows OCR 準很多；沒裝會退回 Windows OCR）。
 # 固定成實測過的版本：改版常改參數名稱或預設值（ocr._load_rapid 依賴這些設定）
 rapidocr==3.10.0
+# Google Play 版截圖用的 windows-capture 不寫在這裡：它依賴完整版 opencv-python，
+# 由 ninja_auto/launch.py 的 NODEPS 用 --no-deps 另外裝（改它的版本也要改這行，launch.py 才會重裝）：windows-capture==2.0.1
 onnxruntime==1.32.0

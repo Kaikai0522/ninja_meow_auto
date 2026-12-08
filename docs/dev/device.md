@@ -17,7 +17,11 @@
 
 ### 截圖
 
-- `PrintWindow(PW_RENDERFULLCONTENT)` 擷取標題含 `win_title` 的頂層視窗底下 class `CROSVM_*` 的子視窗 = 只有遊戲畫面（頂層視窗含 Google Play 的標題列/側欄）。被蓋住也抓得到，最小化抓不到。
+- **用 Windows Graphics Capture（`windows-capture` 套件）**：擷取 Google Play 頂層視窗（WGC 只能抓頂層），在回呼裡照 `_game_box` 切出遊戲那塊、放大回視窗內容區大小，存成最新一張。**WGC 畫面是整個頂層視窗（`GetWindowRect`，例 1440×2443）縮到外框大小（例 1437×2440）**，切的位置要乘這個比例：只照外框位置切的第一版左上對齊、右下偏 3 像素，技能欄（在右側）偏 3~4 像素，跟舊欄樣板只剩 0.57~0.67，開場就另存了沙暴/閃電雲/冰雪監獄欄樣板，大廳頭像也多存了兩個重複的（p0004 = p0001、p0005 = p0002，已刪掉合併）。修正後跟 PrintWindow 分區比對偏移 ≤ 0.4 像素，舊欄樣板相似度 0.99。`screencap` 直接拿最新那張（約 0.003 秒，畫面沒變時 WGC 不送新的，沿用最後一張）。截圖 = 視窗內容區大小（例：1344×2389），`surf = None`，點擊不換算。`cursor_capture=False`、`draw_border=False`（Windows 10 不支援就用預設）。
+- **為什麼不用 PrintWindow**（2026-12-08 使用者反映角色一直抽動、畫面閃爍）：`PrintWindow(PW_RENDERFULLCONTENT)` 每抓一張遊戲就掉一格。用另一個 WGC 當錄影機量 8 秒：PrintWindow 49 張 → 遊戲重複畫格 21 格；WGC 截 151 張 → 0 格。解析度從 2011 寬降到視窗大小，`shots/gpg/` 和 `logs/result/` 縮到 1344 寬重跑辨識：畫面類型、卡名、星數全部一樣，分數差 ≤ 0.02。
+- 安裝：`windows-capture` 宣告依賴完整版 `opencv-python`（會跟 headless 版互相蓋掉 cv2），所以不寫進 `requirements.txt`，由 `launch.py` 的 `NODEPS` 用 `--no-deps` 另外裝。
+- WGC 開不起來（沒裝、系統不支援、3 秒沒送畫面）才退回下面的 PrintWindow。
+- 退回時：`PrintWindow(PW_RENDERFULLCONTENT)` 擷取標題含 `win_title` 的頂層視窗底下 class `CROSVM_*` 的子視窗 = 只有遊戲畫面（頂層視窗含 Google Play 的標題列/側欄）。被蓋住也抓得到，最小化抓不到。
 - **PrintWindow 給的是遊戲內部繪圖面，不會縮成視窗大小**（例：視窗 1344×2389，繪圖面 2011×3579；畫布只開視窗大小時只抓到左上角約 2/3）。所以 `_probe` 先用 2.5 倍畫布量有內容的範圍（比例不對就下次再量，每 30 秒/視窗變大小時重量）。截圖是繪圖面座標，`tap` 再按比例換回視窗座標。每張約 0.08 秒。
 - 要 `SetProcessDpiAwareness(2)` 拿實體像素。
 

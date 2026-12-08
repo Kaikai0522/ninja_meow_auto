@@ -44,6 +44,7 @@ LIT_GRAY, LIT_BRIGHT = 0.2, 0.75
 LEARN_WAIT = 30     # 選了「獲得X」後幾秒內要看到新的一格亮起來
 BAR_MAX_TPL = 4     # 每個系列最多存幾張技能欄樣板
 START_LEARN_MIN = 0.4  # 開場技能那格第一名至少這樣才存成樣板（太低可能是畫面被蓋住）
+START_FRAMES = 20   # 定開場技能前至少看幾張技能欄（第一次選卡前；選卡時還沒認出就選完再看這麼多張）
 
 
 def _append(path, obj):
@@ -80,6 +81,7 @@ class RunState:
         self.learn_start = None      # 還沒存技能欄樣板的開場技能（知道開場技能後才建）
         self.lit_streak = [0] * 5
         self.bar_frames = 0
+        self.pick_frame = 0          # 第一次選卡時已經看了幾張技能欄
         ns = self.next_stage
         self.stage = {k: v for k, v in ns.items() if k != "t"} if ns and time.time() - ns.get("t", 0) < 900 else None
         self.next_stage = {}
@@ -199,10 +201,17 @@ class RunState:
 
     def _resolve_start(self):
         """開場技能：第一次選卡前技能欄上的系列；選卡前沒看清楚的話，用「欄上的格數 − 這場選的新系列數」"""
-        if not self.picks and self.bar_frames < 20:  # 還沒選過卡：多看幾張，第 2 格可能比較晚認出來
+        if not self.picks and self.bar_frames < START_FRAMES:  # 還沒選過卡：多看幾張，第 2 格可能比較晚認出來
             return
         fams = self.bar_families()
         n = len(fams) - sum(1 for p in self.picks if p.get("root"))
+        if self.picks and self.bar_frames - self.pick_frame < START_FRAMES \
+                and not (self.known_start and n >= len(self.known_start)):
+            # 第一次選卡時還沒認出（或只認出一部分）：選卡後再看 START_FRAMES 張技能欄才放棄。
+            # 只有一般戰鬥畫面才會呼叫 on_bar，選卡/轉盤畫面不算張數，等選完卡回到戰鬥才繼續數。
+            # 已經認出跟這個角色以前一樣多格就不用等（2026-12-08 使用者要求；以前第一次選卡就直接用以前的，
+            # 第 201 關進戰鬥 1 秒就選卡，技能欄還沒看到 3 次）
+            return
         if n <= 0:
             if self.picks and self.known_start:  # 技能欄認不出來（特殊角色的技能是特殊造型）：用這個角色以前的
                 self.start, self.start_from = self.known_start, "history"
@@ -284,7 +293,11 @@ class RunState:
         lo = (self.stage or {}).get("loadout")
         slot = loadouts.slot_of(lo) if lo else None
         r = brain.own_sub(self.cfg, slot=slot) if slot else (None, [])
-        return r if r[0] is not None else brain.own_sub(self.cfg, start=self.start)
+        return r if r[0] is not None else brain.own_sub(self.cfg, start=self.start_guess())
+
+    def start_guess(self):
+        """選卡打分用的開場技能：還在等技能欄認出來時，先用這個角色以前的"""
+        return self.start or self.known_start
 
     def own(self):
         return self.own_sub()[0]
@@ -327,14 +340,9 @@ class RunState:
         nid = c.get("node")
         root = bool(nid and self.tree.nodes[nid].root)
         if self.start is None and not self.picks:
-            self.bar_frames = max(self.bar_frames, 20)
-            if self.bar_families():
-                self._resolve_start()
-            elif self.known_start:
-                self.start, self.start_from = self.known_start, "history"
-                for f in self.start:
-                    self.state.add_family(f)
-                print(f"[run ] 技能欄認不出開場技能，用角色 {self.char} 以前的：{'+'.join(self.start)}")
+            self.pick_frame = self.bar_frames  # 開場技能還沒定：選完卡回到戰鬥後再看幾張技能欄（_resolve_start）
+            if self.bar_frames < START_FRAMES:
+                print(f"[run ] 第一次選卡時技能欄才看了 {self.bar_frames} 張，選完再看 {START_FRAMES} 張才定開場技能")
         self.pending_learn = None
         if root and self.bar_frames >= 10:  # 新系列會出現在技能欄第一個空格（之前一直沒亮過的那格）
             idx = next((j for j, v in enumerate(self.slot_lit) if not v), None)

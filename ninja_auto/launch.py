@@ -27,8 +27,11 @@ def in_venv():
 
 
 # 以前裝過、現在不用的套件：opencv-contrib-python 跟 RapidOCR 要的 opencv-python-headless 都裝在 cv2 資料夾，
-# 留著會互相蓋掉；Paddle 三個（2026-12-05 換成 RapidOCR）約 1 GB
-OBSOLETE = ["opencv-contrib-python", "paddleocr", "paddlex", "paddlepaddle"]
+# 留著會互相蓋掉（opencv-python 同理）；Paddle 三個（2026-12-05 換成 RapidOCR）約 1 GB
+OBSOLETE = ["opencv-contrib-python", "opencv-python", "paddleocr", "paddlex", "paddlepaddle"]
+# 要用 --no-deps 裝的：windows-capture（Google Play 版截圖）宣告依賴完整版 opencv-python，
+# 照 requirements.txt 一起裝會把 opencv-python 拉進來、跟 headless 版互相蓋掉 cv2；它實際只用到 cv2.imwrite
+NODEPS = ["windows-capture==2.0.1"]
 
 
 def install():
@@ -37,9 +40,13 @@ def install():
     subprocess.call(pip + ["install", "--upgrade", "pip", "-q"])
     have = subprocess.run(pip + ["list", "--format=freeze"], capture_output=True, text=True).stdout.lower()
     old = [p for p in OBSOLETE if f"\n{p}==" in "\n" + have]
+    if any(p.startswith("opencv") for p in old) and "\nopencv-python-headless==" in "\n" + have:
+        old.append("opencv-python-headless")  # 共用 cv2 資料夾，移掉舊的會連 headless 的檔案一起刪：一起移掉再重裝
     if old:  # 先移掉舊的 cv2 再裝，headless 版才會完整裝進去
         subprocess.call(pip + ["uninstall", "-y", "-q", *old])
     if subprocess.call(pip + ["install", "-r", str(REQ)]) != 0:
+        return 1
+    if subprocess.call(pip + ["install", "--no-deps", *NODEPS]) != 0:
         return 1
     # 先下載文字辨識模型（約 20 MB），免得第一次讀大廳時才下載
     subprocess.call([sys.executable, "-c", "import ocr; ocr.warmup()"], cwd=HERE)
