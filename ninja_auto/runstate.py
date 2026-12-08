@@ -150,7 +150,7 @@ class RunState:
                 tmp.write_text(json.dumps(chars, ensure_ascii=False, indent=1), encoding="utf-8")
                 tmp.replace(CHARS)
         except Exception as e:
-            print(f"[warn] 寫對局紀錄失敗: {e}")
+            print(f"[warn] 寫對局紀錄失敗：{e}")
         res = {"result": f"結算 {stars} 星", "fail": "任務失敗"}.get(kind, "沒看到結果")
         print(f"[run ] 這場結束：{res}，選了 {len(self.picks)} 張；系列 {'、'.join(self.state.families) or '?'}")
 

@@ -469,7 +469,7 @@ def is_ult_card(card):
         import cards as cardsmod
         return cardsmod.is_ult_card(card)
     except Exception as e:
-        print(f"[warn] 判斷角色大招卡失敗: {e}")
+        print(f"[warn] 判斷角色大招卡失敗：{e}")
         return False
 
 
@@ -506,7 +506,7 @@ def family_by_title(c, det, tree=None):
             if not fam and not re.match(r"^獲?得", title or "") and nid is None:
                 fam, kind = title_family(title), "title"
     except Exception as e:
-        print(f"[warn] 用卡片標題找系列失敗: {e}")
+        print(f"[warn] 用卡片標題找系列失敗：{e}")
         return None, None, None
     if not fam:
         return None, None, None
@@ -627,7 +627,7 @@ def notify(title, msg):
         subprocess.Popen(["powershell", "-NoProfile", "-Command", ps],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
     except Exception as e:
-        print(f"[warn] 通知失敗: {e}")
+        print(f"[warn] 通知失敗：{e}")
 
     def beep():
         import winsound
@@ -785,7 +785,7 @@ class Detector:
             import stageinfo
             self.stage = stageinfo.StageReader()
         except Exception as e:
-            print(f"[warn] 關卡資訊辨識載入失敗: {e}")
+            print(f"[warn] 關卡資訊辨識載入失敗：{e}")
             self.stage = None
         self.lib = load_library()
         self.bar_lib = load_bar_library() + self.lib  # 技能欄：先放自己學的欄樣板
@@ -797,7 +797,7 @@ class Detector:
             if merged:
                 print(f"[card] 合併重複卡片：{', '.join(f'{o}→{k}' for o, k in merged.items())}")
         except Exception as e:
-            print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序: {e}")
+            print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序：{e}")
             self.db = None
 
     def battle(self, small):
@@ -938,7 +938,7 @@ def setup_state(cfg, det):
         print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），依局面選卡：{learned}")
         return rs, br, brainmod
     except Exception as e:
-        print(f"[warn] 技能樹/狀態追蹤載入失敗，照優先順序選: {e}")
+        print(f"[warn] 技能樹/狀態追蹤載入失敗，照優先順序選：{e}")
         return None, None, None
 
 
@@ -956,8 +956,8 @@ def run(cfg, adv_flag=False):
     det = Detector(cfg)
     auto_pick = cfg.get("auto_pick", True)
     run_id = time.strftime("%m%d-%H%M%S")
-    print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序: {cfg['priority']}")
-    print(f"[init] 模式: {'自動選技能' if auto_pick else '不點技能卡（你自己選）'}，按 Ctrl+C 停止")
+    print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序：{cfg['priority']}")
+    print(f"[init] 模式：{'自動選技能' if auto_pick else '不點技能卡（你自己選）'}")
     last_kind, seen, handled = None, 0, False
     info_close_t, info_close_n = 0.0, 0  # 讀完「?」按確認的時間／次數（沒關掉要重按）
     shown_battle, flip = None, 0
@@ -992,13 +992,13 @@ def run(cfg, adv_flag=False):
                     try:
                         adb = make_device(cfg)
                     except (Exception, SystemExit) as e:
-                        print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的: {e}")
+                        print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的：{e}")
                 auto_pick = cfg.get("auto_pick", True)
                 if rs is not None:
                     rs.cfg = cfg
-                print(f"[cfg ] 已套用新設定，優先順序: {cfg['priority']}，不要: {cfg.get('avoid', [])}")
+                print(f"[cfg ] 已套用新設定，優先順序：{cfg['priority']}，不要：{cfg.get('avoid', [])}")
         except Exception as e:
-            print(f"[warn] 讀取設定失敗: {e}")
+            print(f"[warn] 讀取設定失敗：{e}")
         try:
             screen = adb.screencap()
             res = det.analyze(screen)
@@ -1055,7 +1055,7 @@ def run(cfg, adv_flag=False):
                 if rs is not None:
                     rs.set_lobby(lobby)
             except Exception as e:
-                print(f"[warn] 讀大廳資訊失敗: {e}")
+                print(f"[warn] 讀大廳資訊失敗：{e}")
         # 「?」視窗彈出動畫中標題還沒顯示完整，第一張就讀會把關卡號碼讀錯：連續兩張都是「?」畫面才讀
         if det.stage is not None and kind == "stage_info" and not handled and seen >= 1:
             handled = True
@@ -1080,7 +1080,7 @@ def run(cfg, adv_flag=False):
                 if rs is not None:
                     rs.set_info(info)
             except Exception as e:
-                print(f"[warn] 讀關卡資訊失敗: {e}")
+                print(f"[warn] 讀關卡資訊失敗：{e}")
             if ours:  # 是程式點開的：讀完就關掉，回大廳後再進關
                 time.sleep(0.3)
                 now_res = det.analyze(adb.screencap())  # 讀 Boss 時畫面換過，按現在這張的確認
@@ -1163,7 +1163,7 @@ def run(cfg, adv_flag=False):
                     o.unlink()
                 imwrite(d / f"result_{time.strftime('%m%d_%H%M%S')}_{n}star.jpg", screen)
             except Exception as e:
-                print(f"[warn] 存結算畫面失敗: {e}")
+                print(f"[warn] 存結算畫面失敗：{e}")
 
         def halt(msg):
             nonlocal phase
@@ -1300,7 +1300,7 @@ def run(cfg, adv_flag=False):
                 info_tap_t = now
                 info_for = lobby["stage"]
         # 進關由兩個勾選決定（2026-12-03 使用者規定，不要另外加開關）：
-        #   有勾「進關卡前查看怪物資訊」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
+        #   有勾「進關前先讀關卡資訊（?）」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
         #     打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）
         #   兩個都勾 → 上面 advance 那段：看完資訊進關，3 星就確認回大廳、看下一關的資訊、再進關
         once = cfg.get("read_stage_info", True) and not advance
@@ -1379,7 +1379,7 @@ def run(cfg, adv_flag=False):
                     try:
                         return det.db.lookup(c["card"], c["name"])
                     except Exception as e:
-                        print(f"[warn] 卡片查詢失敗: {e}")
+                        print(f"[warn] 卡片查詢失敗：{e}")
                         return None
                 found = list(pool.map(_lookup, cards))
                 if confirm_more and any(f is None or not f[0] for f in found):
@@ -1403,7 +1403,7 @@ def run(cfg, adv_flag=False):
                         elif is_new:
                             print(f"[card] 新卡片 {c['id']}：{det.db.label(c['id'])}")
                     except Exception as e:
-                        print(f"[warn] 卡片存檔失敗: {e}")
+                        print(f"[warn] 卡片存檔失敗：{e}")
 
             if rs is not None:  # 卡片 → 技能樹節點；出了某系列的升級卡 = 已經有那個系列
                 for c in cards:
@@ -1494,7 +1494,7 @@ def run(cfg, adv_flag=False):
         elif res.get("slots") and cfg.get("auto_ult", True):
             fire = ult.update(res["slots"], res.get("lit", 1.0), res["ult"], cfg, rs)
             if fire:
-                print(f"[ult ] {fire}= 怪到近處了 → 放角色大招")
+                print(f"[ult ] {fire}，怪到近處了 → 放角色大招")
                 adb.tap(*res["ult_tap"])
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻
                     d = ROOT / "logs" / "ult"
@@ -1504,7 +1504,7 @@ def run(cfg, adv_flag=False):
                         o.unlink()
                     imwrite(d / f"ult_{time.strftime('%m%d_%H%M%S')}.jpg", screen)
                 except Exception as e:
-                    print(f"[warn] 存角色技能畫面失敗: {e}")
+                    print(f"[warn] 存角色技能畫面失敗：{e}")
 
         time.sleep(cfg.get("interval", 0.4))
 
@@ -1572,7 +1572,7 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
     sc, why = loadouts.score(cur_fam, bosses)
     bad = loadouts.absorbed(cur_fam, bosses)
     pri = loadouts.order(cfg)
-    if not bad:  # 只有吸收才非換不可：免疫還打得到（石頭 75% 機率無視免疫）
+    if not bad:  # 只有吸收才非換不可：免疫還打得到（飾品 75% 機率無視免疫）
         # 使用者排了優先順序：沒被吸收也回到排最前面、這關沒被吸收的那套（目前這套也一起比）
         back, _, _ = loadouts.decide(set(), bosses, names, cats, cfg) if pri else (None, None, None)
         if back is None or back in cand or back not in pri:

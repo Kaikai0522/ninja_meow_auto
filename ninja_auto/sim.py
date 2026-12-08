@@ -382,7 +382,7 @@ class Session:
                 "offer": offer, "last": self._last_view(), "can_undo": bool(self.history)}
 
     def _own(self, cat):
-        """開場技能是角色自帶的 True、石頭給的 False、不知道（配裝頁沒標）None"""
+        """開場技能是角色自帶的 True、飾品給的 False、不知道（配裝頁沒標）None"""
         own = self.run.get("own")
         if cat not in self.run.get("start", []):
             return None
@@ -401,9 +401,9 @@ class Session:
     def ult_view(self, nid):
         """角色大招卡：不在技能樹裡，沒有開放/封鎖；有實際截圖就用截圖"""
         fam = nid[len(ULT):]
-        tags = [("info", "角色大招・選了就開了，這場不會再出")]
+        tags = [("info", "角色大招・選了就解鎖，這場不會再出")]
         if fam == "角色大招":
-            tags.append(("info", "不知道這組配裝的角色是誰（實戰還沒用它出過大招卡）"))
+            tags.append(("info", "不知道這組配裝是哪個角色（實戰還沒用它出過大招卡）"))
         return {"node": nid, "name": fam, "family": "角色大招", "icon": icon_of(fam), "el": "",
                 "desc": "角色的大招（設定裡「自動放角色大招」放的那個）", "root": False, "ult": True,
                 "img": self.ult_imgs.get(fam), "times": 0,
@@ -481,11 +481,11 @@ def boss_tags(n, stage):
         name = (mons.get(m["id"]) or {}).get("name") or "Boss"
         b = brainmod.boss_block(tr, el, cat)
         if b >= brainmod.ABSORB:
-            out.append(("bad", f"{name}會吸收（打了幫牠回血）"))
+            out.append(("bad", f"{name}會吸收（打了幫它回血）"))
         elif b >= 1:
             out.append(("bad", f"{name}會飛，土遁打不到"))
         elif b > 0:
-            out.append(("warn", f"{name}免疫{_el(el)}（石頭可部分無視）"))
+            out.append(("warn", f"{name}免疫{_el(el)}（飾品有75%機率無視）"))
         keys = [el, cat, "全部"] + (["投射體"] if cat in brainmod.PROJECTILE else [])
         v = sum((tr.get("weak") or {}).get(k, 0) for k in keys) - sum((tr.get("resist") or {}).get(k, 0) for k in keys)
         if v > 0:

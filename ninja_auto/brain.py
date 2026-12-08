@@ -7,10 +7,10 @@
   crowd       開新系列時，技能樹已經快滿（已有系列數 / 上限）
   depth       這個系列這場已經點了幾張（聚焦）
   start       角色自帶的技能（面板「配裝」頁標的；角色技能通常有專屬強化）。使用者 2026-12-04：角色自帶跟
-              石頭給的、上場才學的要差很多，所以預設 1.5、學出來也至少比 stone 多 START_GAP
+              飾品給的、上場才學的要差很多，所以預設 1.5、學出來也至少比 stone 多 START_GAP
   start_sub   角色自帶的「副技能」（面板「配裝」頁標成副的：使用者 2026-12-05：角色自帶兩個技能時，常常只有一個有
               專屬強化，另一個比較弱）。學出來也要 stone ≤ start_sub ≤ start − SUB_GAP；沒標副技能的組全部算 start
-  stone       石頭給的開場技能（這組配裝帶的、但不是角色自帶的）
+  stone       飾品給的開場技能（這組配裝帶的、但不是角色自帶的）
               不知道哪些是角色自帶的（配裝頁沒標）時，開場技能全部算 start（以前的做法）
   big         這張本身就是合成／進化卡（例如「陽電磁砲」= 太陽光線進化），這場還沒選過
   unlock      選了之後會解鎖的後續卡片價值（往下看 2 層）
@@ -23,7 +23,7 @@
   unknown     技能樹上找不到這張（屏障修復、網站沒收的卡等）
   boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）。
               取最糟的那隻 Boss：吸收 = 1.5（打了反而幫 Boss 回血，這技能完全沒用）；
-              免疫 = 0.25（使用者 2026-12-04：石頭的效果 75% 機率無視免疫，還打得到）；會飛打不到土遁 = 1。2026-12-04 第 156 關兩隻 Boss 一隻吸收太陽光線，
+              免疫 = 0.25（使用者 2026-12-04：飾品的效果 75% 機率無視免疫，還打得到）；會飛打不到土遁 = 1。2026-12-04 第 156 關兩隻 Boss 一隻吸收太陽光線，
               以前取平均只扣 0.6，被聚焦/解鎖加分蓋過，整場一直升級太陽光線輸掉
   boss_weak   Boss 弱點 − 耐性（%/100），看這張的屬性、技能名、投射體
   boss_status 這張附帶的效果（冰凍、麻痺、燃燒…）Boss 免疫，或這張是穿透升級但 Boss 會投射體遮斷
@@ -50,8 +50,8 @@ import tree as treemod
 ROOT = Path(__file__).resolve().parent
 
 FEATURES = [
-    ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能樹快滿"), ("depth", "聚焦同系列"),
-    ("start", "角色自帶技能"), ("start_sub", "角色副技能"), ("stone", "石頭給的技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
+    ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能欄快滿"), ("depth", "聚焦同系列"),
+    ("start", "角色自帶技能"), ("start_sub", "角色副技能"), ("stone", "飾品給的技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
     ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("ult", "角色大招"), ("unknown", "技能樹沒有"),
     ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
 ]
@@ -98,12 +98,12 @@ SKIP_CARDS = {"緊急屏障修復"}
 SKIP_PENALTY = -10.0
 LABEL["skip"] = "不選這種卡"  # 只加在選卡的分數上，不是特徵（不學權重）
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
-START_GAP = 1.0  # 角色自帶技能的權重至少比石頭給的多這麼多（學出來的也一樣）
-SUB_GAP = 0.5    # 角色副技能至少比主技能少這麼多、但不低於石頭給的
+START_GAP = 1.0  # 角色自帶技能的權重至少比飾品給的多這麼多（學出來的也一樣）
+SUB_GAP = 0.5    # 角色副技能至少比主技能少這麼多、但不低於飾品給的
 
 
 def clamp_start(w):
-    """角色主技能 ≥ 石頭 + START_GAP；石頭 ≤ 副技能 ≤ 主技能 − SUB_GAP（w 是 dict 或照 FIT 排的陣列都行）"""
+    """角色主技能 ≥ 飾品 + START_GAP；飾品 ≤ 副技能 ≤ 主技能 − SUB_GAP（w 是 dict 或照 FIT 排的陣列都行）"""
     k = (lambda n: n) if isinstance(w, dict) else FIT.index
     st, sub, stone = k("start"), k("start_sub"), k("stone")
     w[st] = max(w[st], w[stone] + START_GAP)
@@ -142,7 +142,7 @@ def boss_features(cat, node, stage):
 
 
 def boss_block(t, el, cat):
-    """這隻 Boss 對這個屬性/技能：吸收 1.5（完全沒用）、會飛打不到土遁 1、免疫 0.25（石頭 75% 無視免疫）、正常 0"""
+    """這隻 Boss 對這個屬性/技能：吸收 1.5（完全沒用）、會飛打不到土遁 1、免疫 0.25（飾品 75% 無視免疫）、正常 0"""
     if el in t.get("absorb_el", []) or cat in t.get("absorb_skill", []):
         return ABSORB
     if t.get("flying") and el == "土":
@@ -187,7 +187,7 @@ def owned_set(start, own):
 
 
 def opening(cat, start, own, sub=()):
-    """(角色主技能, 角色副技能, 石頭給的)：own 是 None（不知道哪些是角色的）就開場技能全算角色主技能；
+    """(角色主技能, 角色副技能, 飾品給的)：own 是 None（不知道哪些是角色的）就開場技能全算角色主技能；
     沒標副技能的角色自帶技能都算主技能"""
     if own is None:
         return float(bool(start and cat in start)), 0.0, 0.0
@@ -220,7 +220,7 @@ class Brain:
     def refresh(self, cfg, force=False):
         self.cfg = cfg
         taste = cfg.get("brain_taste") or {}
-        # 偏好分兩套：這個技能「是角色自帶」時（fam_own/node_own）和「不是」時（石頭給的、上場才學的：fam/node）。
+        # 偏好分兩套：這個技能「是角色自帶」時（fam_own/node_own）和「不是」時（飾品給的、上場才學的：fam/node）。
         # 2026-12-04 以前只有一套：模擬選卡用閃電雲角色（閃電雲自帶）練的「很愛升閃電雲」，
         # 換成太陽光線角色時閃電雲照樣加分（閃電雲擴張 +1.24）
         self.cat_pref = dict(taste.get("fam") or {})
@@ -478,7 +478,7 @@ def _util(D, params, idx=None):
 
 
 def _clamp_char(w, dW):
-    """每個角色實際用的權重 w + Δw 也要守 clamp_start（角色自帶 > 副技能 > 石頭）"""
+    """每個角色實際用的權重 w + Δw 也要守 clamp_start（角色自帶 > 副技能 > 飾品）"""
     for j in range(len(dW)):
         dW[j] = clamp_start(w + dW[j]) - w
 
@@ -517,7 +517,7 @@ def _fit(D, idx, w0, iters=400, lr=0.05):
             m1[j] = 0.9 * m1[j] + 0.1 * gj
             m2[j] = 0.999 * m2[j] + 0.001 * gj * gj
             params[j] = params[j] + lr * (m1[j] / (1 - 0.9 ** t)) / (np.sqrt(m2[j] / (1 - 0.999 ** t)) + 1e-8)
-        clamp_start(params[0])  # 角色自帶一定要比石頭給的重很多、副技能比主技能弱（使用者要求）
+        clamp_start(params[0])  # 角色自帶一定要比飾品給的重很多、副技能比主技能弱（使用者要求）
         _clamp_char(params[0], params[-1])
     return params
 

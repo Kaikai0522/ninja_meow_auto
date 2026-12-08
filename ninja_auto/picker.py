@@ -132,7 +132,7 @@ class App:
             self.train_error = None
         except Exception as e:  # 學失敗不影響繼續選
             self.train_error = str(e)
-            print(f"[warn] 學習失敗: {e}")
+            print(f"[warn] 學習失敗：{e}")
         finally:
             self.training = False
 
@@ -261,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             s = APP.session
             if u.path == "/api/pick":
                 if s.pick(int(b.get("i", -1)), APP.brain) is None:
-                    return self._send(400, {"error": "這題已經結束了"})
+                    return self._send(400, {"error": "這場已經選完了"})
                 APP.maybe_train()
             elif u.path == "/api/undo":
                 if not s.undo():
@@ -272,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif b["slot"] is None and s.loadout_options():
                     return self._send(400, {"error": "請選一組配裝"})
                 elif not s.new_run(None if b["slot"] is None else int(b["slot"])):
-                    return self._send(400, {"error": "這組配裝沒有設定技能，到控制面板「配裝」頁填"})
+                    return self._send(400, {"error": "這組配裝還沒填技能，請到控制面板「配裝」頁填"})
             elif u.path == "/api/train":
                 if not APP.maybe_train(force=True) and not APP.training:
                     return self._send(400, {"error": "還沒有回答，先選幾題"})
@@ -295,7 +295,7 @@ def main():
         return
     APP = App()
     url = f"http://127.0.0.1:{port}/"
-    print(f"模擬選卡已開啟: {url}  （關掉網頁就結束）")
+    print(f"模擬選卡已開啟：{url}  （關掉網頁就結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     with APP.lock:
