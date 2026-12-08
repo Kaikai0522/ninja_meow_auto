@@ -72,6 +72,10 @@ def main():
     if not cfg.exists():
         shutil.copyfile(HERE / "config.example.json", cfg)
 
+    # 上次更新到一半停掉（關面板、斷電）：還沒把本機的卡片等資料合併回去的，先做完（沒有的話馬上結束）
+    if (HERE / "update.py").exists():
+        subprocess.call([sys.executable, "update.py", "--resume"], cwd=HERE)
+
     subprocess.Popen([str(VPYW), "panel.py"], cwd=HERE, close_fds=True,
                      creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
     return 0

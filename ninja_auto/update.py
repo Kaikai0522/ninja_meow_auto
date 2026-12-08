@@ -19,18 +19,23 @@
      - 編號有換的，logs/ 裡的紀錄檔和 config.json 一起改（完全等於舊編號的字串才換）。
      「本機新增」= 備份裡的檔案跟上一版（git 的 HEAD 或 installed.json）、新版都不一樣。
 
+中途失敗（斷電、關面板、合併出錯）：備份資料夾裡的 pending.json 記著「還沒合併回去」，這份備份不會被輪替刪掉。
+下次 start.bat（launch.py 跑 --resume）或再按更新時先把它合併完；合併可以重跑（已經加回去的會對到自己）。
+沒合併完之前面板不讓按「開始」，免得主迴圈用還沒改好的編號寫紀錄。
+
 指令：
   python update.py --check    印出 JSON：有沒有新版、目前/最新版本、更新內容
   python update.py            更新（面板的「更新」按鈕在背景跑這個，跑完重開 start.bat）
+  python update.py --resume   把上次沒合併完的備份合併回去（沒有就什麼都不做）
 """
 import hashlib
 import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 import zipfile
@@ -47,12 +52,22 @@ BACKUPS = ROOT / "logs" / "update_backup"
 KEEP_BACKUPS = 2
 # 主迴圈會寫進去、要合併的資料夾（相對 ninja_auto/）；skills/_unknown 不進版本庫，不用管
 DATA_DIRS = ["cards", "monsters", "characters", "skills"]
-SKIP = ("skills/_unknown",)
+DATA_PREFIX = tuple(f"ninja_auto/{d}/" for d in DATA_DIRS)
+NOT_MERGED = ("skills/_unknown",)
+# 本機也會改、但用新版蓋掉就好的檔案：技能樹（python tree.py --update 會重抓）
+UPSTREAM_WINS = ["data/skill_tree.json"]
+PENDING = "pending.json"        # 備份資料夾裡有這個 = 還沒合併回去
+EXIT_LATEST = 3                 # 已經是最新版（面板看到 0 才重新開啟）
+MAIN_LOCK, PICKER_PORT = 8799, 8765   # auto_skill.py 綁的鎖、picker.py 的網頁
 NO_WINDOW = 0x08000000
 
 
 def say(msg):
-    print(msg, flush=True)
+    """面板在更新中被關掉時管線會斷，寫不出去也要繼續做完"""
+    try:
+        print(msg, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 def blob_sha(data):
@@ -73,7 +88,7 @@ def data_files(base):
     for d in DATA_DIRS:
         for p in (base / d).rglob("*"):
             rel = p.relative_to(base).as_posix()
-            if p.is_file() and not rel.startswith(SKIP):
+            if p.is_file() and not rel.startswith(NOT_MERGED):
                 out[rel] = p
     return out
 
@@ -100,19 +115,19 @@ def has_git():
 
 
 def _data_path(path):
-    """git 的路徑（ninja_auto/cards/...）是不是要合併的資料"""
+    """git 的路徑（ninja_auto/cards/...）是不是更新時會處理掉的資料（本機改過也不算改過程式）"""
     rel = path[len("ninja_auto/"):] if path.startswith("ninja_auto/") else None
-    return rel is not None and any(rel == d or rel.startswith(d + "/") for d in DATA_DIRS)
+    return rel is not None and (rel in UPSTREAM_WINS or any(rel.startswith(d + "/") for d in DATA_DIRS))
 
 
 def git_state(fetch=True):
-    """回傳 {current, latest, changes, problem}；problem 是不能自動更新的原因"""
+    """回傳 {mode, current, latest, changes, problem}；problem 是不能自動更新的原因"""
     if fetch:
         _git("fetch", "--quiet", "origin", timeout=120)
     try:
         up = _git("rev-parse", "--abbrev-ref", "@{u}")
     except RuntimeError:
-        return {"problem": "目前的分支沒有對應的遠端分支，請自己用 git 更新"}
+        return {"mode": "git", "changes": [], "problem": "目前的分支沒有對應的遠端分支，請自己用 git 更新"}
     cur = _git("log", "-1", "--format=%h %cd", "--date=short")
     new = _git("log", "-1", "--format=%h %cd", "--date=short", up)
     ahead = int(_git("rev-list", "--count", f"{up}..HEAD") or 0)
@@ -140,7 +155,7 @@ def git_base():
 def git_install(st):
     """資料夾還原成目前 commit（本機的已經備份了），再快轉到遠端的新版"""
     paths = [f"ninja_auto/{d}" for d in DATA_DIRS]
-    _git("checkout", "HEAD", "--", *paths)
+    _git("checkout", "HEAD", "--", *paths, *[f"ninja_auto/{f}" for f in UPSTREAM_WINS])
     _git("clean", "-fdq", "--", *paths)  # 沒加 -x：不進版本庫的 skills/_unknown 不會被刪
     _git("merge", "--ff-only", "--quiet", st["upstream"], timeout=300)
 
@@ -178,8 +193,6 @@ def zip_state():
         except Exception:
             pass
     st["changes"] = changes
-    if cur == sha:
-        st["changes"] = []
     return st
 
 
@@ -190,7 +203,6 @@ def _adopt(sha, date):
     except Exception:
         return None
     files = {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
-    data_prefix = tuple(f"ninja_auto/{d}/" for d in DATA_DIRS)
     # 資料夾裡的檔案本機會改（出現次數），只看在不在；新版多了的卡片、頭像就要更新
     def same_code(rel, h):  # 換行被轉成 CRLF 的（用 git 匯出、解壓工具轉過）也算一樣
         try:
@@ -198,7 +210,7 @@ def _adopt(sha, date):
         except OSError:
             return False
         return h in (blob_sha(b), blob_sha(b.replace(b"\r\n", b"\n")))
-    same = all((TOP / rel).exists() if rel.startswith(data_prefix) else same_code(rel, h)
+    same = all((TOP / rel).exists() if rel.startswith(DATA_PREFIX) else same_code(rel, h)
                for rel, h in files.items())
     if tree.get("truncated") or not same:
         return None
@@ -206,62 +218,82 @@ def _adopt(sha, date):
     return sha
 
 
-def zip_install(st):
-    """下載 zip、解壓到暫存，檔案蓋過去；回傳 (上一版的 hash, 新版的 hash)，都是相對專案根目錄"""
+def download_zip():
+    """下載新版 zip，回傳 {相對專案根目錄的路徑: 內容}（先下載完，失敗就什麼都還沒動）"""
     say("下載新版…")
     raw = _get(ZIP_URL, timeout=300)
-    base = _installed().get("files", {})
-    new = {}
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
         prefix = names[0].split("/", 1)[0] + "/"
-        files = {n[len(prefix):]: z.read(n) for n in names if n.startswith(prefix)}
-    data_prefix = tuple(f"ninja_auto/{d}/" for d in DATA_DIRS)
+        return {n[len(prefix):]: z.read(n) for n in names if n.startswith(prefix)}
+
+
+def zip_install(files):
+    """新版的檔案蓋過去；回傳新版的 hash（相對專案根目錄）"""
+    base = _installed().get("files", {})
+    new = {}
     # 資料夾整個換成新版（本機的已經備份了，等一下合併回去）
     for rel in data_files(ROOT):
         if f"ninja_auto/{rel}" not in files:
             (ROOT / rel).unlink()
-    say(f"安裝 {len(files)} 個檔案…")
     for rel, data in files.items():
         new[rel] = blob_sha(data)
         p = TOP / rel
         if file_sha(p) == new[rel]:
             continue
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(p)
+        _write_atomic(p, data)
     # 上一版有、新版刪掉的：本機沒改過才刪（資料夾裡的上面已經處理）
     for rel, h in base.items():
-        if rel not in files and not rel.startswith(data_prefix) and file_sha(TOP / rel) == h:
+        if rel not in files and not rel.startswith(DATA_PREFIX) and file_sha(TOP / rel) == h:
             (TOP / rel).unlink()
-    return base, new
+    return new
+
+
+def _write_atomic(p, data):
+    """先寫 .tmp 再一次換掉，執行到一半停掉也不會留下寫一半的檔案"""
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+    tmp.replace(p)
 
 
 def save_installed(sha, date, files):
     INSTALLED.parent.mkdir(parents=True, exist_ok=True)
-    tmp = INSTALLED.with_name(INSTALLED.name + ".tmp")
-    tmp.write_text(json.dumps({"commit": sha, "date": date, "files": files}, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(INSTALLED)
+    _write_atomic(INSTALLED, json.dumps({"commit": sha, "date": date, "files": files}, ensure_ascii=False))
 
 
 # ---------- 備份 ----------
 LOG_GLOBS = ["logs/*.json", "logs/*.jsonl", "logs/*.csv", "config.json"]
 
 
-def backup():
+def backup(base):
+    """複製一份本機資料，標成「還沒合併回去」（pending.json 記著上一版的 hash，合併要用）"""
     dst = BACKUPS / time.strftime("%Y%m%d_%H%M%S")
+    tmp = dst.with_name(dst.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
     for d in DATA_DIRS:
         if (ROOT / d).exists():
-            shutil.copytree(ROOT / d, dst / d, ignore=shutil.ignore_patterns("_unknown") if d == "skills" else None)
+            shutil.copytree(ROOT / d, tmp / d, ignore=shutil.ignore_patterns("_unknown") if d == "skills" else None)
     for g in LOG_GLOBS:
         for p in ROOT.glob(g):
-            (dst / p.parent.relative_to(ROOT)).mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dst / p.relative_to(ROOT))
-    old = sorted(p for p in BACKUPS.iterdir() if p.is_dir())
+            (tmp / p.parent.relative_to(ROOT)).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, tmp / p.relative_to(ROOT))
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / PENDING).write_text(json.dumps({"base": base}), encoding="utf-8")
+    tmp.rename(dst)  # 複製完才改名：複製到一半停掉的不會被當成備份
+    return dst
+
+
+def prune_backups():
+    """只留最近 KEEP_BACKUPS 份；還沒合併回去的那份永遠不刪"""
+    old = sorted(p for p in BACKUPS.iterdir() if p.is_dir() and not (p / PENDING).exists())
     for p in old[:-KEEP_BACKUPS]:
         shutil.rmtree(p, ignore_errors=True)
-    return dst
+
+
+def pending_backups():
+    return sorted(p for p in BACKUPS.glob("*") if p.is_dir() and not p.name.endswith(".tmp")
+                  and (p / PENDING).exists()) if BACKUPS.exists() else []
 
 
 # ---------- 合併 ----------
@@ -272,12 +304,26 @@ def _add_stats(acc, key, e):
     """本機的出現次數/時間（同一個新編號可能對到好幾筆本機的，加起來）"""
     a = acc.setdefault(key, {})
     for k, v in e.items():
-        if k in ("first",) and v:
+        if k == "first" and v:
             a[k] = min(a.get(k) or v, v)
-        elif k in ("last",) and v:
+        elif k == "last" and v:
             a[k] = max(a.get(k) or v, v)
         elif k in ("seen", "boss_seen", "count") and isinstance(v, int):
             a[k] = a.get(k, 0) + v
+
+
+def _combine(a, b):
+    """兩個舊編號換成同一個新編號、在紀錄裡撞在一起時合起來：次數加總、dict 逐項合併、其他留前面那個"""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = _combine(out[k], v) if k in out else v
+        return out
+    if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool):
+        return a + b
+    if isinstance(a, str) and isinstance(b, str) and len(a) == len(b) == 19 and a[4] == "-":  # 時間：留晚的
+        return max(a, b)
+    return a
 
 
 def _next_id(prefix, *taken):
@@ -286,9 +332,10 @@ def _next_id(prefix, *taken):
 
 
 class Merger:
-    def __init__(self, snap, base):
-        """snap = 備份資料夾（更新前本機的樣子）；base = 上一版的 hash {相對 ninja_auto 的路徑: hash}"""
-        self.snap, self.base = snap, base
+    def __init__(self, snap):
+        """snap = 備份資料夾（更新前本機的樣子）；它的 pending.json 有上一版的 hash {相對 ninja_auto 的路徑: hash}"""
+        self.snap = snap
+        self.base = json.loads((snap / PENDING).read_text(encoding="utf-8")).get("base") or {}
         self.mapping = {}   # 舊編號 → 新編號（None = 新版刪掉了）
         self.report = []
 
@@ -309,12 +356,13 @@ class Merger:
             png = self.snap / "cards" / f"{cid}.png"
             if not png.exists():
                 continue
-            if not self.local_new(f"cards/{cid}.png") and cid in db.data:
+            new_here = self.local_new(f"cards/{cid}.png")
+            if not new_here and cid in db.data:
                 _add_stats(stats, cid, {k: e.get(k) for k in STATS})
                 continue
             img = cm._imread(png)
             target = db.find(img, e.get("family", ""), masks=cm._masks(img), loose=True, read=lambda e=e: e)
-            if target is None and not self.local_new(f"cards/{cid}.png"):
+            if target is None and not new_here:
                 self.mapping[cid] = None  # 新版刪掉的垃圾卡
                 continue
             if target is None:
@@ -350,12 +398,16 @@ class Merger:
             png = self.snap / folder / f"{k}.png"
             if not png.exists():
                 continue
-            target = k if not self.local_new(f"{folder}/{k}.png") and k in g.data else None
+            new_here = self.local_new(f"{folder}/{k}.png")
+            target = k if not new_here and k in g.data else None
             if target is None:
                 v = si._vec(si._imread(png))
                 scores = [(float(v @ ref), key) for key, ref in g.vecs.items()]
                 s, best = max(scores) if scores else (-1, None)
                 target = best if s >= si.MATCH_TH else None
+            if target is None and not new_here:  # 上一版就有、新版刪掉了（跟卡片一樣不加回去）
+                self.mapping[k] = None
+                continue
             if target is None:
                 target = k if k not in g.data and f"{folder}/{k}.png" not in self.base \
                     else _next_id(prefix, g.data, local)
@@ -412,18 +464,22 @@ class Merger:
                 k2 = self.mapping.get(k, k)
                 if k2 is None:
                     continue
-                if k2 not in out:  # 兩個舊編號對到同一個新編號：留第一個
-                    out[k2] = self._remap(x)
+                x = self._remap(x)
+                out[k2] = _combine(out[k2], x) if k2 in out else x  # 兩個舊編號對到同一個新編號：合起來
             return out
         return v
 
     def rewrite_logs(self):
+        """改寫紀錄檔裡的編號。一律拿備份裡的那份來改：中途停掉重跑時不會改兩次
+        （改兩次會連鎖：c0202→c0201 改完，再改一次 c0201→c0204 又會把它換掉）。
+        合併完之前面板不讓主迴圈、模擬選卡開始，紀錄檔在備份之後不會多出新的內容"""
         if not self.mapping:
             return
         n = 0
         for g in LOG_GLOBS:
-            for p in ROOT.glob(g):
-                text = p.read_text(encoding="utf-8-sig" if p.suffix == ".csv" else "utf-8")
+            for src in self.snap.glob(g):
+                p = ROOT / src.relative_to(self.snap)
+                text = src.read_text(encoding="utf-8-sig" if p.suffix == ".csv" else "utf-8")
                 if not any(k in text for k in self.mapping):
                     continue
                 if p.suffix == ".csv":
@@ -448,64 +504,96 @@ class Merger:
                     except ValueError:
                         continue
                     enc = "utf-8"
-                tmp = p.with_name(p.name + ".tmp")
-                tmp.write_text(out, encoding=enc, newline="")
-                tmp.replace(p)
+                _write_atomic(p, out.encode(enc))
                 n += 1
         changed = sum(1 for k, v in self.mapping.items() if v)
         self.report.append(f"換了編號的 {changed} 個、新版刪掉的 {len(self.mapping) - changed} 個，改寫紀錄檔 {n} 個")
 
 
-def merge_data(snap, base):
-    m = Merger(snap, base)
+def merge_data(snap):
+    """把備份 snap 合併回目前的資料夾；做完拿掉 pending.json。可以重跑"""
+    m = Merger(snap)
     m.cards()
     m.gallery("monsters", "m", "Boss 頭像")
     m.gallery("characters", "p", "角色頭像")
     m.icons()
     m.rewrite_logs()
+    (snap / PENDING).unlink()
     return m
 
 
+def resume():
+    """上次更新沒合併完的備份（中途停掉、出錯）先合併回去；回傳處理了幾份"""
+    todo = pending_backups()
+    for snap in todo:
+        say(f"上次更新還沒把本機資料合併回去，接著做（{snap.relative_to(ROOT)}）…")
+        for line in merge_data(snap).report:
+            say("  " + line)
+    return len(todo)
+
+
 # ---------- 入口 ----------
+def _latest(st):
+    return not st.get("changes") if st["mode"] == "git" else _installed().get("commit") == st["sha"]
+
+
 def check():
     try:
         st = git_state() if has_git() else zip_state()
+        st["available"] = not st.get("problem") and not _latest(st)
     except Exception as e:
         return {"error": f"檢查更新失敗：{e}"}
-    st["available"] = bool(st.get("changes")) if st["mode"] == "git" else _installed().get("commit") != st["sha"]
     return st
 
 
+def busy():
+    """面板以外還有自動選技能或模擬選卡在跑：它們會用舊編號寫卡片資料庫、紀錄檔、config.json"""
+    lock = socket.socket()
+    try:
+        lock.bind(("127.0.0.1", MAIN_LOCK))  # 跟 auto_skill.py 同一個鎖
+    except OSError:
+        return "自動選技能"
+    finally:
+        lock.close()
+    try:
+        socket.create_connection(("127.0.0.1", PICKER_PORT), timeout=0.5).close()
+        return "模擬選卡"
+    except OSError:
+        return None
+
+
 def run():
+    who = busy()
+    if who:
+        raise RuntimeError(f"{who}還在執行，請先關掉（包括面板以外另外開的）再更新")
+    resume()
     git = has_git()
     say("檢查新版…")
     st = git_state() if git else zip_state()
     if st.get("problem"):
         raise RuntimeError(st["problem"])
-    if git and not st["changes"]:
+    if _latest(st):
         say("已經是最新版")
         return False
-    if not git and _installed().get("commit") == st["sha"]:
-        say("已經是最新版")
-        return False
-    base = git_base() if git else None
+    files = None if git else download_zip()  # 先下載完再動本機的檔案
+    base = git_base() if git else {k[len("ninja_auto/"):]: v for k, v in _installed().get("files", {}).items()
+                                   if k.startswith("ninja_auto/")}
     say("備份本機資料…")
-    snap = backup()
+    snap = backup(base)
     say(f"  備份在 {snap.relative_to(ROOT)}")
     try:
         if git:
             say("用 git 換成新版…")
             git_install(st)
         else:
-            prev, new = zip_install(st)
-            base = {k[len("ninja_auto/"):]: v for k, v in prev.items() if k.startswith("ninja_auto/")}
+            say(f"安裝 {len(files)} 個檔案…")
+            save_installed(st["sha"], st["latest"].split()[-1], zip_install(files))
         say("把本機新增的卡片、Boss、角色頭像、技能圖示合併回去…")
-        m = merge_data(snap, base)
-        if not git:
-            save_installed(st["sha"], st["latest"].split()[-1], new)
+        m = merge_data(snap)
     except Exception:
-        say(f"更新失敗。本機資料的備份在 {snap}")
+        say(f"更新失敗。本機資料的備份在 {snap}，下次開啟或再按更新時會接著合併回去")
         raise
+    prune_backups()
     for line in m.report:
         say("  " + line)
     say(f"更新完成：{st['current']} → {st['latest']}")
@@ -519,11 +607,14 @@ def main():
         print(json.dumps(check(), ensure_ascii=False))
         return 0
     try:
+        if "--resume" in sys.argv:
+            resume()
+            return 0
         changed = run()
     except Exception as e:
         say(f"[錯誤] {e}")
         return 1
-    return 0 if changed else 3  # 3 = 已經是最新版（面板看到 0 才重新開啟）
+    return 0 if changed else EXIT_LATEST
 
 
 if __name__ == "__main__":

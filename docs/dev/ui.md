@@ -63,8 +63,12 @@
   - Boss／角色頭像：頭像向量相似 ≥ `stageinfo.MATCH_TH` 就是同一隻；本機有 `traits_manual`（手動修改）或新版還沒讀到特性的，用本機的特性；名稱新版沒填就用本機的。
   - 技能圖示（含 `_ult`、`_cards`、`_bar`）：同資料夾已有一樣內容的就跳過；檔名被占用就換成 `系列_N.png`。
   - 出現次數、第一次／最後一次看到的時間保留本機的（幾筆對到同一個編號就加起來）。
-  - 換了編號的：`logs/` 的 `.json`、`.jsonl`、`.csv` 和 `config.json` 裡完全等於舊編號的字串（含 dict 的 key）一次換掉。
-- **測試**：別在這個資料夾按更新（會被「改過程式碼」擋下，但 `--check` 會 `git fetch`）。用暫存資料夾：`git clone --bare` 當遠端，clone 一份當作者、一份當使用者，兩邊各自新增撞號的卡片／Boss／頭像／圖示再跑 `update.py`；下載版用 `git archive` 做 zip，把 `update._get` 換成讀本機檔案。
+  - 換了編號的：`logs/` 的 `.json`、`.jsonl`、`.csv` 和 `config.json` 裡完全等於舊編號的字串（含 dict 的 key）一次換掉。兩個舊編號變成同一個 key 時合起來（次數加總、dict 逐項合併、時間留晚的）。一律拿備份裡的那份來改，重跑不會連鎖換兩次。
+  - Boss／角色頭像跟卡片一樣：上一版就有、本機沒改過、新版刪掉又對不到別隻的，不加回去（編號對到 None）。
+- **中途失敗**（2026-12-09 審查後補的）：備份先複製到 `時間.tmp/`，寫好 `pending.json`（上一版的 hash）才改名，之後才動本機的檔案；合併完才刪 `pending.json`。有 `pending.json` 的備份不會被輪替刪掉。接著做的時機：`launch.py` 開面板前跑 `update.py --resume`，再按更新時 `run()` 也先 `resume()`。合併可以重跑：已經加回去的卡片、頭像、圖示會對到自己。沒合併完之前，面板的「開始」和「模擬選卡」不讓按（`_update_unfinished`），免得用還沒改好的編號寫紀錄。
+- **擋下的情況**：面板以外還有主迴圈（綁得到 8799 鎖就是沒有）或模擬選卡（8765 連得上）在跑，就拒絕更新；更新中按關閉面板會被擋下。`say()` 寫不出輸出（管線斷了）也繼續做完。下載版先下載完 zip 才備份、動檔案。`data/skill_tree.json`（`tree.py --update` 會改）不算改過程式，更新時用新版蓋掉。
+- 重開面板用新主控台開 `start.bat`，是「不開主控台視窗」的例外：`launch.py` 補裝套件和 `--resume` 要讓使用者看到進度。
+- **測試**：別在這個資料夾按更新（會被「改過程式碼」擋下，但 `--check` 會 `git fetch`）。用暫存資料夾：`git clone --bare` 當遠端，clone 一份當作者、一份當使用者，兩邊各自新增撞號的卡片／Boss／頭像／圖示再跑 `update.py`；下載版用 `git archive` 做 zip，把 `update._get` 換成讀本機檔案。中途失敗用 monkeypatch 讓 `Merger.icons` 或寫紀錄檔時丟例外，再跑 `--resume`，結果要跟一次做完的一樣。
 
 ## 模擬選卡網頁（`picker.py` + `picker.html` + `sim.py`）
 

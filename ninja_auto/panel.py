@@ -24,6 +24,7 @@ from tkinter import ttk
 from pathlib import Path
 
 import bugreport
+import update as updater
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config.json"
@@ -1571,6 +1572,8 @@ class Panel(tk.Tk):
             self.stopping = True
             self.proc.terminate()
             return
+        if self._update_unfinished():
+            return
         self.counts = dict.fromkeys(self.counts, 0)
         self._refresh_counts()
         self.stopping = False
@@ -1611,7 +1614,17 @@ class Panel(tk.Tk):
         cats = set(self._categories())
         return any(c in cats or not cats for sk in manual.values() for c in sk or [])
 
+    def _update_unfinished(self):
+        """上次更新還沒把本機資料合併回去（launch.py 會接著做）：先別讓主迴圈、模擬選卡用舊編號寫紀錄"""
+        if not updater.pending_backups():
+            return False
+        self._append("[warn] 上次更新還沒做完：請關掉面板再用 start.bat 開一次，會自動接著做完", "warn")
+        self.show_page("狀態")
+        return True
+
     def _open_picker(self):
+        if self._update_unfinished():
+            return
         if not self._has_loadout():  # 還沒填配裝：先去「配裝」頁填，不開瀏覽器
             self.show_page("配裝")
             self.lo_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.lo_top)
@@ -1827,9 +1840,10 @@ class Panel(tk.Tk):
                 self.destroy()
                 return
             if self.upd_win is not None and self.upd_win.winfo_exists():
-                self.upd_msg.configure(text="已經是最新版" if val == 3 else
-                                       "更新失敗，看上面的訊息；本機資料沒有遺失（備份在 logs\\update_backup）",
-                                       fg=C["ok"] if val == 3 else C["err"])
+                latest = val == updater.EXIT_LATEST
+                self.upd_msg.configure(text="已經是最新版" if latest else
+                                       "更新失敗，看上面的訊息。本機資料有備份，重新開啟面板時會接著合併回去。",
+                                       fg=C["ok"] if latest else C["err"])
                 self.upd_go.set("關閉", "ghost")
                 self.upd_go.cmd = self.upd_win.destroy
 
@@ -1889,25 +1903,27 @@ class Panel(tk.Tk):
         info = self.upd_info
         if self.upd_proc or not info or not info.get("available") or info.get("error") or info.get("problem"):
             return
-        self._stop_all()
-        for p in [self.proc, *self.helpers]:  # 等背景程式真的結束（主迴圈會寫卡片資料庫）
-            if p:
-                try:
-                    p.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    p.kill()
         self.upd_msg.configure(text="更新中，請不要關掉面板…", fg=C["hint"])
         self.upd_go.set("更新中…", "ghost")
         self.upd_text.configure(state="normal")
         self.upd_text.delete("1.0", "end")
         self.upd_text.configure(state="disabled")
-        proc = self.upd_proc = self._spawn("update.py", capture=True)
+        self.upd_proc = True  # 還在停背景程式，還沒開 update.py：也不能關面板
+        self._stop_all()
+        procs = [p for p in [self.proc, *self.helpers] if p]
 
-        def read():
+        def work():  # 在背景等，面板不會卡住
+            for p in procs:  # 等背景程式真的結束（主迴圈會寫卡片資料庫）
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            proc = self.upd_proc = self._spawn("update.py", capture=True)
             for raw in proc.stdout:
                 self.lines.put(("upd_line", raw.decode("utf-8", "replace").rstrip()))
             self.lines.put(("upd_exit", proc.wait()))
-        threading.Thread(target=read, daemon=True).start()
+        threading.Thread(target=work, daemon=True).start()
 
     def _stop_all(self):
         self.stopping = True
@@ -1920,6 +1936,10 @@ class Panel(tk.Tk):
         self._append("[sys ] Windows 正在關機或登出，背景程式已停止")
 
     def _close(self):
+        if self.upd_proc:  # 更新到一半關掉，換了新版卻還沒把本機資料合併回去
+            self._update_dialog()
+            self.upd_msg.configure(text="更新中，等它跑完會自動重新開啟，請不要關掉面板。", fg=C["err"])
+            return
         self._stop_all()
         self.destroy()
 

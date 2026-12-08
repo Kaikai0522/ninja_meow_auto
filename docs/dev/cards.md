@@ -30,6 +30,7 @@
 
 - `cards/index.json` + `cards/cXXXX.png`。新卡 id 用最大 id + 1，不重用刪掉的。
 - 主迴圈啟動時跑 `CardDB.merge_duplicates()`（保留出現最多次的那張）。合併/刪除都走 `CardDB._apply` → `rewrite_refs`，同步改 `picks.csv` 的舊 id。手動合併/刪除在模擬選卡網頁的「卡片」頁。
+- 例外：面板「更新」（`update.py`）是把備份和新版兩個資料庫合併，`_apply` 只能處理同一個資料庫裡的 id，所以它直接加卡片、自己改寫紀錄檔（範圍比 `rewrite_refs` 大：`logs/` 全部的 json/jsonl/csv 和 `config.json`），見 [ui.md](ui.md#更新updatepy)。
 - 主迴圈查卡前 `reload_if_changed()` 看 `index.json` mtime 重讀，所以執行中也能改。直接手改 `index.json` 時，查卡到存檔之間改的會被蓋掉，最好先停掉 `auto_skill.py`。
 - 被大塊亮白色蓋住的卡（`occluded`：最大亮色區塊 ≥ `OCC_TH` 0.08；雷電音量面板 0.11、正常卡 ≤ 0.042）認不出來時不存新卡。
 
