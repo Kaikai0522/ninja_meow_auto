@@ -103,27 +103,49 @@ class ShotSaver:
             pass
 
     def _work(self):
-        import cv2
         while True:
             img, kind, t = self.q.get()
-            try:
-                h, w = img.shape[:2]
-                small = cv2.resize(img, (self.width, round(h * self.width / w)), interpolation=cv2.INTER_AREA) \
-                    if w > self.width else img
-                ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                if not ok:
-                    continue
-                name = time.strftime("%Y%m%d_%H%M%S", time.localtime(t)) + f"_{int(t * 1000) % 1000:03d}"
-                p = self.folder / f"{name}_{kind or '其他'}_{w}x{h}.jpg"
-                buf.tofile(str(p))  # 路徑有中文：cv2.imwrite 寫不進去
-                self.files.append(p)
-                while len(self.files) > self.keep:
-                    try:
-                        self.files.pop(0).unlink()
-                    except OSError:
-                        pass
-            except Exception:
-                pass  # 存截圖失敗不能影響主迴圈
+            self.save(img, kind, t)
+
+    def save(self, img, kind, t=None):
+        """馬上存一張（不排隊）：讀忍術等級、配裝名稱這種跑完就結束的程式用，背景執行緒來不及存"""
+        import cv2
+        t = time.time() if t is None else t
+        try:
+            h, w = img.shape[:2]
+            small = cv2.resize(img, (self.width, round(h * self.width / w)), interpolation=cv2.INTER_AREA)                 if w > self.width else img
+            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if not ok:
+                return
+            name = time.strftime("%Y%m%d_%H%M%S", time.localtime(t)) + f"_{int(t * 1000) % 1000:03d}"
+            p = self.folder / f"{name}_{kind or '其他'}_{w}x{h}.jpg"
+            buf.tofile(str(p))  # 路徑有中文：cv2.imwrite 寫不進去
+            self.files.append(p)
+            while len(self.files) > self.keep:
+                try:
+                    self.files.pop(0).unlink()
+                except OSError:
+                    pass
+        except Exception:
+            pass  # 存截圖失敗不能影響主迴圈
+
+
+class RecordingDevice:
+    """包住截圖/點擊裝置：每次截圖也存進 logs/recent_shots/（同一種最多每 gap 秒一張，存完才回傳）"""
+
+    def __init__(self, dev, kind, gap=0.5):
+        self.dev, self.kind, self.gap, self.last = dev, kind, gap, 0.0
+        self.saver = ShotSaver()
+
+    def screencap(self):
+        img = self.dev.screencap()
+        if img is not None and time.time() - self.last >= self.gap:
+            self.last = time.time()
+            self.saver.save(img, self.kind)
+        return img
+
+    def __getattr__(self, name):
+        return getattr(self.dev, name)
 
 
 def _git(*args):

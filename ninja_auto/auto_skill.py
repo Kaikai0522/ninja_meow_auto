@@ -1777,7 +1777,8 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
 def read_loadout_names(cfg):
     """面板「配裝」頁的「讀取配裝名稱」：在大廳打開配裝選單讀全部名稱，存到 logs/loadouts.json"""
     import loadouts
-    dev = make_device(cfg)
+    from bugreport import RecordingDevice
+    dev = RecordingDevice(make_device(cfg), "配裝選單")  # 問題回報才看得到讀的過程
     det = Detector(cfg)
     if det.stage is None:
         print("[load] 沒有關卡資訊模組，讀不了")
@@ -1877,18 +1878,24 @@ def read_skill_levels(cfg):
     except Exception as e:
         print(f"[lvl ] 截圖失敗：{e}")
         return
-    rows, bad = skilllevels.read_levels(screen, load_library(), identify)
-    got = {}
-    for name, lv, sim in rows:
-        cat = t.category_of(name) if t else name
-        if lv is None or not cat or sim < 0.3:
-            continue
-        got[cat] = lv
-    for b in bad:
-        print(f"[warn] {b}")
-    if not got:
+    from bugreport import ShotSaver
+    ShotSaver().save(screen, "忍術等級")  # 問題回報才看得到這頁
+    lib = [(t.category_of(n) if t else n, ref) for n, ref in load_library()]
+    lib = [(c, ref) for c, ref in lib if c]
+
+    def score(icon):  # 圖示跟每個系列的相似度（一個系列有好幾張圖取最像的）
+        n, out = norm_icon(icon), {}
+        for c, ref in lib:
+            out[c] = max(out.get(c, -1.0), similarity(n, ref))
+        return out
+    rows, bad, how = skilllevels.read_levels(screen, score)
+    got = {name: lv for name, lv in rows if name and lv is not None}
+    if not got:  # 不是忍術頁（別的畫面也會有黑底的東西被當成標籤），不用一格一格說哪裡讀不到
         print("[lvl ] 畫面上沒有讀到忍術等級：請在遊戲打開 貓莊園 → 忍術 再按一次")
         return
+    print(f"[lvl ] {how}")
+    for b in bad:
+        print(f"[warn] {b}")
     c = load_config()
     lv = dict(c.get("skill_levels") or {})
     lv.update(got)

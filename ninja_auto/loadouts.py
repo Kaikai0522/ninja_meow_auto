@@ -48,6 +48,10 @@ CACHE = ROOT / "logs" / "loadouts.json"
 SLOTS = 10
 MAX_SKILLS = 5
 TAP_TRIES = 3  # 點了畫面沒變（電腦版背景點擊偶爾沒吃到）最多點幾下
+# 點了之後等選單開（關）最多幾秒才當作沒點到、再點一下。這台電腦 0.2 秒就開好，但慢的電腦遊戲會延遲；
+# 以前只等 1 秒（關只等 0.8 秒）就再點，選單其實正要打開（關掉），多點的那一下又把它關掉（打開），
+# 看起來一直開開關關（2026-12-09 使用者回報，那台讀一次要 22 秒、這台 5 秒）
+TAP_WAIT = 3.0
 
 
 def norm(t):
@@ -297,8 +301,22 @@ class Chooser:
             ya, yb = yb, ya
         raw = self.dev.screencap()
         self.dev.swipe(*self.S.tap_point(raw, (xa, ya)), *self.S.tap_point(raw, (xb, yb)), 0.5)
-        time.sleep(1.0)
+        time.sleep(0.6)
         self._log({"swipe": "up" if up else "down"})
+
+    def _after_swipe(self):
+        """拖完讀清單：等清單停下來（慢的電腦拖完還在滑）再回傳看得到的列"""
+        return self._settled()
+
+    def _wait(self, want_open):
+        """等選單變成開著（want_open）或關著，最多 TAP_WAIT 秒。回傳有沒有等到"""
+        t0 = time.time()
+        while True:
+            time.sleep(0.2)
+            if self.is_open(self._shot()) == want_open:
+                return True
+            if time.time() - t0 > TAP_WAIT:
+                return False
 
     @staticmethod
     def _shift(a, b):
@@ -333,7 +351,7 @@ class Chooser:
             if not rows:
                 return None
             self._swipe(not top)
-            new = self._rows(self._shot())
+            new = self._after_swipe()
             d = self._shift(rows, new)
             still = still + 1 if d is not None and abs(d) <= 10 and self._aligned(new, top) else 0
             if still >= confirm:  # confirm=2：拖曳偶爾沒被遊戲收到，連續兩下都沒動才算
@@ -409,7 +427,7 @@ class Chooser:
         still = 0
         for _ in range(MAX_SWIPES + confirm):
             self._swipe(True)
-            new = self._rows(self._shot())
+            new = self._after_swipe()
             if not new:
                 self.why = "選單在讀的途中被關掉了"
                 return None
@@ -467,9 +485,10 @@ class Chooser:
         """點配裝名稱打開選單；沒打開（點擊沒吃到）就再點，最多 3 下。回傳 True 或 None"""
         self.pos = None  # 選單會記得上次捲到哪裡
         for _ in range(TAP_TRIES):
+            if self.is_open(self._shot()):  # 上一下其實有點到、只是很慢才打開
+                return True
             self._tap(HEADER)
-            time.sleep(1.0)
-            if self.is_open(self._shot()):
+            if self._wait(True):
                 return True
         return None
 
@@ -484,10 +503,12 @@ class Chooser:
             self.close()
             return False
         rows = TOP_ROWS if slot <= 5 else BOTTOM_ROWS
-        for _ in range(TAP_TRIES):  # 點了名稱選單會自己關掉；還開著 = 沒點到，同一個位置再點
-            self._tap((HEADER[0], rows[(slot - 1) % 5]))
-            time.sleep(1.2)
+        for _ in range(TAP_TRIES):  # 點了名稱選單會自己關掉；等了還開著 = 沒點到，同一個位置再點
+            # 選單關掉後同一個位置是大廳的「關門掃蕩」，所以一定要確定還開著才補點
             if not self.is_open(self._shot()):
+                break
+            self._tap((HEADER[0], rows[(slot - 1) % 5]))
+            if self._wait(False):
                 break
         self.pos = None
         return True
@@ -498,7 +519,8 @@ class Chooser:
             if not self.is_open(self._shot()):
                 break
             self._tap(HEADER)
-            time.sleep(0.8)
+            if self._wait(False):
+                break
         self.pos = None
 
 
