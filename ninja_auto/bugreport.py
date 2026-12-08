@@ -172,6 +172,103 @@ def version():
     return "下載版，程式檔最新修改 " + time.strftime("%Y-%m-%d", time.localtime(newest))
 
 
+def _adapters():
+    """DXGI 列出顯示卡：[(名稱, LUID 字串 '0x高_0x低')]。LUID 用來對 GPU 效能計數器裡的 pid_X_luid_..."""
+    import ctypes
+    from ctypes import wintypes as W
+
+    class DESC1(ctypes.Structure):
+        _fields_ = [("Description", W.WCHAR * 128), ("VendorId", W.UINT), ("DeviceId", W.UINT),
+                    ("SubSysId", W.UINT), ("Revision", W.UINT), ("Ded", ctypes.c_size_t),
+                    ("DedSys", ctypes.c_size_t), ("Shared", ctypes.c_size_t),
+                    ("LuidLow", W.DWORD), ("LuidHigh", W.LONG), ("Flags", W.UINT)]
+
+    def call(obj, idx, restype, *args):  # COM 第 idx 個方法；參數都當成指標大小的整數傳
+        vt = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *[ctypes.c_void_p] * len(args))(vt[idx])
+        return fn(obj, *args)
+
+    iid = (ctypes.c_byte * 16).from_buffer_copy(  # IID_IDXGIFactory1 770aae78-f26f-4dba-a829-253c83d1b387
+        bytes.fromhex("78ae0a776ff2ba4da829253c83d1b387"))
+    fac = ctypes.c_void_p()
+    if ctypes.windll.dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(fac)) != 0:
+        return []
+    out = []
+    try:
+        i = 0
+        while True:
+            ad = ctypes.c_void_p()
+            if call(fac, 12, ctypes.c_long, i, ctypes.addressof(ad)) != 0:  # EnumAdapters1
+                break
+            d = DESC1()
+            call(ad, 10, ctypes.c_long, ctypes.addressof(d))  # GetDesc1
+            call(ad, 2, W.ULONG)  # Release
+            if not d.Flags & 2:  # 2 = 軟體轉譯器（Microsoft Basic Render Driver）
+                out.append((d.Description, f"0x{d.LuidHigh & 0xffffffff:08x}_0x{d.LuidLow:08x}"))
+            i += 1
+    finally:
+        call(fac, 2, W.ULONG)
+    return out
+
+
+def gpu_info():
+    """顯示卡、驅動版本、Google Play 遊戲（crosvm.exe）實際用哪張卡畫。
+    2026-12-09：Google Play 遊戲在某些 NVIDIA 卡/驅動上，擷取視窗（Discord、這個工具）會夾著凍結的舊畫面，
+    換成內顯畫就正常，所以回報要知道用的是哪張卡、哪版驅動"""
+    out = {}
+    try:
+        ps = ("Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + '|' + $_.DriverVersion + '|' + "
+              "$_.CurrentRefreshRate };'---';"
+              "$p = (Get-Process crosvm -ErrorAction SilentlyContinue).Id;"
+              "Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | "
+              "Where-Object { $_.UtilizationPercentage -gt 0 } | ForEach-Object { $_.Name + '|' + $_.UtilizationPercentage } |"
+              "Where-Object { $n = $_; $p | Where-Object { $n -like \"pid_$($_)_*\" } }")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=20,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        txt = (r.stdout or b"").decode("mbcs", "replace")  # Windows PowerShell 5.1 輸出是系統字碼頁
+        cards, _, engines = txt.partition("---")
+        names = []
+        for line in cards.strip().splitlines():
+            name, drv, hz = (line.split("|") + ["", "", ""])[:3]
+            nv = ""
+            if "NVIDIA" in name.upper() and drv.count(".") == 3:  # 32.0.16.1088 → 610.88
+                tail = drv.replace(".", "")[-5:]
+                nv = f"（NVIDIA {int(tail[:3])}.{tail[3:]}）"
+            names.append(f"{name.strip()} 驅動 {drv.strip()}{nv}" + (f"、{hz.strip()} Hz" if hz.strip() else ""))
+        out["顯示卡"] = "；".join(names) or "（讀不到）"
+        use = {}
+        for line in engines.strip().splitlines():
+            m = re.search(r"luid_(0x[0-9a-f]+_0x[0-9a-f]+)", line, re.I)
+            if m:
+                k = m.group(1).lower()
+                use[k] = use.get(k, 0) + int(line.rsplit("|", 1)[-1] or 0)
+        if use:
+            luids = {l: n for n, l in _adapters()}
+            out["Google Play 遊戲用的顯示卡"] = "、".join(
+                f"{luids.get(k, k)}（{v}%）" for k, v in sorted(use.items(), key=lambda x: -x[1]))
+        else:
+            out["Google Play 遊戲用的顯示卡"] = "（遊戲沒開，或讀不到）"
+    except Exception as e:
+        out["顯示卡"] = f"（讀不到：{e}）"
+    return out
+
+
+def mpo_disabled():
+    """登錄檔 HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm 的 OverlayTestMode = 5 就是關掉 MPO（多平面疊加）。
+    MPO 開著時 Google Play 遊戲的畫面會被直接送到螢幕的疊加層，DWM 不再合成它，
+    擷取視窗（這個工具、Discord）就會夾著凍結的舊畫面，見 docs/dev/device.md"""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\Dwm") as k:
+            return winreg.QueryValueEx(k, "OverlayTestMode")[0] == 5
+    except OSError:
+        return False
+
+
+def mpo_state():
+    return "已關閉（OverlayTestMode=5）" if mpo_disabled() else "開著（沒設 OverlayTestMode=5）"
+
+
 def env_info():
     try:
         cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
@@ -185,6 +282,8 @@ def env_info():
         "Python": platform.python_version(),
         "遊戲在哪裡跑": {"adb": "雷電模擬器", "window": "Google Play 遊戲"}.get(cfg.get("device", "adb"), cfg.get("device")),
         "截圖解析度": size.group(1) if size else "（沒有截圖）",
+        **gpu_info(),
+        "MPO": mpo_state(),
     }
 
 

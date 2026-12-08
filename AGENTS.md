@@ -54,7 +54,7 @@
 
 - **使用者的遊戲在跑**：實機點擊會影響使用者正在玩的那一場。離線驗證優先用 `--test` 和 `shots/` 的截圖。改跟時間有關的流程（大廳、「?」、進關、換配裝）要自己用實機跑一遍，做法見 [stage.md](docs/dev/stage.md)。
 - **`config.json` 會被熱更新**：執行中的腳本看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能之前先備份、測完還原；測試模擬選卡會寫 `logs/sim*` 和 config 的 `brain_weights`/`brain_taste`，測完刪掉/還原。
-- **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有勾選的組合表達；使用者要求的才加新開關（例：進關方式只由兩個勾選決定，見 [screens.md](docs/dev/screens.md#進關方式)）。
+- **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有勾選的組合表達；使用者要求的才加新開關（例：進關方式由「打法」單選一個設定決定，取代以前兩個勾選，見 [screens.md](docs/dev/screens.md#進關方式打法)）。
 - **只能有一個主迴圈**：兩個會搶 ADB 截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈綁 127.0.0.1:8799 當鎖，第二個直接退出。背景任務停掉後確認 python 子程序真的結束了。
 - **改 `cards/`** 用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
 - **路徑有中文**：`cv2.imread/imwrite` 讀不到，一律用 `imread`/`imwrite` 輔助函式（`np.fromfile` + `imdecode`）。主控台輸出前 `sys.stdout.reconfigure(encoding="utf-8")`。

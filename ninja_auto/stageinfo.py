@@ -45,6 +45,11 @@ MONSTER_X = [298, 511, 723, 937, 1150]  # 妖魔頭像框中心
 MONSTER_Y, MONSTER_R = 955, 72
 BOSS_Y = (1040, 1070)
 MATCH_TH = 0.85  # 同一隻妖魔/角色的頭像相似度
+# 主角頭像：找位置後同一個角色 0.97~1.0、不同角色最高 0.48（2026-12-09 量 4 個角色、30 張大廳截圖），
+# 大廳被彈出視窗蓋暗時同一個角色 0.74。所以低於 CHAR_NEW_TH 才存新角色，中間的算最像的那個
+# （妖魔不能這樣：鬼將軍跟鬼將軍(上層)這種不同編號的就有 0.6~0.84）
+CHAR_NEW_TH = 0.6
+PORTRAIT_PAD = 40  # 主角頭像四周多留幾像素找位置
 # 妖魔詳細（點「?」畫面的頭像後跳出來的）：2026-12-04 Google Play 版 shots/mon_mon_044656.png 量的
 DETAIL_NAME = (630, 740, 300, 1140)
 DETAIL_BOX = (1255, 1760, 165, 1280)    # 可捲動的說明框
@@ -85,6 +90,17 @@ def _crop(s, r):
     return s[y0:y1, x0:x1]
 
 
+RESULT_TITLE = (300, 420, 420, 1020)  # 結算／任務失敗畫面「任務成功!」下面的「第 248 關門」
+
+
+def result_stage(screen):
+    """結算／任務失敗畫面上寫的是第幾關，讀不到回 None。
+    程式開始時已經在戰鬥中、沒經過大廳，就只能從這裡知道剛打的是哪關（「重打這關」要用）。
+    2026-12-09 量：本機 30 張結算（含失敗、2 星）和 751 寬的 Google Play 截圖都讀對，約 0.05 秒"""
+    m = re.search(r"第(\d+)關", _ocr(_crop(scaled(screen), RESULT_TITLE)))
+    return int(m.group(1)) if m else None
+
+
 def _ocr(img, scale=None):
     """關卡/大廳/妖魔名稱：用準的 RapidOCR（ocr.read_accurate，沒裝時退回 Windows OCR）"""
     try:
@@ -110,7 +126,7 @@ class Gallery:
     def __init__(self, folder, prefix):
         self.dir, self.prefix = ROOT / folder, prefix
         self.index = self.dir / "index.json"
-        self.data, self.vecs, self._mt = {}, {}, None
+        self.data, self.vecs, self.imgs, self._mt = {}, {}, {}, None
         self._sync()
 
     def _mtime(self):
@@ -132,7 +148,7 @@ class Gallery:
             if k not in self.vecs and (self.dir / f"{k}.png").exists():
                 img = _imread(self.dir / f"{k}.png")
                 if img is not None:
-                    self.vecs[k] = _vec(img)
+                    self.vecs[k], self.imgs[k] = _vec(img), img
 
     def _save(self):
         tmp = self.index.with_suffix(".tmp")
@@ -158,6 +174,28 @@ class Gallery:
                     best, bs = c, sc
         return best
 
+    def match(self, big, pad):
+        """big = 頭像四周各多留 pad 像素的裁圖。每個已知頭像先用中間那塊（避開角落會變的徽章）在 big 裡找位置，
+        再在那個位置用 _vec（圓形遮罩）算分數。回傳 (最像的編號, 分數, 正中間那塊裁圖)。
+        頭像底紋細，偏 2 像素 _vec 就從 1.0 掉到 0.8；而不同截圖來源縮成寬 1440 後版面會差幾個像素
+        （2026-12-09 量：Google Play 舊截法 PrintWindow 高 2563 → 偏 0；WGC 高 2560 → 垂直偏 5；
+        雷電 → dx −2、dy −9），所以只比固定位置的話，每換一種截圖方式同一個角色就多存一個編號"""
+        h, w = big.shape[0] - 2 * pad, big.shape[1] - 2 * pad
+        center = big[pad:pad + h, pad:pad + w]
+        gray = cv2.cvtColor(big, cv2.COLOR_BGR2GRAY)
+        best, bs = None, -1.0
+        for k, ref in self.imgs.items():
+            if ref.shape[:2] != (h, w) or k not in self.vecs:
+                continue
+            m = int(min(h, w) * 0.3)
+            t = cv2.cvtColor(ref[m:h - m, m:w - m], cv2.COLOR_BGR2GRAY)
+            res = cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED)[m:m + 2 * pad + 1, m:m + 2 * pad + 1]
+            _, _, _, (x, y) = cv2.minMaxLoc(res)  # 只看整張頭像放得進 big 的位置
+            s = float(_vec(big[y:y + h, x:x + w]) @ self.vecs[k])
+            if s > bs:
+                best, bs = k, s
+        return best, bs, center
+
     def find(self, img, **extra):
         """回傳 (編號, 是不是新的)"""
         v = _vec(img)
@@ -166,10 +204,19 @@ class Gallery:
             s = float(v @ ref)
             if s > bs:
                 best, bs = k, s
+        return self._record(img, best, bs, MATCH_TH, extra)
+
+    def find_shifted(self, big, pad, new_below=MATCH_TH, **extra):
+        """像 find，但先在 big 裡找位置（見 match）。分數 < new_below 才當新的存起來（存正中間那塊）"""
+        best, bs, center = self.match(big, pad)
+        return self._record(center, best, bs, new_below, extra)
+
+    def _record(self, img, best, bs, th, extra):
         now = time.strftime("%Y-%m-%d %H:%M:%S")
+        v = _vec(img)
         with _lock:
             self._sync()
-            if best is not None and bs >= MATCH_TH and best in self.data:
+            if best is not None and bs >= th and best in self.data:
                 e = self.data[best]
                 e["seen"] = e.get("seen", 0) + 1
                 e["last"] = now
@@ -184,7 +231,7 @@ class Gallery:
                 _imwrite(self.dir / f"{best}.png", img)
                 self.data[best] = {"name": "", "seen": 1, "first": now, "last": now,
                                    **{k2: int(bool(v2)) for k2, v2 in extra.items()}}
-                self.vecs[best] = v
+                self.vecs[best], self.imgs[best] = v, img.copy()
                 new = True
             self._save()
         return best, new
@@ -380,7 +427,9 @@ class StageReader:
         m = re.search(f"([{ELEMENTS}])遁屬性忍術傷害", buff)
         title = _ocr(_crop(s, LOBBY_TITLE))
         st = re.search(r"第(\d+)關", title)
-        char, new = self.chars.find(_crop(s, PORTRAIT))
+        y0, y1, x0, x1 = PORTRAIT
+        P = PORTRAIT_PAD
+        char, new = self.chars.find_shifted(s[y0 - P:y1 + P, x0 - P:x1 + P], P, new_below=CHAR_NEW_TH)
         return {"stage": int(st.group(1)) if st else None, "buff_raw": buff,
                 "buff_element": m.group(1) if m else None, "loadout": _ocr(_crop(s, LOBBY_LOADOUT)),
                 "char": char, "char_new": new}

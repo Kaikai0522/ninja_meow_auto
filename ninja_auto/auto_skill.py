@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -220,6 +221,65 @@ class Adb:
         self._run("shell", "input", "swipe", *(str(int(v)) for v in (x0, y0, x1, y1)), str(int(dur * 1000)))
 
 
+class GhostFilter:
+    """
+    擋掉 WGC 夾在新畫面中間反覆送來的「凍結舊畫面」。
+    2026-12-09 有人回報（Google Play 遊戲）：截圖每 0.1 秒在「任務成功」和幾分鐘前的 Loading 畫面之間跳，
+    Loading 那張每次都逐像素相同（轉圈圖示也沒動），結算那張每次略有不同。結果戰鬥判定一直切換、
+    結算等不到連續 2 秒 3 星，90 秒逾時停掉。不開工具只用 Discord 直播（也是 WGC）一樣閃，
+    使用者自己看的畫面正常。原因是 Windows 的 MPO（多平面疊加），根治要使用者改登錄檔關掉 MPO，
+    見 docs/dev/device.md；沒關之前這裡把那張舊畫面濾掉。
+    判斷：同一張一模一樣的畫面在 WINDOW 秒內「中間隔著別張又回來」RETURNS 次以上就是殘影，之後丟掉。
+    遊戲正常畫面幾乎都有動畫，不會一模一樣地反覆回來；兩張都在反覆回來（例如靜止畫面 + 殘影）分不出誰是殘影，就都不擋。
+    """
+    WINDOW, RETURNS = 3.0, 3
+    hinted = False  # 這個程序已經提示過怎麼根治
+
+    def __init__(self):
+        self.prev = None     # 上一張的 key
+        self.seen = {}       # key → 最後出現時間（只留 WINDOW 秒內的）
+        self.returns = {}    # key → 隔著別張又回來的時間列表
+        self.ghost = None    # 目前認定的殘影 key
+        self.dropped = 0
+
+    def keep(self, key, t):
+        if key != self.prev and key in self.seen:
+            self.returns.setdefault(key, []).append(t)
+        self.prev = key
+        self.seen[key] = t
+        if len(self.seen) > 64:  # 動畫畫面每張都不同，只留最近的
+            self.seen = {k: v for k, v in self.seen.items() if t - v <= self.WINDOW}
+        self.returns = {k: [x for x in v if t - x <= self.WINDOW] for k, v in self.returns.items()}
+        self.returns = {k: v for k, v in self.returns.items() if v}
+        # 殘影：只有它一張在反覆回來（別張也回來 2 次以上 = 畫面本身在兩張間切換，不擋）；
+        # 認定後只要 WINDOW 秒內還出現就繼續擋，不用每次重新數
+        back = {k: len(v) for k, v in self.returns.items()}
+        others = lambda k: max([n for o, n in back.items() if o != k], default=0)
+        ghost = self.ghost
+        if ghost is not None and (t - self.seen.get(ghost, -1e9) > self.WINDOW or others(ghost) >= 2):
+            ghost = None
+        if ghost is None:
+            hot = [k for k, n in back.items() if n >= self.RETURNS and others(k) < 2]
+            ghost = hot[0] if hot else None
+        if ghost != self.ghost:
+            if ghost is not None:
+                print("[win ] 擷取到的畫面一直夾著同一張舊畫面，先把它濾掉")
+                if not GhostFilter.hinted:
+                    GhostFilter.hinted = True
+                    from bugreport import mpo_disabled
+                    if not mpo_disabled():
+                        print("[win ] 這是 Windows 的 MPO（多平面疊加）造成的，Discord 直播也會閃。根治：雙擊程式資料夾裡 "
+                              "「修正截圖閃爍\\修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
+            elif self.dropped:
+                print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
+                self.dropped = 0
+            self.ghost = ghost
+        if key == self.ghost:
+            self.dropped += 1
+            return False
+        return True
+
+
 class Window:
     """
     Google Play 遊戲電腦版（沒有 ADB）：
@@ -347,6 +407,7 @@ class Window:
         from windows_capture import WindowsCapture
         top = self.top
         cap = None
+        ghosts = GhostFilter()
         for border in (False, None):  # 不畫黃框要 Windows 11；不支援就用預設
             try:
                 cap = WindowsCapture(cursor_capture=False, draw_border=border, window_hwnd=int(top))
@@ -362,6 +423,9 @@ class Window:
                 return
             buf = frame.frame_buffer
             fh, fw = buf.shape[:2]
+            # 每 4 像素取一點算 CRC（整張 1437×2440 算一次要十幾毫秒，取樣後約 1 毫秒）
+            if not ghosts.keep((fw, fh, zlib.crc32(np.ascontiguousarray(buf[::4, ::4, :3]))), time.time()):
+                return
             try:
                 x, y, w, h = self._game_box(fw, fh)
                 cw, ch = self._client()
@@ -1153,6 +1217,7 @@ def run(cfg, adv_flag=False):
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
     retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
+    goal_wait_t = 0.0  # 要打指定的關、但大廳一直讀不到關卡號碼：從什麼時候開始等
     try:
         import navigate
         nav = navigate.Navigator()
@@ -1203,9 +1268,9 @@ def run(cfg, adv_flag=False):
         mode = "latest" if adv_flag else play_mode(cfg)
         # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
         # 按了開始就要自己動）。「不自動進關」不動，使用者可能在看別的分頁
-        on_main = not kind and not battle and nav is not None and mode != "manual" \
-            and nav.is_main(navigate.scaled(screen))
-        if on_main and time.time() - home_t > 2.5:
+        # 主畫面也算認得的畫面：「不自動進關」停在主畫面不能發「找不到關卡」通知（使用者可能本來就在看別的分頁）
+        on_main = not kind and not battle and nav is not None and nav.is_main(navigate.scaled(screen))
+        if on_main and mode != "manual" and time.time() - home_t > 2.5:
             home_t = time.time()
             try:
                 act = nav.to_lobby(adb, screen)
@@ -1425,10 +1490,16 @@ def run(cfg, adv_flag=False):
                     adb.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on and latest_partial(cfg) == "retry":
-                    retry_stage = played_stage
-                    print(f"[auto] 通關 {stars} 星（{how}；選了「重打這關」）→ 確認、再打第 {played_stage or '?'} 關")
-                    adb.tap(*res["tap"]); tapped = True
-                    phase, phase_t, last_tap_t = "to_lobby", now, now
+                    if played_stage is None:  # 開始時已經在戰鬥中、沒經過大廳：從結算畫面讀這關是第幾關
+                        import stageinfo
+                        played_stage = stageinfo.result_stage(screen)
+                    if played_stage is None:  # 不知道哪關就別按確認：按了會回到下一關，重打不到這關
+                        halt(f"這場 {stars} 星，選了「重打這關」，但讀不到剛打的是第幾關（結算畫面不按確認，留給你看）")
+                    else:
+                        retry_stage = played_stage
+                        print(f"[auto] 通關 {stars} 星（{how}；選了「重打這關」）→ 確認、再打第 {played_stage} 關")
+                        adb.tap(*res["tap"]); tapped = True
+                        phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on:
                     print(f"[auto] 通關 {stars} 星（{how}；選了「打下一關」）→ 確認、進下一關")
                     adb.tap(*res["tap"]); tapped = True
@@ -1471,6 +1542,8 @@ def run(cfg, adv_flag=False):
             elif mode == "latest" and kind == "lobby" and lobby.get("stage") is not None and lobby["stage"] != latest_at \
                     and det.stage is not None and det.stage.find_next(res["s"]) is not None:
                 goal = (None, "latest")
+            if not (kind == "lobby" and goal and goal[1] != "latest" and lobby.get("stage") != goal[1]):
+                goal_wait_t = 0.0
             need = False
             if goal and nav is not None and kind == "lobby" and stable and lobby.get("stage") is not None \
                     and not info_wait:
@@ -1503,7 +1576,11 @@ def run(cfg, adv_flag=False):
             elif need or tapped or (kind == "lobby" and (info_wait or settling)):
                 pass
             elif kind == "lobby" and goal and goal[1] != "latest" and lobby.get("stage") != goal[1]:
-                pass  # 要打指定的關，還沒讀到號碼（或讀錯）：等大廳重讀，不進錯的關
+                # 要打指定的關，還沒讀到號碼（或讀錯）：等大廳重讀，不進錯的關。一直讀不到就停下來通知，
+                # 不然會永遠停在這裡（後面「按了之後卡住」的逾時在同一串 elif 裡輪不到）
+                goal_wait_t = goal_wait_t or now
+                if now - goal_wait_t > timeout:
+                    halt(f"在關卡大廳 {timeout} 秒都讀不到關卡號碼，不知道是不是第 {goal[1]} 關，不敢進關")
             elif kind == "lobby" and stable and want_info:
                 st = lobby["stage"]
                 info_tries[st] = info_tries.get(st, 0) + 1
@@ -1595,10 +1672,9 @@ def run(cfg, adv_flag=False):
                 tapped = True
                 info_tap_t = now
                 info_for = lobby["stage"]
-        # 進關由兩個勾選決定（2026-12-03 使用者規定，不要另外加開關）：
-        #   有勾「進關前看「?」＋依Boss換配裝」、沒勾「3星自動進下一關」→ 看完這關的資訊自己進關，只打這一場，
-        #     打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）
-        #   兩個都勾 → 上面 advance 那段：看完資訊進關，3 星就確認回大廳、看下一關的資訊、再進關
+        # 打法「只打一場」（play_mode = once，見 screens.md「進關方式（打法）」）：看完這關的資訊自己進關，只打這一場，
+        #   打完停在結算/失敗畫面（不按確認、不進下一場；按停止再開始 = 再打一場）。
+        #   一直打最新一關／重複打同一關走上面 advance 那段；不自動進關兩段都不進關
         once = mode == "once"
         if once != once_prev:
             if once and once_prev is not None:

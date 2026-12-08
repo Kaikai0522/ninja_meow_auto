@@ -1926,21 +1926,46 @@ class Panel(tk.Tk):
         msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=(UI, 9), wraplength="4.6i", justify="left")
         msg.pack(anchor="w")
 
+        busy = []
+
         def go(github):
+            """在背景執行緒打包：環境資訊要跑 PowerShell 查顯示卡（約 3 秒，最多 20 秒），在 Tk 主執行緒做面板會卡住"""
+            if busy:
+                return
+            busy.append(1)
             desc = box.get("1.0", "end").strip()
             msg.configure(text="打包中…", fg=C["hint"])
-            win.update_idletasks()
-            try:
-                path, info = bugreport.make_report(desc)
-            except Exception as e:
-                msg.configure(text=f"打包失敗：{e}", fg=C["err"])
-                return
-            subprocess.Popen(["explorer", "/select,", str(path)])
-            if github:
-                import webbrowser
-                webbrowser.open(bugreport.issue_url(desc, info, path.name))
-            self._append(f"[sys ] 已打包問題回報 {path.name}" + ("，請把它拖進 GitHub 的頁面" if github else ""))
-            win.destroy()
+            out = {}
+
+            def work():
+                try:
+                    out["ok"] = bugreport.make_report(desc)
+                except Exception as e:
+                    out["err"] = e
+            th = threading.Thread(target=work, daemon=True)
+            th.start()
+
+            def done():
+                if th.is_alive():
+                    self.after(100, done)
+                    return
+                busy.clear()
+                alive = win.winfo_exists()
+                if "err" in out:
+                    if alive:
+                        msg.configure(text=f"打包失敗：{out['err']}", fg=C["err"])
+                    else:
+                        self._append(f"[warn] 打包問題回報失敗：{out['err']}")
+                    return
+                path, info = out["ok"]
+                subprocess.Popen(["explorer", "/select,", str(path)])
+                if github:
+                    import webbrowser
+                    webbrowser.open(bugreport.issue_url(desc, info, path.name))
+                self._append(f"[sys ] 已打包問題回報 {path.name}" + ("，請把它拖進 GitHub 的頁面" if github else ""))
+                if alive:
+                    win.destroy()
+            done()
         acts = tk.Frame(win, bg=C["bg"])
         acts.pack(fill="x", pady=(d(10), 0))
         Btn(acts, "打包並開啟 GitHub", "go", lambda: go(True), padx=16, pady=6).pack(side="right")

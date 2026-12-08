@@ -13,7 +13,7 @@
        本機沒改過的檔案一起刪。版本記在 data/installed.json（不進版本庫）。
   3. 合併回去（merge_data）：拿備份跟新版比，本機新增的才加回去。
      - 卡片：同系列裡是同一張卡（cards.CardDB.find）就對到新版那張；不是就加進去，撞號就換新編號。
-     - Boss／角色頭像：頭像相似（stageinfo.MATCH_TH）就是同一隻；手動修改過的 Boss 特性保留本機的。
+     - Boss／角色頭像：找位置後頭像相似（stageinfo.Gallery.match）就是同一隻；手動修改過的 Boss 特性保留本機的。
      - 技能圖示：新版沒有的檔案複製回去；同檔名但內容不同就換個檔名（系列_N.png）。
      - 出現次數、第一次/最後一次看到的時間是本機自己的，保留本機的。
      - 編號有換的，logs/ 裡的紀錄檔和 config.json 一起改（完全等於舊編號的字串才換）。
@@ -196,26 +196,54 @@ def zip_state():
     return st
 
 
-def _adopt(sha, date):
-    """還沒有 installed.json 的下載版：比對最新版的檔案清單，程式檔（資料夾以外的）都一樣就記下來"""
+ADOPT_MAX = 20  # 沒有 installed.json 時最多往回看幾個舊版（每個一次 GitHub API；沒登入一小時限 60 次）
+
+
+def _same_code(rel, h):
+    """本機的 rel 跟版本庫的 blob h 一樣。換行被轉成 CRLF 的（用 git 匯出、解壓工具轉過）也算一樣"""
     try:
-        tree = json.loads(_get(f"{API}/git/trees/{sha}?recursive=1"))
+        b = (TOP / rel).read_bytes()
+    except OSError:
+        return False
+    return h in (blob_sha(b), blob_sha(b.replace(b"\r\n", b"\n")))
+
+
+def _tree(sha):
+    tree = json.loads(_get(f"{API}/git/trees/{sha}?recursive=1"))
+    if tree.get("truncated"):
+        raise RuntimeError("檔案清單太長被截斷")
+    return {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
+
+
+def _adopt(sha, date):
+    """還沒有 installed.json 的下載版：找出本機是哪一版，記進 installed.json。
+    先比最新版：程式檔（資料夾以外的）都一樣、資料夾的檔案都在 → 已經是最新版。
+    不是的話往回找程式檔完全一樣的舊版，當成「上一版」。以前找不到就沒有上一版可比，
+    合併時每張新版沒有的卡片、頭像都被當成本機新增，新版刪掉的垃圾卡又被加回去（2026-12-09 審查發現）。
+    都對不上（改過程式、或比 ADOPT_MAX 版還舊）回 None：照舊全部當本機新增，寧可多加回去也不弄丟本機的"""
+    try:
+        files = _tree(sha)
     except Exception:
         return None
-    files = {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
     # 資料夾裡的檔案本機會改（出現次數），只看在不在；新版多了的卡片、頭像就要更新
-    def same_code(rel, h):  # 換行被轉成 CRLF 的（用 git 匯出、解壓工具轉過）也算一樣
-        try:
-            b = (TOP / rel).read_bytes()
-        except OSError:
-            return False
-        return h in (blob_sha(b), blob_sha(b.replace(b"\r\n", b"\n")))
-    same = all((TOP / rel).exists() if rel.startswith(DATA_PREFIX) else same_code(rel, h)
-               for rel, h in files.items())
-    if tree.get("truncated") or not same:
+    if all((TOP / rel).exists() if rel.startswith(DATA_PREFIX) else _same_code(rel, h) for rel, h in files.items()):
+        save_installed(sha, date, files)
+        return sha
+    try:
+        commits = json.loads(_get(f"{API}/commits?sha={BRANCH}&per_page={ADOPT_MAX + 1}"))
+    except Exception:
         return None
-    save_installed(sha, date, files)
-    return sha
+    for c in commits:
+        if c["sha"] == sha:
+            continue
+        try:
+            old = _tree(c["sha"])
+        except Exception:
+            return None
+        if all(_same_code(rel, h) for rel, h in old.items() if not rel.startswith(DATA_PREFIX)):
+            save_installed(c["sha"], c["commit"]["committer"]["date"][:10], old)
+            return c["sha"]
+    return None
 
 
 def download_zip():
@@ -387,6 +415,7 @@ class Merger:
         self.report.append(f"卡片：保留本機新增 {added} 張，對到新版已有的 {mapped} 張")
 
     def gallery(self, folder, prefix, label):
+        import cv2
         import stageinfo as si
         idx = self.snap / folder / "index.json"
         if not idx.exists():
@@ -401,10 +430,12 @@ class Merger:
             new_here = self.local_new(f"{folder}/{k}.png")
             target = k if not new_here and k in g.data else None
             if target is None:
-                v = si._vec(si._imread(png))
-                scores = [(float(v @ ref), key) for key, ref in g.vecs.items()]
-                s, best = max(scores) if scores else (-1, None)
-                target = best if s >= si.MATCH_TH else None
+                # 兩邊的頭像可能是不同截圖方式存的，位置差幾個像素：用 match 找位置再比（見 stageinfo.Gallery.match）
+                img = si._imread(png)
+                P = 12
+                best, s, _ = g.match(cv2.copyMakeBorder(img, P, P, P, P, cv2.BORDER_REPLICATE), P)
+                th = si.CHAR_NEW_TH if folder == "characters" else si.MATCH_TH
+                target = best if s >= th else None
             if target is None and not new_here:  # 上一版就有、新版刪掉了（跟卡片一樣不加回去）
                 self.mapping[k] = None
                 continue
@@ -413,7 +444,7 @@ class Merger:
                     else _next_id(prefix, g.data, local)
                 shutil.copy2(png, g.dir / f"{target}.png")
                 g.data[target] = dict(e)
-                g.vecs[target] = si._vec(si._imread(png))
+                g.vecs[target], g.imgs[target] = si._vec(img), img
                 added += 1
             else:
                 u = g.data[target]
@@ -497,10 +528,24 @@ class Merger:
                         except ValueError:
                             lines.append(ln)
                     out, enc = "\n".join(lines) + "\n", "utf-8"
+                elif p.name == "config.json":
+                    # 設定檔只換「備份裡有舊編號的欄位」，其他欄位用現在的：下載新版那幾分鐘使用者可能在面板改了設定，
+                    # 整份拿備份蓋回去會把那些改動弄丟（ui.md：寫 config.json 要重讀、只改那個欄位）
+                    try:
+                        old = json.loads(text)
+                        cur = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+                    except ValueError:
+                        continue
+                    if not isinstance(old, dict) or not isinstance(cur, dict):
+                        continue
+                    for k, v in old.items():
+                        v2 = self._remap(v)
+                        if v2 != v:
+                            cur[k] = v2
+                    out, enc = json.dumps(cur, ensure_ascii=False, indent=2), "utf-8"
                 else:
                     try:
-                        out = json.dumps(self._remap(json.loads(text)), ensure_ascii=False,
-                                         indent=2 if p.name == "config.json" else 1)
+                        out = json.dumps(self._remap(json.loads(text)), ensure_ascii=False, indent=1)
                     except ValueError:
                         continue
                     enc = "utf-8"

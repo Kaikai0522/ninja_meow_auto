@@ -93,6 +93,8 @@ def tiles(s):
 def by_order(pos, scores):
     """pos = [(欄, 畫面上第幾列)]、scores = 每格 {系列: 相似度}。
     回傳 (每格的系列, 說明)；排列對不上回傳 (None, 原因)"""
+    if not any(scores):  # 技能圖示庫是空的（skills/ 沒有圖）：沒得比，別往下算（max 空的會出錯）
+        return None, "沒有技能圖示可以比（skills 資料夾是空的？）"
     fits = []
     for k in range((len(ORDER) + 3) // 4):
         idx = [(k + r) * 4 + c for c, r in pos]
@@ -105,7 +107,7 @@ def by_order(pos, scores):
     if len(fits) > 1 and best - fits[1][0] < ORDER_MARGIN:
         return None, f"分不出捲到第 {k + 1} 列還是第 {fits[1][1] + 1} 列（{best:.2f} / {fits[1][0]:.2f}）"
     for i, sc in zip(idx, scores):
-        top, v = max(sc.items(), key=lambda kv: kv[1])
+        top, v = max(sc.items(), key=lambda kv: kv[1], default=(None, 0.0))
         if v >= 0.5 and v - sc.get(ORDER[i], 0.0) > ORDER_BAD:
             return None, f"排第 {i + 1} 格的應該是{ORDER[i]}，圖示卻很像{top}（{v:.2f}）"
     return [ORDER[i] for i in idx], f"照排列，捲到第 {k + 1} 列"
