@@ -1,0 +1,1055 @@
+{
+ "m0001": {
+  "name": "鐮鼬猛獸",
+  "seen": 16,
+  "first": "2026-12-03 04:52:08",
+  "last": "2026-12-08 04:34:58",
+  "boss_seen": 16,
+  "traits": {
+   "weak": {
+    "火": 100
+   },
+   "resist": {
+    "秘": 50
+   },
+   "immune_el": [
+    "水",
+    "雷"
+   ],
+   "immune_status": [
+    "暈眩",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "進化為更強大更迅捷的鐮鼬。會更快地靠近並攻擊。速度:低弱點:火遁術傷害100%A/秘遁術傷害50%v特徵:水/屬性免疫,免疫時移動速度提升,免",
+   "進化為更強大更迅捷的鐮鼬。會更快地靠近並攻擊。速度:低弱點:火遁術傷害100%A/秘遁術傷害50%v特徵:水/雷屬性免疫,免疫時移動速度提升,免",
+   "進化為更強大更迅捷的鐮鼬。會更快地靠近並攻擊。速度:低弱點:火遁術傷害100%/秘遁術傷害50%v特徵:水/雷屬性免疫·免疫時移動速度提升·免",
+   "會更快地靠近並攻擊。速度:低弱點:火遁術傷害100%A/秘遁術傷害50%v特黴:水/屬性免疫·免疫時移動速度提升·免疫燃燒/麻痺/暈效果",
+   "會更快地靠近並攻擊。速度:低弱點:火遁術傷害100%A/秘遁術傷害50%v特徵:水/雷屬性免疫·免疫時移動速度提升·免疫燃燒/麻痺/暈效果",
+   "會更快地靠近攻擊。速度:低弱點:火遁術傷害100%/秘遁術傷害50%v特徵:水/雷屬性免疫·免疫時移動速度提升·免疫燃燒/麻痺/暈效果"
+  ],
+  "traits_t": "2026-12-03 04:52:14",
+  "traits_v": 3
+ },
+ "m0002": {
+  "name": "麒麟",
+  "seen": 29,
+  "first": "2026-12-03 04:52:08",
+  "last": "2026-12-08 06:39:57",
+  "boss_seen": 29,
+  "traits": {
+   "weak": {
+    "風": 50,
+    "月光線": 100
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [
+    "土",
+    "水",
+    "火"
+   ],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "僅存在於傳說中的幻想生物。能夠召喚電攻擊敵人。速度:低弱點:風遁術傷害50%A/月光照射傷害100%",
+   "僅存在於傳說中的幻想生物。能夠召喚雷電攻擊敵人。速度:低弱點:風遁術傷害50%A/月光照射傷害100%",
+   "僅存在於傳說中的幻想生物。能夠召喚雷電攻擊敵人。速度:低弱點:風遁術傷害50%/月光照射傷害100%",
+   "弱點:風遁術傷害50%A/月光照射傷害100%特徵:被水遁術&火遁術&土遁術ㄧ擊中時恢復體力/移動速度增加/攻擊力提升·免疫推擠效果技能:【復活】:體力歸零時可復活1次/範圍內怪物移動速度增加/所有異常狀態免疫",
+   "弱點:風遁術傷害50%A/月光照射傷害100%特徵:被【水遁術&火遁術&土遁術ㄧ擊中時恢復體力/移動速度增加/攻擊力提升·免疫推擠效果技能:【復活】:體力歸零時可復活1次/範圍內怪物移動速度增加/所有異常狀態免疫",
+   "弱點:風遁術傷害50%A/月光照射傷害100%特徵:被【水遁術&火遁術&土遁術ㄧ擊中時恢復體力/移動速度增加/攻擊力提升·免疫推擠效果技能:【復活】:體力歸零時可復活1次/範圍內怪物移動速度增加/所有異常狀態免疫"
+  ],
+  "traits_t": "2026-12-03 04:52:20",
+  "traits_v": 3
+ },
+ "m0003": {
+  "name": "",
+  "seen": 22,
+  "first": "2026-12-03 04:52:08",
+  "last": "2026-12-08 06:39:57",
+  "boss_seen": 0
+ },
+ "m0004": {
+  "name": "",
+  "seen": 19,
+  "first": "2026-12-03 04:52:08",
+  "last": "2026-12-08 06:10:54",
+  "boss_seen": 0
+ },
+ "m0005": {
+  "name": "",
+  "seen": 25,
+  "first": "2026-12-03 04:52:08",
+  "last": "2026-12-08 06:35:31",
+  "boss_seen": 0
+ },
+ "m0006": {
+  "name": "山姥(上層)",
+  "seen": 6,
+  "first": "2026-12-03 05:30:21",
+  "last": "2026-12-03 05:41:28",
+  "boss_seen": 6,
+  "traits": {
+   "weak": {
+    "火": 50
+   },
+   "resist": {
+    "投射體": 90
+   },
+   "immune_el": [],
+   "immune_status": [
+    "擊退",
+    "暈眩",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：低弱點：火遁術造成的傷害 50%▲特徵：[鐵壁]：連續2次攻擊，投射體類型的忍術傷害90%▼，擊退/暈眩/麻痺效果免疫會在高階任務中出現，並擁有更高的體力。"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-03 05:30:29"
+ },
+ "m0007": {
+  "name": "鬼將軍(上層)",
+  "seen": 6,
+  "first": "2026-12-03 05:30:21",
+  "last": "2026-12-03 05:41:28",
+  "boss_seen": 6,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "水"
+   ],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：慢•弱點：無特點：[鬼再生術]：水遁術免疫,持續恢復失去的一定量的生命值，免疫推擠效果出現在上層任務中，並擁有更高的體力。",
+   "速度：慢弱點：無特點：[鬼再生術]：水遁術免疫,持續恢復失去的一定量的生命值，免疫推擠效果出現在上層任務中，並擁有更高的體力。"
+  ],
+  "traits_t": "2026-12-03 05:35:03",
+  "traits_v": 3
+ },
+ "m0008": {
+  "name": "雪女",
+  "seen": 18,
+  "first": "2026-12-03 05:30:21",
+  "last": "2026-12-08 05:47:36",
+  "boss_seen": 5,
+  "traits": {
+   "weak": {
+    "火": 100
+   },
+   "resist": {},
+   "immune_el": [
+    "土",
+    "火"
+   ],
+   "immune_status": [
+    "暈眩",
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：中弱點：火遁術傷害100%▲特點：[萬年積雪]：水/土遁術免疫，點燃/麻痹/眩暈效果免疫，抵抗推力"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 01:26:38"
+ },
+ "m0009": {
+  "name": "大王塗壁",
+  "seen": 19,
+  "first": "2026-12-03 05:30:21",
+  "last": "2026-12-08 06:06:30",
+  "boss_seen": 8,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "雷"
+   ],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": true,
+   "flying": false,
+   "all_status": true
+  },
+  "traits_raw": [
+   "速度：慢弱點：無特點：[鐵壁]：免疫所有異常狀態效果，雷遁術免疫、阻斷投射體類型的忍術／免疫一般擊退效果"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-03 07:05:47"
+ },
+ "m0010": {
+  "name": "",
+  "seen": 15,
+  "first": "2026-12-03 05:30:21",
+  "last": "2026-12-08 03:43:01",
+  "boss_seen": 0
+ },
+ "m0011": {
+  "name": "孫悟鬼",
+  "seen": 10,
+  "first": "2026-12-03 06:57:26",
+  "last": "2026-12-08 06:39:57",
+  "boss_seen": 10,
+  "traits": {
+   "weak": {
+    "月光線": 100
+   },
+   "resist": {
+    "雷": 50
+   },
+   "immune_el": [
+    "水",
+    "風"
+   ],
+   "immune_status": [
+    "暈眩",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [
+    "土"
+   ],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "妖怪猴子的首領。性情暴烈，總是覬覦別人的東西。速度：低弱點：月光照射傷害100%▲/雷遁術傷害 50%1",
+   "速度：低弱點：月光照射傷害100%▲/雷遁術傷害 50%▼特征：水/風屬性免疫，被[土遁術]擊中時恢複體力，免疫時移動速度提升，免疫燃燒/麻痺/暈眩效果",
+   "速度：低弱點：月光照射傷害100%▲/雷遁術傷害 50%▼特征：水/風屬性免疫，被[土遁術]擊中時恢復體力，免疫時移動速度提升，免疫燃燒/麻痺/暈眩效果"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-03 06:57:43"
+ },
+ "m0012": {
+  "name": "",
+  "seen": 15,
+  "first": "2026-12-03 06:57:26",
+  "last": "2026-12-08 06:10:54",
+  "boss_seen": 0
+ },
+ "m0013": {
+  "name": "",
+  "seen": 19,
+  "first": "2026-12-03 06:57:26",
+  "last": "2026-12-08 06:39:58",
+  "boss_seen": 0
+ },
+ "m0014": {
+  "name": "九尾狐",
+  "seen": 6,
+  "first": "2026-12-03 07:05:40",
+  "last": "2026-12-08 06:30:48",
+  "boss_seen": 4,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "冰凍",
+    "凍傷",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：低弱點：無特征：[元素支配者]：火/水/雷/土/風免疫，點燃/冰結/凍傷/麻痺效果免疫，抵抗推力提升"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-03 07:05:54"
+ },
+ "m0015": {
+  "name": "",
+  "seen": 26,
+  "first": "2026-12-03 07:05:40",
+  "last": "2026-12-08 06:39:57",
+  "boss_seen": 0
+ },
+ "m0016": {
+  "name": "",
+  "seen": 26,
+  "first": "2026-12-03 07:05:40",
+  "last": "2026-12-08 06:35:31",
+  "boss_seen": 0
+ },
+ "m0017": {
+  "name": "海坊主",
+  "seen": 11,
+  "first": "2026-12-04 01:04:31",
+  "last": "2026-12-08 06:10:54",
+  "boss_seen": 6,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：低弱點：無特征：[導體]：點燃效果免疫，受到雷遁術攻擊時會傳導給周圍妖魔，抵抗推力提升"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-04 01:04:39"
+ },
+ "m0018": {
+  "name": "",
+  "seen": 13,
+  "first": "2026-12-04 01:04:31",
+  "last": "2026-12-08 06:26:26",
+  "boss_seen": 0
+ },
+ "m0019": {
+  "name": "",
+  "seen": 11,
+  "first": "2026-12-04 01:04:32",
+  "last": "2026-12-08 06:26:26",
+  "boss_seen": 0
+ },
+ "m0020": {
+  "name": "赤舌大怪",
+  "seen": 12,
+  "first": "2026-12-04 01:10:19",
+  "last": "2026-12-08 06:35:31",
+  "boss_seen": 12,
+  "traits": {
+   "weak": {
+    "風": 100
+   },
+   "resist": {
+    "火": 100
+   },
+   "immune_el": [
+    "水"
+   ],
+   "immune_status": [
+    "暈眩",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [
+    "太陽光線"
+   ],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "進化後的赤舌。躲在雲中嚇唬人的妖怪。速度：低弱點：風遁術傷害 100%▲/火遁術傷害100%",
+   "速度：低弱點：風遁術傷害100%▲/火遁術傷害100%V特徵：被[太陽光] 擊中時恢復體力並且移動速度增加，免疫時會生成護盾，免疫水遁術、免疫燃燒/麻痺/暈眩效果"
+  ],
+  "traits_t": "2026-12-04 03:48:47",
+  "traits_v": 3,
+  "traits_manual": false
+ },
+ "m0021": {
+  "name": "毛羽毛現",
+  "seen": 17,
+  "first": "2026-12-04 01:10:19",
+  "last": "2026-12-08 06:35:31",
+  "boss_seen": 17,
+  "traits": {
+   "weak": {
+    "月光線": 50
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": true
+  },
+  "traits_raw": [
+   "特徵是全身被長毛覆蓋的人形妖怪。速度：低弱點：月光照射傷害 50%▲特徵：被[太陽光]被擊中時移動速度增加，免疫推擠效果",
+   "速度：低弱點：月光照射傷害 50％▲特徵：被[太陽光]被擊中時移動速度增加，免疫推擠效果技能：[隱形]會定時進入隱形狀態，期間免疫攻擊/可瞬間移動/所有異常狀態免疫"
+  ],
+  "traits_v": 3,
+  "traits_t": "2026-12-04 01:10:47"
+ },
+ "m0022": {
+  "name": "",
+  "seen": 2,
+  "first": "2026-12-04 04:24:10",
+  "last": "2026-12-08 05:19:25",
+  "boss_seen": 0
+ },
+ "m0023": {
+  "name": "",
+  "seen": 5,
+  "first": "2026-12-04 04:30:22",
+  "last": "2026-12-08 05:43:09",
+  "boss_seen": 0
+ },
+ "m0024": {
+  "name": "",
+  "seen": 3,
+  "first": "2026-12-04 05:16:13",
+  "last": "2026-12-08 06:06:30",
+  "boss_seen": 0
+ },
+ "m0025": {
+  "name": "王牌史萊姆",
+  "seen": 1,
+  "first": "2026-12-04 23:41:53",
+  "last": "2026-12-04 23:41:53",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {
+    "雷": 50
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "黏稠的液體凝聚成一團的低級妖魔。內部常混雜異物。速度：慢弱點：受火遁術/雷遁術攻撃時傷害增加50%▲特點：[不穩定]：死亡時分裂為四隻迷你史萊姆"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:42:03"
+ },
+ "m0026": {
+  "name": "冰凍精靈",
+  "seen": 6,
+  "first": "2026-12-04 23:41:53",
+  "last": "2026-12-05 20:36:17",
+  "boss_seen": 6,
+  "traits": {
+   "weak": {
+    "火": 200
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "冰凍",
+    "擊退",
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": true,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "堅固的冰霜結晶構成。據說他的愛好是打碎雪人。速度：慢弱點：火遁術傷害200%▲特點：[絕對零度]：阻斷投射體，推擠/點燃/麻痹/",
+   "據說他的愛好是打碎雪人。速度：慢弱點：火遁術傷害200%▲特點：[絕對零度]：阻斷投射體，推擠/點燃/麻痹/凍結效果免疫"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:42:18"
+ },
+ "m0027": {
+  "name": "",
+  "seen": 9,
+  "first": "2026-12-04 23:41:53",
+  "last": "2026-12-08 04:34:58",
+  "boss_seen": 0
+ },
+ "m0028": {
+  "name": "茨木童子",
+  "seen": 19,
+  "first": "2026-12-04 23:41:53",
+  "last": "2026-12-08 06:26:26",
+  "boss_seen": 6,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "水",
+    "火"
+   ],
+   "immune_status": [
+    "冰凍",
+    "擊退",
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：慢弱點：無特點：[業火之君]:火遁術/水遁術免疫，凍結/點燃效果免疫／擊退抗性提升"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 01:26:46"
+ },
+ "m0029": {
+  "name": "華玉",
+  "seen": 1,
+  "first": "2026-12-04 23:47:12",
+  "last": "2026-12-04 23:47:12",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {
+    "雷": 50
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "滿月的妖氣甚至會影響植物。小心不要被圓滾滾的外表所欺騙！速度：低弱點：受到火遁術/雷遁術的傷害 50%△特徵：[噴射]：遠距離攻擊、抵抗推力提升",
+   "滿月的妖氣甚至會影響植物。小心不要被圓滾滾的外表所欺騙！速度：低弱點：受到火遁術/雷遁術的傷害 50%▲特徵：[噴射]：遠距離攻擊、抵抗推力提升"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:47:25"
+ },
+ "m0030": {
+  "name": "河次郎",
+  "seen": 1,
+  "first": "2026-12-04 23:47:12",
+  "last": "2026-12-04 23:47:12",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {
+    "水": 50
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "暈眩",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "河童兄弟中的老二。在兄弟之間負責懟人。雖然表面上看不出來，但似乎對冬海大河很感興趣。速度：低",
+   "趣。速度：低弱點：受到水遁術的傷害 50%▲特徵：[河童類術法]：每隔一段時間召喚河五郎,點燃/麻痺/暈眩效果免疫"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:47:39"
+ },
+ "m0031": {
+  "name": "阿爾比諾精靈",
+  "seen": 1,
+  "first": "2026-12-04 23:52:29",
+  "last": "2026-12-04 23:52:29",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "外觀像兔子的妖魔。牠們噴出的其實不是口息，而是鼻息。速度：中弱點：無特征：[狂風]：推擠效果免疫，連續攻擊",
+   "外觀像免子的妖魔。牠們噴出的其實不是口息，而是鼻息。速度：中弱點：無特徵：[狂風]：推擠效果免疫，連續攻擊",
+   "外觀像兔子的妖魔。牠們噴出的其實不是口息，而是鼻息。速度：中弱點：無特徵：[狂風]：推擠效果免疫，連續攻擊",
+   "外觀像免子的妖魔。牠們噴出的其實不是口息，而是鼻息。速度：中弱點：無特徵：[狂風]：推擠效果免疫，連續攻擊"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:52:50"
+ },
+ "m0032": {
+  "name": "海坊主(上層)",
+  "seen": 2,
+  "first": "2026-12-04 23:57:38",
+  "last": "2026-12-08 00:32:01",
+  "boss_seen": 2,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "水"
+   ],
+   "immune_status": [
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：低弱點：無特征：[導體]：點燃效果免疫，受到雷遁術攻擊時會傳導至周圍妖魔，水遁術免疫，抵抗推力上升會在高階任務中出現，並擁有更高的體力。"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:57:47"
+ },
+ "m0033": {
+  "name": "雪女(上層)",
+  "seen": 1,
+  "first": "2026-12-04 23:57:38",
+  "last": "2026-12-04 23:57:38",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "火"
+   ],
+   "immune_status": [
+    "暈眩",
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：中弱點：無特點：[萬年積雪]：火遁術免疫，點燃/麻痹/眩暈效果免疫出現在上層任務中，並擁有更高的體力。，抵抗推",
+   "弱點：無特點：[萬年積雪]：火遁術免疫，點燃/麻痹/眩暈效果免疫出現在上層任務中，並擁有更高的體力。，抵抗推力"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-04 23:58:02"
+ },
+ "m0034": {
+  "name": "帝王史萊姆",
+  "seen": 6,
+  "first": "2026-12-04 23:57:38",
+  "last": "2026-12-08 03:43:01",
+  "boss_seen": 2,
+  "traits": {
+   "weak": {},
+   "resist": {
+    "投射體": 50
+   },
+   "immune_el": [],
+   "immune_status": [],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：中弱點：無特徵：[吸力]：投射體類型的忍術傷害 50%▼，有一定機率吸收忍術攻擊，抵抗推力提升"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 02:10:17"
+ },
+ "m0035": {
+  "name": "大刺猬",
+  "seen": 5,
+  "first": "2026-12-05 00:07:54",
+  "last": "2026-12-08 00:14:19",
+  "boss_seen": 5,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "被侵蝕且變得兇猛的刺蝟。小心不要被咬到腳趾！速度：快弱點：無特徵：[迅速的移動]：15%的機率閃避忍法。"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 00:08:03"
+ },
+ "m0036": {
+  "name": "岩漿蜥蜴",
+  "seen": 3,
+  "first": "2026-12-05 00:13:28",
+  "last": "2026-12-08 00:23:01",
+  "boss_seen": 3,
+  "traits": {
+   "weak": {
+    "水": 100
+   },
+   "resist": {
+    "火": 100
+   },
+   "immune_el": [],
+   "immune_status": [
+    "冰凍",
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "身披燃燒鱗片的蜥蜴妖魔。據說在沉睡時會熄滅火焰。速度：中弱點：受水遁術攻撃時傷害增加100%▲特點：[熾熱皮膚]：受火遁術攻撃時傷害減少",
+   "據說在沉睡時會熄滅火焰。速度：中弱點：受水遁術攻擊時傷害增加100%▲特點：[熾熱皮膚]：受火遁術攻撃時傷害減少100%▼，免疫點燃/冰凍效果",
+   "據說在沉睡時會熄滅火焰。速度：中弱點：受水遁術攻撃時傷害增加100%▲特點：[熾熱皮膚]：受火遁術攻撃時傷害減少100%▼，免疫點燃/冰凍效果",
+   "據說在沉睡時會熄滅火焰。速度：中弱點：受水遁術攻擊時傷害增加100%▲特點：[熾熱皮膚]：受火遁術攻撃時傷害減少100%▼，免疫點燃/冰凍效果",
+   "據說在沉睡時會熄滅火焰。速度：中弱點：受水遁術攻撃時傷害增加100%▲特點：[熾熱皮膚]：受火遁術攻撃時傷害減少100%▼，免疫點燃/冰凍效果"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 00:14:02"
+ },
+ "m0037": {
+  "name": "大塗壁",
+  "seen": 4,
+  "first": "2026-12-05 00:13:28",
+  "last": "2026-12-08 00:23:01",
+  "boss_seen": 4,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "雷"
+   ],
+   "immune_status": [
+    "燃燒"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "由堅硬的岩石組成。極討厭身上長苔蘚，定期享受日光浴。速度：慢弱點：無",
+   "速度：慢弱點：無特點：[大地防禦網]：生成能抵擋6次攻擊的防禦網，擁有防禦網時可實現所有減益效果免疫、點燃效果/雷遁術免疫\"，抵抗推力"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 00:14:19"
+ },
+ "m0038": {
+  "name": "蛇妖",
+  "seen": 2,
+  "first": "2026-12-05 01:01:29",
+  "last": "2026-12-08 00:27:31",
+  "boss_seen": 2,
+  "traits": {
+   "weak": {
+    "水": 50
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "基本移動速度較快的蛇妖魔。發現後應立即逃離岸邊附近。速度：中弱點：受水遁術攻擊時傷害增加50%△特點：[暴走]：瞬間移動速度大幅提升。",
+   "基本移動速度較快的蛇妖魔。發現後應立即逃離岸邊附近。速度：中弱點：受水遁術攻撃時傷害增加50%▲特點：[暴走]：瞬間移動速度大幅提升。"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 01:01:44"
+ },
+ "m0039": {
+  "name": "",
+  "seen": 3,
+  "first": "2026-12-05 01:01:29",
+  "last": "2026-12-07 03:25:03",
+  "boss_seen": 0
+ },
+ "m0040": {
+  "name": "鬼將軍",
+  "seen": 4,
+  "first": "2026-12-05 01:01:29",
+  "last": "2026-12-08 06:26:26",
+  "boss_seen": 2,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：慢弱點：無特點：[鬼再生術]：持續恢復失去的一定量的生命值，免疫推擠效果"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 03:55:36"
+ },
+ "m0041": {
+  "name": "",
+  "seen": 2,
+  "first": "2026-12-05 01:26:31",
+  "last": "2026-12-08 00:27:31",
+  "boss_seen": 0
+ },
+ "m0042": {
+  "name": "大天狗",
+  "seen": 7,
+  "first": "2026-12-05 01:33:21",
+  "last": "2026-12-08 06:21:47",
+  "boss_seen": 7,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "冰凍",
+    "擊退",
+    "暈眩"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：慢弱點：無特點：[大風]：推擠/灼傷/麻痹/眩暈/冰凍效果免疫"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 01:33:28"
+ },
+ "m0043": {
+  "name": "山姥",
+  "seen": 9,
+  "first": "2026-12-05 01:33:21",
+  "last": "2026-12-08 06:30:48",
+  "boss_seen": 8,
+  "traits": {
+   "weak": {
+    "火": 50
+   },
+   "resist": {
+    "投射體": 90
+   },
+   "immune_el": [],
+   "immune_status": [
+    "擊退",
+    "暈眩"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：慢弱點：受火遁術傷害50%▲特征：[鐵壁]：連續攻擊 2 次，投射體類型的技能傷害 90%▼，推擠/眩暈/麻痹效果免疫"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 01:33:36"
+ },
+ "m0044": {
+  "name": "",
+  "seen": 2,
+  "first": "2026-12-05 02:10:07",
+  "last": "2026-12-08 06:30:48",
+  "boss_seen": 0
+ },
+ "m0045": {
+  "name": "大王塗壁(上層)",
+  "seen": 4,
+  "first": "2026-12-05 05:10:11",
+  "last": "2026-12-05 20:40:44",
+  "boss_seen": 4,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [
+    "風"
+   ],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": true,
+   "flying": false,
+   "all_status": true
+  },
+  "traits_raw": [
+   "速度：低弱點：無特徵：[鐵壁]：所有異常狀態效果免疫，風遁術免疫，投射體類型的忍術阻擋/免疫一般擊退效果會在高階任務中出現，並擁有更高的體力。"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 05:10:15"
+ },
+ "m0046": {
+  "name": "河太郎",
+  "seen": 1,
+  "first": "2026-12-05 20:07:16",
+  "last": "2026-12-05 20:07:16",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "暈眩",
+    "燃燒",
+    "麻痺"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "河童五兄弟中的老大。替不成材的弟弟們負責家務大小事。興趣是編織與做紫菜捲。速度：低弱點：無",
+   "速度：低弱點：無特徵：[大哥的重量]：HP 低於1O%時，6 秒內對所有減益效果與傷害免疫，並大幅提升移動速度，點燃/麻痺/暈眩效果免疫，抵抗推力提升"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 20:07:22"
+ },
+ "m0047": {
+  "name": "大土蜘蛛",
+  "seen": 3,
+  "first": "2026-12-05 20:07:16",
+  "last": "2026-12-05 20:36:17",
+  "boss_seen": 3,
+  "traits": {
+   "weak": {
+    "風": 100
+   },
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "擁有多條腿的蜘蛛形態妖魔。速度：慢弱點：風遁術受到的傷害100%▲特點：[女王]：定期召喚土蜘蛛,免疫推擠效果"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 20:07:26"
+ },
+ "m0048": {
+  "name": "大唐傘",
+  "seen": 1,
+  "first": "2026-12-05 20:16:29",
+  "last": "2026-12-05 20:16:29",
+  "boss_seen": 1,
+  "traits": {
+   "weak": {},
+   "resist": {},
+   "immune_el": [],
+   "immune_status": [
+    "擊退"
+   ],
+   "absorb_el": [],
+   "absorb_skill": [],
+   "projectile_block": false,
+   "flying": false,
+   "all_status": false
+  },
+  "traits_raw": [
+   "速度：中弱點：受到土遁術的傷害提升100%特征：[雨幕]：受到攻擊時有 40% 機率生成暫時防禦網，70% 機率免疫減益效果與傷害，推擠效果免疫"
+  ],
+  "traits_v": 3,
+  "traits_manual": false,
+  "traits_t": "2026-12-05 20:16:34"
+ },
+ "m0049": {
+  "name": "",
+  "seen": 1,
+  "first": "2026-12-08 00:14:19",
+  "last": "2026-12-08 00:14:19",
+  "boss_seen": 0
+ },
+ "m0050": {
+  "name": "",
+  "seen": 1,
+  "first": "2026-12-08 00:23:01",
+  "last": "2026-12-08 00:23:01",
+  "boss_seen": 0
+ }
+}

@@ -2,21 +2,20 @@
 __pycache__/
 *.pyc
 
-# 個人設定（範本是 ninja_auto/config.example.json）
+# 個人設定（範本是 ninja_auto/config.example.json）：模擬選卡學到的偏好（brain_weights、brain_taste）、
+# 忍術等級、配裝也存在這裡，每個人不一樣
 ninja_auto/config.json
 ninja_auto/config.json.tmp
 
-# 執行時產生的資料
+# 個人紀錄：模擬選卡的回答（logs/sim*.json*）、每場紀錄、除錯截圖
 ninja_auto/logs/
 ninja_auto/shots/
 ninja_auto/skills/_unknown/
-ninja_auto/skills/_cards/
-ninja_auto/skills/_bar/
-ninja_auto/monsters/
-ninja_auto/characters/
-# 技能樹資料是從粉絲網站 catshino.org 抓的，不放進版本庫（第一次執行會自動下載）
-ninja_auto/data/skill_tree.json
 ninja_auto/data/*.tmp
+
+# 會放進版本庫、大家共用的辨識資料（新環境打開就能用）：
+#   data/skill_tree.json（技能樹，來源 catshino.org，可用 python tree.py --update 更新）
+#   cards/、skills/、skills/_cards/、skills/_bar/、skills/_ult/、monsters/（Boss 特性）、characters/、templates/
 
 # 編輯器 / 系統
 .vscode/

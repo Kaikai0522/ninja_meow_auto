@@ -1,0 +1,3368 @@
+{
+ "source": "https://catshino.org/skill-tree/（非官方粉絲網站）",
+ "bundle": "/assets/index-BIZ6dBVc.js",
+ "fetched": "2026-12-03 03:39",
+ "nodes": [
+  {
+   "category": "火球",
+   "name": "連鎖火球",
+   "max_level": 1,
+   "desc": "連射+1",
+   "requires": [
+    "火球"
+   ],
+   "conflicts": [
+    "焰爆術(LV25解除)"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV9不降攻",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "連鎖火球(二)",
+   "max_level": 1,
+   "desc": "連射+1",
+   "requires": [
+    "連鎖火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "連鎖火球II",
+   "max_level": 1,
+   "desc": "連射+2、-30%攻",
+   "requires": [
+    "連鎖火球(二)"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "衝擊強化",
+   "max_level": 3,
+   "desc": "衝擊+80%攻",
+   "requires": [
+    "火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "火球訓練",
+   "max_level": 1,
+   "desc": "+20%攻、-10%冷卻",
+   "requires": [
+    "衝擊強化",
+    "爆炸火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "火焰",
+   "max_level": 1,
+   "desc": "爆炸後產生火花*3",
+   "requires": [
+    "衝擊強化",
+    "爆炸強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "爆炸強化",
+   "max_level": 3,
+   "desc": "爆炸+80%攻",
+   "requires": [
+    "火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "爆炸火球",
+   "max_level": 1,
+   "desc": "+80%爆炸範圍",
+   "requires": [
+    "爆炸強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "焰爆術",
+   "max_level": 1,
+   "desc": "火球變更為焰爆術、穿透+2",
+   "requires": [
+    "爆炸火球"
+   ],
+   "conflicts": [
+    "連鎖火球(LV25解除)"
+   ],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖, LV25前置改為火球",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "點燃火球",
+   "max_level": 1,
+   "desc": "+[點燃]效果(6秒)",
+   "requires": [
+    "爆炸強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "煙火",
+   "max_level": 1,
+   "desc": "[點燃]額外造成3%目標最大生命值傷害",
+   "requires": [
+    "點燃火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "火球",
+   "name": "火焰浸染",
+   "max_level": 1,
+   "desc": "[點燃]狀態目標死亡時爆炸",
+   "requires": [
+    "點燃火球"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "增幅冰矛傷害",
+   "max_level": 3,
+   "desc": "+60攻",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "三角冰矛",
+   "max_level": 1,
+   "desc": "變更為三角冰矛，命中時分裂",
+   "requires": [
+    "增幅冰矛傷害",
+    "冰矛穿透",
+    "極限的冰矛"
+   ],
+   "conflicts": [
+    "刺骨的寒冷",
+    "冰矛齊射"
+   ],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "冰矛穿透",
+   "max_level": 3,
+   "desc": "+30%攻、穿透+2",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [
+    "冰矛齊射"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "重型冰矛",
+   "max_level": 1,
+   "desc": "+50%攻、飛行速度-30%、穿透+1",
+   "requires": [
+    "冰矛穿透"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "冰矛衝擊",
+   "max_level": 1,
+   "desc": "[推力]+200%、穿透+2",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "極限的冰矛",
+   "max_level": 1,
+   "desc": "+30%攻、+[冰凍]效果(2秒)",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "冰矛齊射",
+   "max_level": 1,
+   "desc": "齊射+1",
+   "requires": [
+    "極限的冰矛"
+   ],
+   "conflicts": [
+    "冰矛連發+"
+   ],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": "點穿透無法出齊射"
+  },
+  {
+   "category": "冰矛",
+   "name": "冰矛連發+",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV5不降攻",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "冰矛裂變",
+   "max_level": 1,
+   "desc": "命中產生小冰矛*3",
+   "requires": [
+    "冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "增幅冰塊傷害",
+   "max_level": 1,
+   "desc": "小冰矛+80%攻",
+   "requires": [
+    "冰矛裂變"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "滲冷",
+   "max_level": 1,
+   "desc": "小冰矛+[凍傷]效果",
+   "requires": [
+    "冰矛裂變",
+    "刺骨的寒冷"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰矛",
+   "name": "刺骨的寒冷",
+   "max_level": 1,
+   "desc": "+[凍傷]效果(10秒，可疊加5次)",
+   "requires": [
+    "極限的冰矛",
+    "冰矛穿透"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "點三角冰矛無法出凍傷"
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "增幅冰霜傷害",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "冰雪監獄"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "冰霜擴張",
+   "max_level": 1,
+   "desc": "+100%範圍",
+   "requires": [
+    "增幅冰霜傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "連鎖冰霜爆炸",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "冰雪監獄"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "極端冰霜",
+   "max_level": 1,
+   "desc": "+30%攻、[冰凍]+2秒",
+   "requires": [
+    "冰雪監獄"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "冰結核",
+   "max_level": 1,
+   "desc": "中心目標額外1次攻擊",
+   "requires": [
+    "極端冰霜"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "絕對零度",
+   "max_level": 1,
+   "desc": "中心目標[冰凍]時間2倍",
+   "requires": [
+    "冰結核"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "兇霜",
+   "max_level": 1,
+   "desc": "[冰凍]時每秒0.1%最大體力傷害",
+   "requires": [
+    "冰雪監獄",
+    "冰矛:極限的冰矛"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": "需冰矛樹的極限的冰矛"
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "水遁術磨練",
+   "max_level": 1,
+   "desc": "冰雪監獄&冰矛-25%冷卻",
+   "requires": [
+    "冰雪監獄"
+   ],
+   "conflicts": [],
+   "cross": [
+    "冰矛"
+   ],
+   "unlock_level": 21,
+   "unlock_raw": "LV21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "冰雪監獄",
+   "name": "冰晶破裂",
+   "max_level": 1,
+   "desc": "結束時分裂為小型冰矛*2",
+   "requires": [
+    "冰雪監獄"
+   ],
+   "conflicts": [],
+   "cross": [
+    "冰矛"
+   ],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "太陽光增幅",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "太陽光擴散",
+   "max_level": 1,
+   "desc": "+150%範圍",
+   "requires": [
+    "太陽光增幅"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "光線發射",
+   "max_level": 1,
+   "desc": "發射輔助光線",
+   "requires": [
+    "太陽光增幅",
+    "光纖超負荷"
+   ],
+   "conflicts": [
+    "光線亂射"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "合併前置"
+  },
+  {
+   "category": "太陽光線",
+   "name": "光纖超負荷",
+   "max_level": 1,
+   "desc": "攻擊次數+100%、+50%冷卻",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "穩定的光線",
+   "max_level": 2,
+   "desc": "攻擊次數+5",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "陽電磁砲",
+   "max_level": 1,
+   "desc": "變更為陽電磁砲",
+   "requires": [
+    "太陽光擴散",
+    "光纖超負荷",
+    "太陽光增幅"
+   ],
+   "conflicts": [
+    "光線亂射"
+   ],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "衰弱光線",
+   "max_level": 1,
+   "desc": "+[減速]效果80%(1秒)",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [
+    "冰凍光線"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "分裂光線",
+   "max_level": 1,
+   "desc": "被擊中目標受到傷害+25%(5秒)",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "光線亂射",
+   "max_level": 1,
+   "desc": "(獨立忍法) -50%攻、扇形橫掃",
+   "requires": [
+    "太陽光擴散",
+    "衰弱光線",
+    "光纖超負荷"
+   ],
+   "conflicts": [
+    "光線發射"
+   ],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "LV17解鎖, LV21來回各一次",
+   "notes": "合併前置"
+  },
+  {
+   "category": "太陽光線",
+   "name": "七彩光線",
+   "max_level": 1,
+   "desc": "+[暈眩]效果(5%機率、1秒)",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "冰凍光線",
+   "max_level": 1,
+   "desc": "+[冰凍]效果(0.5秒)",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [
+    "衰弱光線"
+   ],
+   "cross": [
+    "冰矛"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "太陽光線",
+   "name": "秘遁術增幅-丙",
+   "max_level": 1,
+   "desc": "太陽光線&月光線+60%攻",
+   "requires": [
+    "太陽光線"
+   ],
+   "conflicts": [],
+   "cross": [
+    "月光線"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "增幅月光傷害",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "月光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "月光折射之1",
+   "max_level": 1,
+   "desc": "折射+1",
+   "requires": [
+    "增幅月光傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "連鎖光線",
+   "max_level": 2,
+   "desc": "+15次數",
+   "requires": [
+    "月光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "月光折射之2",
+   "max_level": 1,
+   "desc": "折射+1",
+   "requires": [
+    "月光折射之1",
+    "連鎖光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "合併前置"
+  },
+  {
+   "category": "月光線",
+   "name": "焦點",
+   "max_level": 1,
+   "desc": "主目標+100%攻",
+   "requires": [
+    "月光線"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "焦點調節",
+   "max_level": 1,
+   "desc": "主目標逐漸增傷，上限150%攻",
+   "requires": [
+    "焦點"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "月光爆炸",
+   "max_level": 1,
+   "desc": "主目標周圍爆炸",
+   "requires": [
+    "焦點"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "月光線",
+   "name": "月光苦無",
+   "max_level": 1,
+   "desc": "最近目標額外發射苦無(受苦無齊射影響)",
+   "requires": [
+    "焦點"
+   ],
+   "conflicts": [],
+   "cross": [
+    "苦無"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "傷口惡化",
+   "max_level": 1,
+   "desc": "被擊中之目標受到傷害+20%(6秒)",
+   "requires": [
+    "木頭"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "增幅木頭傷害",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "木頭"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "尺寸增加",
+   "max_level": 1,
+   "desc": "+60%尺寸",
+   "requires": [
+    "增幅木頭傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "衝擊木頭",
+   "max_level": 1,
+   "desc": "[推力]+75%、+[暈眩]效果(10%機率)",
+   "requires": [
+    "木頭"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "增速增加",
+   "max_level": 1,
+   "desc": "+40%移速、-25%冷卻",
+   "requires": [
+    "木頭"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "大型木頭",
+   "max_level": 1,
+   "desc": "+60%攻擊力、尺寸、[推力]，+[無視投射阻擋]",
+   "requires": [
+    "尺寸增加",
+    "衝擊木頭",
+    "重量增加"
+   ],
+   "conflicts": [
+    "火焰木頭"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "連發木頭+",
+   "max_level": 2,
+   "desc": "+1連射",
+   "requires": [
+    "增幅木頭傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV5不降攻",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "重量增加",
+   "max_level": 1,
+   "desc": "[減速]+4秒",
+   "requires": [
+    "木頭"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "備用木頭",
+   "max_level": 1,
+   "desc": "(獨立忍法) 進牆200範圍內，3發木頭",
+   "requires": [
+    "重量增加"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "木頭",
+   "name": "火焰木頭",
+   "max_level": 1,
+   "desc": "+[燃燒]效果",
+   "requires": [
+    "木頭",
+    "尺寸增加"
+   ],
+   "conflicts": [
+    "大型木頭"
+   ],
+   "cross": [
+    "火球"
+   ],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "增幅沙暴傷害",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "重量炸彈",
+   "max_level": 2,
+   "desc": "+150%攻、+30%冷卻",
+   "requires": [
+    "增幅沙暴傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "壞滅爆彈",
+   "max_level": 1,
+   "desc": "+150%攻",
+   "requires": [
+    "增幅沙暴傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "跳躍沙暴",
+   "max_level": 2,
+   "desc": "-20%攻、彈跳+1",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "連鎖投擲",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "擲彈兵",
+   "max_level": 2,
+   "desc": "-20%冷卻",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "增幅沙暴範圍",
+   "max_level": 1,
+   "desc": "爆炸+100%範圍",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "沙暴",
+   "name": "衝擊強化(沙暴)",
+   "max_level": 1,
+   "desc": "+[暈眩]效果(1.5秒)",
+   "requires": [
+    "沙暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無齊射+",
+   "max_level": 2,
+   "desc": "齊射+1",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV9不降攻",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "連發苦無+",
+   "max_level": 1,
+   "desc": "連射+1、+10%攻",
+   "requires": [
+    "苦無強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV17不降攻",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無風暴",
+   "max_level": 1,
+   "desc": "冷卻-30%、+40%攻",
+   "requires": [
+    "連發苦無+"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "LV21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無訓練",
+   "max_level": 1,
+   "desc": "冷卻10%",
+   "requires": [
+    "連發苦無+"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無強化",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無增幅",
+   "max_level": 1,
+   "desc": "苦無&輔助苦無+100%攻",
+   "requires": [
+    "擴散苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "擴散苦無",
+   "max_level": 1,
+   "desc": "命中產生輔助苦無*2",
+   "requires": [
+    "苦無強化"
+   ],
+   "conflicts": [
+    "火焰苦無"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無亂射",
+   "max_level": 1,
+   "desc": "輔助苦無x4倍(共8發)",
+   "requires": [
+    "擴散苦無"
+   ],
+   "conflicts": [
+    "輔助避雷針"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "輔助苦無強化",
+   "max_level": 1,
+   "desc": "輔助苦無+100%攻",
+   "requires": [
+    "擴散苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "秘遁術增幅-甲",
+   "max_level": 1,
+   "desc": "苦無&日光+50%攻",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [
+    "太陽光線"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "秘遁術增幅-乙",
+   "max_level": 1,
+   "desc": "苦無&月光+50%攻",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [
+    "月光線"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "穿透強化",
+   "max_level": 2,
+   "desc": "+30%攻、穿透+1",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [
+    "冰矛"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "爆炸苦無",
+   "max_level": 1,
+   "desc": "+[爆炸]效果",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [
+    "苦無風暴",
+    "苦無訓練",
+    "衝擊苦無",
+    "雷電苦無"
+   ],
+   "cross": [
+    "火球"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "火焰苦無",
+   "max_level": 1,
+   "desc": "+[點燃]效果",
+   "requires": [
+    "苦無強化",
+    "爆炸苦無"
+   ],
+   "conflicts": [
+    "雷電苦無"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "爆炸強化",
+   "max_level": 2,
+   "desc": "爆炸+80%攻",
+   "requires": [
+    "爆炸苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "額外爆炸",
+   "max_level": 1,
+   "desc": "輔助苦無+[爆炸]效果",
+   "requires": [
+    "擴散苦無",
+    "爆炸苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "爆炸擴散",
+   "max_level": 1,
+   "desc": "範圍+80%",
+   "requires": [
+    "爆炸強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "苦無加速",
+   "max_level": 2,
+   "desc": "+25%攻、+25%速",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "衝擊苦無",
+   "max_level": 1,
+   "desc": "推力+15%",
+   "requires": [
+    "苦無"
+   ],
+   "conflicts": [
+    "爆炸苦無"
+   ],
+   "cross": [
+    "雷電"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "雷電苦無",
+   "max_level": 1,
+   "desc": "+[麻痺]效果、+100%速",
+   "requires": [
+    "苦無加速",
+    "衝擊苦無"
+   ],
+   "conflicts": [
+    "火焰苦無"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "快速投影",
+   "max_level": 1,
+   "desc": "-10%攻、冷卻-20%",
+   "requires": [
+    "雷電苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "避雷針",
+   "max_level": 1,
+   "desc": "命中施放小雷電",
+   "requires": [
+    "快速投影"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "苦無",
+   "name": "輔助避雷針",
+   "max_level": 1,
+   "desc": "輔助苦無命中施放小雷電",
+   "requires": [
+    "避雷針",
+    "擴散苦無"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "增幅閃電傷害",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "連鎖閃電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "交叉閃電+",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "連鎖閃電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV9不降攻",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "連鎖閃電強化",
+   "max_level": 3,
+   "desc": "+30%攻、反射次數+2",
+   "requires": [
+    "連鎖閃電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "電流傳導",
+   "max_level": 1,
+   "desc": "路徑能造成傷害、-6.25%攻",
+   "requires": [
+    "增幅閃電傷害",
+    "高電壓閃擊",
+    "連鎖閃電強化"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "LV17解鎖",
+   "notes": "合併前置"
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "高電壓閃擊",
+   "max_level": 1,
+   "desc": "+30%攻、+[麻痺]效果(1秒)",
+   "requires": [
+    "連鎖閃電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "離子爆炸",
+   "max_level": 1,
+   "desc": "反射時+[爆炸]效果",
+   "requires": [
+    "高電壓閃擊"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "離子擴散",
+   "max_level": 1,
+   "desc": "爆炸+100%範圍",
+   "requires": [
+    "離子爆炸"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "離子電壓",
+   "max_level": 1,
+   "desc": "爆炸+40%攻、+[麻痺]效果(1秒)",
+   "requires": [
+    "離子爆炸"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "交感閃擊",
+   "max_level": 1,
+   "desc": "攻擊[麻痺]狀態目標時，範圍內隨機目標電擊攻擊",
+   "requires": [
+    "高電壓閃擊"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "連鎖閃電",
+   "name": "雷遁術增幅",
+   "max_level": 1,
+   "desc": "連鎖閃電&雷電+80%攻",
+   "requires": [
+    "連鎖閃電"
+   ],
+   "conflicts": [],
+   "cross": [
+    "雷電"
+   ],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "高壓電網",
+   "max_level": 1,
+   "desc": "+40%攻、[麻痺]+1秒",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "電網抵抗",
+   "max_level": 1,
+   "desc": "+30%攻、+[擊退]效果",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "電網抵抗強化",
+   "max_level": 1,
+   "desc": "+40%攻、擊退效果+100%",
+   "requires": [
+    "電網抵抗"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "閃電網擴張",
+   "max_level": 1,
+   "desc": "+70%範圍",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "高頻電網",
+   "max_level": 1,
+   "desc": "連射+1、-40%攻",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "電網加載",
+   "max_level": 1,
+   "desc": "+30%攻、連射+1、+30%冷卻",
+   "requires": [
+    "高頻電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖, LV21選項更換強化",
+   "notes": "LV21後更換為電網過積載(超負荷)"
+  },
+  {
+   "category": "閃電網",
+   "name": "電網過積載(超負荷)",
+   "max_level": 1,
+   "desc": "+80%攻、連射+2、+40%冷卻",
+   "requires": [
+    "高頻電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "LV21解鎖",
+   "notes": "取代電網加載"
+  },
+  {
+   "category": "閃電網",
+   "name": "(延伸)高壓電網",
+   "max_level": 1,
+   "desc": "+180%攻、+50%冷卻",
+   "requires": [
+    "電網過積載(超負荷)"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "閃電網增幅",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "閃電網連射",
+   "max_level": 3,
+   "desc": "冷卻-30%",
+   "requires": [
+    "閃電網增幅"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "持續電擊",
+   "max_level": 1,
+   "desc": "每命中n個目標，發射n發鎖電",
+   "requires": [
+    "閃電網"
+   ],
+   "conflicts": [],
+   "cross": [
+    "連鎖閃電"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電網",
+   "name": "戰慄之網",
+   "max_level": 1,
+   "desc": "電網產生之鎖電+2反射",
+   "requires": [
+    "持續電擊"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "電磁雲",
+   "max_level": 1,
+   "desc": "+40%攻、+[吸力]效果",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "閃電雲加速",
+   "max_level": 2,
+   "desc": "+40%攻、+20%移速",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "奇點",
+   "max_level": 1,
+   "desc": "結束時施放黑洞",
+   "requires": [
+    "閃電雲擴張",
+    "閃電雲持續"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "LV21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "高電壓雷電雲",
+   "max_level": 1,
+   "desc": "[麻痺]+2秒",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "閃電雲擴張",
+   "max_level": 1,
+   "desc": "+50%範圍",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "閃電雲裂變",
+   "max_level": 1,
+   "desc": "結束時分裂*2",
+   "requires": [
+    "閃電雲持續",
+    "增幅閃電雲傷害"
+   ],
+   "conflicts": [
+    "奇點"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖, LV9範圍不減少",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "閃電雲持續",
+   "max_level": 2,
+   "desc": "+60%持續",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "增幅閃電雲傷害",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "閃電雲"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "閃電雲",
+   "name": "風暴奇點",
+   "max_level": 1,
+   "desc": "移動時對周圍目標施放1次電擊",
+   "requires": [
+    "增幅閃電雲傷害",
+    "閃電雲加速"
+   ],
+   "conflicts": [],
+   "cross": [
+    "連鎖閃電"
+   ],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "合併前置"
+  },
+  {
+   "category": "閃電雲",
+   "name": "雷電引導",
+   "max_level": 1,
+   "desc": "造成傷害時5%機率施放雷電",
+   "requires": [
+    "閃電雲持續",
+    "增幅閃電雲傷害"
+   ],
+   "conflicts": [],
+   "cross": [
+    "雷電"
+   ],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "隕石猛擊",
+   "max_level": 1,
+   "desc": "+30%攻、[暈眩]+1秒",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "隕石墜落",
+   "max_level": 1,
+   "desc": "+30%攻、下落速度+50%",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "隕石擴張",
+   "max_level": 1,
+   "desc": "+80%範圍",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "隕石連打",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "流星雨",
+   "max_level": 1,
+   "desc": "(獨立忍法) 持續落下小隕石",
+   "requires": [
+    "隕石連打",
+    "增幅隕石傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "增幅隕石傷害",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "精確打擊",
+   "max_level": 1,
+   "desc": "中心目標+150%攻",
+   "requires": [
+    "隕石"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "隕石",
+   "name": "火焰隕石",
+   "max_level": 1,
+   "desc": "變更為火焰隕石、產生火焰區域",
+   "requires": [
+    "增幅隕石傷害",
+    "精確打擊"
+   ],
+   "conflicts": [],
+   "cross": [
+    "火球"
+   ],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": "合併前置"
+  },
+  {
+   "category": "雷電",
+   "name": "磁暴",
+   "max_level": 1,
+   "desc": "+[額外爆炸]",
+   "requires": [
+    "雷電"
+   ],
+   "conflicts": [
+    "審判之雷"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "電磁場",
+   "max_level": 1,
+   "desc": "施放時產生電磁場，+[減速]效果",
+   "requires": [
+    "磁暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "高電壓電場",
+   "max_level": 1,
+   "desc": "電磁場+400%攻",
+   "requires": [
+    "電磁場"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "穩定的電場",
+   "max_level": 1,
+   "desc": "電磁場+500%攻、持續+2秒",
+   "requires": [
+    "電磁場"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "增幅磁暴傷害",
+   "max_level": 1,
+   "desc": "磁暴+80%攻",
+   "requires": [
+    "磁暴"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "磁暴擴張",
+   "max_level": 1,
+   "desc": "磁暴+80%範圍",
+   "requires": [
+    "增幅磁暴傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "連鎖雷霆+",
+   "max_level": 3,
+   "desc": "連射+1",
+   "requires": [
+    "雷電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV9不降攻",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "電子裂變",
+   "max_level": 1,
+   "desc": "結束發射6顆電球",
+   "requires": [
+    "高電壓雷電",
+    "增幅雷電傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "高電壓粒子",
+   "max_level": 1,
+   "desc": "電球+40%攻、+[麻痺]效果(0.5秒)",
+   "requires": [
+    "電子裂變"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "高電壓雷電",
+   "max_level": 1,
+   "desc": "+30%攻、[麻痺]+1.5秒",
+   "requires": [
+    "雷電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "審判之雷",
+   "max_level": 1,
+   "desc": "變更為審判之雷、+120%攻",
+   "requires": [
+    "高電壓雷電",
+    "增幅雷電傷害",
+    "雷電懲罰"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "增幅雷電傷害",
+   "max_level": 3,
+   "desc": "+80%攻",
+   "requires": [
+    "雷電"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "雷電懲罰",
+   "max_level": 1,
+   "desc": "150%攻、擊倒妖魔發動1次小雷電",
+   "requires": [
+    "增幅雷電傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "雷電",
+   "name": "雷遁術磨練",
+   "max_level": 1,
+   "desc": "雷電&連鎖閃電-20%冷卻",
+   "requires": [
+    "雷電"
+   ],
+   "conflicts": [],
+   "cross": [
+    "連鎖閃電"
+   ],
+   "unlock_level": 21,
+   "unlock_raw": "LV21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "吸力強化",
+   "max_level": 1,
+   "desc": "[吸力]+50%",
+   "requires": [
+    "颶風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "雙颶風",
+   "max_level": 1,
+   "desc": "變更為雙颶風，連射+1",
+   "requires": [
+    "連鎖颶風",
+    "颶風擴張"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖, LV21持續時間不減半",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "連鎖颶風",
+   "max_level": 1,
+   "desc": "+100%持續",
+   "requires": [
+    "颶風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "集中風暴",
+   "max_level": 1,
+   "desc": "結束時施放大型颶風",
+   "requires": [
+    "連鎖颶風",
+    "狂風的颶風"
+   ],
+   "conflicts": [
+    "閃電颶風"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "增幅颶風傷害",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "颶風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "颶風擴張",
+   "max_level": 1,
+   "desc": "+60%範圍",
+   "requires": [
+    "增幅颶風傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "狂風的颶風",
+   "max_level": 1,
+   "desc": "+40%移速、+30%持續",
+   "requires": [
+    "颶風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "颶風",
+   "name": "閃電颶風",
+   "max_level": 1,
+   "desc": "變更為閃電颶風，持續電擊目標",
+   "requires": [
+    "狂風的颶風",
+    "颶風擴張"
+   ],
+   "conflicts": [
+    "雙颶風"
+   ],
+   "cross": [
+    "連鎖閃電"
+   ],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "多重鬼火+",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "鬼火"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV9不降攻",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火痕跡",
+   "max_level": 1,
+   "desc": "高頻率生成火焰地帶",
+   "requires": [
+    "鬼火"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "LV17解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火痕跡強化",
+   "max_level": 1,
+   "desc": "火焰地帶持續+30%",
+   "requires": [
+    "鬼火痕跡"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火傷害增幅",
+   "max_level": 3,
+   "desc": "+60%攻",
+   "requires": [
+    "鬼火"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火混亂",
+   "max_level": 1,
+   "desc": "+[點燃]效果(1秒)",
+   "requires": [
+    "鬼火傷害增幅"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火詛咒",
+   "max_level": 1,
+   "desc": "結束時大範圍[暈眩]",
+   "requires": [
+    "鬼火混亂"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 25,
+   "unlock_raw": "LV25解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火爆發",
+   "max_level": 1,
+   "desc": "結束時[爆炸]",
+   "requires": [
+    "鬼火"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "LV5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火進化",
+   "max_level": 1,
+   "desc": "變更為鬼火進化，加攻(2倍)、加速",
+   "requires": [
+    "鬼火傷害增幅",
+    "鬼火連續",
+    "鬼火光速"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火光速",
+   "max_level": 1,
+   "desc": "速度+50%",
+   "requires": [
+    "鬼火"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "鬼火",
+   "name": "鬼火連續",
+   "max_level": 3,
+   "desc": "持續+1.5秒",
+   "requires": [
+    "鬼火光速"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "增幅龍捲風",
+   "max_level": 2,
+   "desc": "+60%攻",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "風阻",
+   "max_level": 1,
+   "desc": "+30%攻、減速+3秒",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "突擊旋風",
+   "max_level": 1,
+   "desc": "+40%攻、擊退效果+50%",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [
+    "真空"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "風穿透力",
+   "max_level": 1,
+   "desc": "+6貫通",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "多種龍捲風",
+   "max_level": 2,
+   "desc": "連射+1",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "LV5不降攻",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "真空",
+   "max_level": 1,
+   "desc": "+[範圍傷害]&[吸力]",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [
+    "突擊旋風"
+   ],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "LV9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "真空崩壞",
+   "max_level": 1,
+   "desc": "真空+50%攻、+[暈眩]效果(2秒)",
+   "requires": [
+    "真空"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "亂流",
+   "max_level": 2,
+   "desc": "命中時生成小龍捲風",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "LV13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "龍捲風",
+   "name": "風暴聚集",
+   "max_level": 1,
+   "desc": "命中施放小颶風",
+   "requires": [
+    "龍捲風"
+   ],
+   "conflicts": [],
+   "cross": [
+    "颶風"
+   ],
+   "unlock_level": 1,
+   "unlock_raw": "LV1解鎖, LV17結束生成小龍捲風",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "增幅靈魂矢傷害",
+   "max_level": 3,
+   "desc": "攻擊力 +60%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "增幅靈魂矢傷害II",
+   "max_level": 1,
+   "desc": "攻擊力 +100%",
+   "requires": [
+    "增幅靈魂矢傷害"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "增幅靈魂矢傷害III",
+   "max_level": 1,
+   "desc": "攻擊力 +120%",
+   "requires": [
+    "增幅靈魂矢傷害II"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢穿透",
+   "max_level": 1,
+   "desc": "穿透力 +1",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢穿透II",
+   "max_level": 3,
+   "desc": "攻擊力 +30%、穿透力 +1",
+   "requires": [
+    "靈魂矢穿透"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "連發靈魂矢＋",
+   "max_level": 1,
+   "desc": "額外施放 +1",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 11,
+   "unlock_raw": "Lv.11解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢擴散",
+   "max_level": 2,
+   "desc": "發射 +1、攻擊力 -20%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢擴散II",
+   "max_level": 1,
+   "desc": "發射 +1",
+   "requires": [
+    "靈魂矢擴散"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢擴散III",
+   "max_level": 1,
+   "desc": "發射 +1，攻擊力 +10%",
+   "requires": [
+    "靈魂矢擴散II"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢分裂",
+   "max_level": 1,
+   "desc": "命中時向最近的敵人發射1個分裂彈",
+   "requires": [
+    "靈魂矢：結"
+   ],
+   "conflicts": [
+    "靈魂矢追蹤"
+   ],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "Lv.9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢分裂擴散",
+   "max_level": 2,
+   "desc": "命中時額外發射2個分裂彈",
+   "requires": [
+    "靈魂矢分裂"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢分裂增幅",
+   "max_level": 1,
+   "desc": "分裂彈攻擊力 +100%",
+   "requires": [
+    "靈魂矢分裂"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢快速",
+   "max_level": 1,
+   "desc": "冷卻時間 -20%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢加速",
+   "max_level": 1,
+   "desc": "投擲速度 +30%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢：散",
+   "max_level": 1,
+   "desc": "發射 +1",
+   "requires": [],
+   "conflicts": [
+    "靈魂矢：結"
+   ],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "Lv.5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢：結",
+   "max_level": 1,
+   "desc": "穿透力 +1",
+   "requires": [],
+   "conflicts": [
+    "靈魂矢：散"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "Lv.1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂陣",
+   "max_level": 1,
+   "desc": "在首次命中位置生成施加烙印的靈魂陣",
+   "requires": [
+    "靈魂矢：散"
+   ],
+   "conflicts": [
+    "靈魂矢爆發"
+   ],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢追蹤",
+   "max_level": 1,
+   "desc": "將靈魂矢變更為射程內追蹤並穿透敵人的箭矢",
+   "requires": [
+    "靈魂矢：結"
+   ],
+   "conflicts": [
+    "靈魂矢分裂"
+   ],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "Lv.17解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢爆發",
+   "max_level": 1,
+   "desc": "命中時引發範圍爆炸",
+   "requires": [
+    "靈魂矢：散"
+   ],
+   "conflicts": [
+    "靈魂陣"
+   ],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "Lv.13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢爆發增幅",
+   "max_level": 2,
+   "desc": "爆炸攻擊力 +80%",
+   "requires": [
+    "靈魂矢爆發"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "靈魂矢",
+   "name": "靈魂矢爆發擴散",
+   "max_level": 1,
+   "desc": "爆炸範圍 +80%",
+   "requires": [
+    "靈魂矢爆發"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "大幅揮擊",
+   "max_level": 1,
+   "desc": "暗影之爪揮擊範圍 +25%",
+   "requires": [],
+   "conflicts": [
+    "暗影荊棘"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "Lv.1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "擴散深淵",
+   "max_level": 1,
+   "desc": "深淵地板範圍 +30%，持續時間 +1秒",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "Lv.5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "黑暗崩壞",
+   "max_level": 1,
+   "desc": "深淵地板消失時爆炸並造成傷害",
+   "requires": [],
+   "conflicts": [
+    "黑暗鎖鏈"
+   ],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "Lv.9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "拖曳重擊",
+   "max_level": 1,
+   "desc": "拖曳結束時，在地板位置額外發動1次影爪打擊",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 11,
+   "unlock_raw": "Lv.11解鎖",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "深淵侵蝕",
+   "max_level": 1,
+   "desc": "深淵地板傷害 +100%，對緩慢狀態的敵人追加傷害 +10%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "Lv.13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "黑暗鎖鏈",
+   "max_level": 1,
+   "desc": "緩慢狀態的敵人受到的傷害 +20%",
+   "requires": [],
+   "conflicts": [
+    "黑暗崩壞"
+   ],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影荊棘",
+   "max_level": 1,
+   "desc": "暗影之爪變化為「暗影荊棘」，在射程末端落下荊棘，將敵人拉近",
+   "requires": [],
+   "conflicts": [
+    "大幅揮擊"
+   ],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": "選擇後暗影之爪變化為暗影荊棘"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "爆裂荊棘",
+   "max_level": 1,
+   "desc": "荊棘生成時爆炸，對周圍敵人造成傷害",
+   "requires": [
+    "暗影荊棘"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "擴散荊棘",
+   "max_level": 3,
+   "desc": "荊棘數量 +3",
+   "requires": [
+    "暗影荊棘"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "疊加荊棘",
+   "max_level": 1,
+   "desc": "荊棘最多可命中同一敵人2次",
+   "requires": [
+    "暗影荊棘"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪增幅",
+   "max_level": 3,
+   "desc": "暗影之爪傷害 +60%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪增幅II",
+   "max_level": 1,
+   "desc": "暗影之爪傷害 +100%",
+   "requires": [
+    "暗影之爪增幅"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪快速",
+   "max_level": 1,
+   "desc": "暗影之爪冷卻時間 -20%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪束縛",
+   "max_level": 1,
+   "desc": "束縛持續時間 +0.4秒",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪沉潛",
+   "max_level": 1,
+   "desc": "緩慢效果強化 +15%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "暗影之爪蠶食",
+   "max_level": 1,
+   "desc": "深淵地板持續時間 +1.5秒",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "深淵之顎",
+   "max_level": 1,
+   "desc": "地板每秒將周圍敵人拉向中央",
+   "requires": [],
+   "conflicts": [
+    "黑暗崩壞"
+   ],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "Lv.17解鎖",
+   "notes": "所屬分支未確認，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "深淵之顎・強吸",
+   "max_level": 1,
+   "desc": "吸引週期加速",
+   "requires": [
+    "深淵之顎"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "黑暗崩壞擴散",
+   "max_level": 1,
+   "desc": "爆炸範圍 +80%",
+   "requires": [
+    "黑暗崩壞"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "黑暗崩壞增幅",
+   "max_level": 2,
+   "desc": "爆炸傷害 +80%",
+   "requires": [
+    "黑暗崩壞"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "暗影之爪",
+   "name": "黑暗鎖鏈增幅",
+   "max_level": 1,
+   "desc": "緩慢狀態的敵人受到的傷害額外增加 +10%",
+   "requires": [
+    "黑暗鎖鏈"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": "推測所屬分支，資料待驗證"
+  },
+  {
+   "category": "風手裏劍",
+   "name": "風手裏劍增幅",
+   "max_level": 1,
+   "desc": "風手裏劍傷害 +60%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "風手裏劍快速",
+   "max_level": 1,
+   "desc": "風手裏劍冷卻時間 -20%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "加速之風",
+   "max_level": 1,
+   "desc": "風手裏劍飛行速度 +30%",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "連鎖手裏劍",
+   "max_level": 1,
+   "desc": "額外施放 +1",
+   "requires": [],
+   "conflicts": [
+    "巨型手裏劍"
+   ],
+   "cross": [],
+   "unlock_level": 1,
+   "unlock_raw": "Lv.1解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "彈射之風",
+   "max_level": 1,
+   "desc": "風手裏劍彈射次數 +3",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 5,
+   "unlock_raw": "Lv.5解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "衝擊之風",
+   "max_level": 1,
+   "desc": "首次命中後，風手裏劍每次彈射到達目標位置時爆炸，對周圍敵人造成傷害（爆炸傷害：基礎傷害的50%）",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 9,
+   "unlock_raw": "Lv.9解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "強勁風徑",
+   "max_level": 1,
+   "desc": "風徑寬度變為2倍，傷害變為4倍",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 11,
+   "unlock_raw": "Lv.11解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "不息之風",
+   "max_level": 1,
+   "desc": "風手裏劍直接擊殺敵人時恢復1次彈射（每枚手裏劍的累計恢復上限：發射時的彈射次數）",
+   "requires": [],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 0,
+   "unlock_raw": "",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "最後陣風",
+   "max_level": 1,
+   "desc": "風手裏劍耗盡彈射次數時，在最後命中位置爆炸，對周圍敵人造成傷害（爆炸傷害：基礎傷害的150%）",
+   "requires": [],
+   "conflicts": [
+    "最後旋風"
+   ],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "Lv.17解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "最後旋風",
+   "max_level": 1,
+   "desc": "風手裏劍耗盡彈射次數時，在最後命中位置生成旋風，持續3秒對周圍敵人造成持續傷害",
+   "requires": [],
+   "conflicts": [
+    "最後陣風"
+   ],
+   "cross": [],
+   "unlock_level": 17,
+   "unlock_raw": "Lv.17解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "初風",
+   "max_level": 1,
+   "desc": "風手裏劍對自身尚未命中的敵人造成的本體傷害 +30%",
+   "requires": [],
+   "conflicts": [
+    "回返之風"
+   ],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "Lv.13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "回返之風",
+   "max_level": 1,
+   "desc": "同一枚風手裏劍再次命中敵人時，本體傷害 +30%",
+   "requires": [],
+   "conflicts": [
+    "初風"
+   ],
+   "cross": [],
+   "unlock_level": 13,
+   "unlock_raw": "Lv.13解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "巨型手裏劍",
+   "max_level": 1,
+   "desc": "從下次施放起，與風手裏劍一同額外發射1枚巨型手裏劍，吸引周圍敵人，對接觸到的敵人反覆造成傷害",
+   "requires": [
+    "風手裏劍增幅",
+    "加速之風"
+   ],
+   "conflicts": [
+    "連鎖手裏劍"
+   ],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "分裂手裏劍",
+   "max_level": 1,
+   "desc": "巨型手裏劍抵達畫面頂端時，分裂為4枚小型手裏劍向下發射",
+   "requires": [
+    "巨型手裏劍"
+   ],
+   "conflicts": [
+    "旋轉手裏劍"
+   ],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "旋轉手裏劍",
+   "max_level": 1,
+   "desc": "巨型手裏劍的四個刃尖每1秒同時向四方發射4枚小型手裏劍",
+   "requires": [
+    "巨型手裏劍"
+   ],
+   "conflicts": [
+    "分裂手裏劍"
+   ],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": ""
+  },
+  {
+   "category": "風手裏劍",
+   "name": "反彈手裏劍",
+   "max_level": 1,
+   "desc": "巨型手裏劍前進時碰到左右兩側牆壁便會反彈",
+   "requires": [
+    "巨型手裏劍"
+   ],
+   "conflicts": [],
+   "cross": [],
+   "unlock_level": 21,
+   "unlock_raw": "Lv.21解鎖",
+   "notes": ""
+  }
+ ]
+}

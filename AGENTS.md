@@ -34,12 +34,12 @@
 | `panel.py` | 控制面板（tkinter）：所有設定開關（`SECTIONS`）、開始/停止主迴圈、日誌 |
 | `auto_skill.py` | 主迴圈：截圖、畫面分類、戰鬥判定、選卡、轉盤、角色大招、讀「?」、換配裝、自動通關、紀錄 |
 | `cards.py` | 卡片資料庫 `cards/index.json` + `cards/cXXXX.png`：同卡判斷、合併重複卡 |
-| `tree.py` | 技能樹（前置/衝突/跨系列/技能等級解鎖），資料抓自 catshino.org 存 `data/skill_tree.json`（不進版本庫，沒有就自動下載）；`TreeState`；`match_card` 卡片 → 節點 |
+| `tree.py` | 技能樹（前置/衝突/跨系列/技能等級解鎖），資料抓自 catshino.org 存 `data/skill_tree.json`（放進版本庫，新環境直接能用；`python tree.py --update` 更新，沒有檔案時按開始也會自動下載）；`TreeState`；`match_card` 卡片 → 節點 |
 | `runstate.py` | 這一場的狀態（開場技能、已有系列、選過的節點）；寫 `logs/decisions.jsonl`、`logs/runs.jsonl`、`logs/characters.json` |
 | `brain.py` | 依局面選卡（線性特徵 × 權重 + 學到的偏好，可解釋）與 `train()` |
 | `sim.py` | 模擬戰鬥：開一場、照技能樹出 3 張卡、選了更新狀態；寫 `logs/sim.jsonl`、`logs/sim_session.json`、`logs/sim_model.json` |
 | `picker.py` + `picker.html` | 模擬選卡網頁伺服器與前端 |
-| `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像存 `monsters/mXXXX.png`、`characters/pXXXX.png`（不進版本庫） |
+| `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像存 `monsters/mXXXX.png`、`characters/pXXXX.png`（放進版本庫共用；Boss 特性在 `monsters/index.json`）。不進版本庫的只有個人資料：`config.json`（含模擬選卡學到的偏好）、`logs/`（含模擬選卡的回答）、`shots/`、`skills/_unknown/` |
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
