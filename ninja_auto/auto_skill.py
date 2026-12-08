@@ -1109,6 +1109,8 @@ def run(cfg, adv_flag=False):
     # 通關後遊戲不會自己換到下一關（只有打最新一關才會），回大廳還是同一關就自己按「>」（2026-12-05 使用者要求）
     played_stage, next_tries = None, 0
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
+    from bugreport import ShotSaver
+    shots = ShotSaver()
     while True:
         try:  # 設定檔有變（例如用選擇器存了新順序）就自動重新載入
             m = (ROOT / "config.json").stat().st_mtime
@@ -1147,6 +1149,7 @@ def run(cfg, adv_flag=False):
             flip = 0
 
         kind = res["kind"]
+        shots.add(screen, kind or ("battle" if battle else None))  # 問題回報用的最近截圖（背景存檔）
         if kind != last_kind:
             seen, handled = 0, False
         if battle or kind in ("cards", "wheel", "result", "fail"):
