@@ -24,6 +24,7 @@ from tkinter import ttk
 from pathlib import Path
 
 import bugreport
+import localdata
 import update as updater
 
 ROOT = Path(__file__).resolve().parent
@@ -91,7 +92,7 @@ PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊
 TREE_FILE = ROOT / "data" / "skill_tree.json"
 SIM_LOG = ROOT / "logs" / "sim.jsonl"          # 模擬選卡的回答（picker.py / sim.py 寫的）
 SIM_REPORT = ROOT / "logs" / "sim_model.json"  # 上次學習的結果
-MONSTERS = ROOT / "monsters" / "index.json"   # Boss 特性（stageinfo.Gallery 寫的）
+BOSS_STORE = localdata.Store("monsters")   # Boss 特性（stageinfo.Gallery 寫的；共用 monsters/ + 本機 local/monsters/）
 LOADOUTS = ROOT / "logs" / "loadouts.json"     # 從遊戲配裝選單讀到的名稱（loadouts.save_names 寫的）
 RUNS = ROOT / "logs" / "runs.jsonl"
 SLOTS, MAX_SKILLS, MAX_OWN = 10, 5, 2  # 配裝 10 組、每組最多 5 個技能（角色自帶 1~2 個 + 飾品給的開場技能）
@@ -957,7 +958,7 @@ class Panel(tk.Tk):
         if not cid:
             return None
         try:
-            img = tk.PhotoImage(file=str(ROOT / "characters" / f"{cid}.png"))
+            img = tk.PhotoImage(file=str(localdata.Store("characters").image(cid)))
             img = img.subsample(max(1, round(img.width() / d(32))))
             self.char_imgs.append(img)
             return img
@@ -1210,20 +1211,14 @@ class Panel(tk.Tk):
         self.boss_imgs, self._boss_mt = [], False  # False ≠ 檔案不存在時的 None，第一次一定會畫
 
     def _refresh_bosses(self, force=False):
-        try:
-            mt = MONSTERS.stat().st_mtime_ns
-        except OSError:
-            mt = None
+        mt = BOSS_STORE.stamp()
         if mt == self._boss_mt and not force:
             return
         self._boss_mt = mt
         for w in self.boss_list.winfo_children():
             w.destroy()
         self.boss_imgs = []
-        try:
-            data = json.loads(MONSTERS.read_text(encoding="utf-8")) if mt else {}
-        except (OSError, ValueError):
-            data = {}
+        data = BOSS_STORE.load()
         bosses = [(k, e) for k, e in data.items() if e.get("traits") is not None or e.get("boss_seen")]
         bosses.sort(key=lambda kv: kv[1].get("last", ""), reverse=True)
         if not bosses:
@@ -1239,7 +1234,7 @@ class Panel(tk.Tk):
         row = tk.Frame(f, bg=bg)
         row.pack(fill="x")
         try:  # 頭像 144px
-            img = tk.PhotoImage(file=str(MONSTERS.parent / f"{key}.png"))
+            img = tk.PhotoImage(file=str(BOSS_STORE.image(key)))
             if SCALE < 1.5:  # 有開 150% 以上的顯示縮放就用原尺寸，不然太小
                 img = img.subsample(2)
             self.boss_imgs.append(img)
@@ -1319,14 +1314,12 @@ class Panel(tk.Tk):
     def _reread_boss(self, key, note):
         """清掉這隻 Boss 的特性：下次打開「?」時程式會重新點開讀（執行中的也會，stageinfo 會看檔案有沒有被改）"""
         try:
-            data = json.loads(MONSTERS.read_text(encoding="utf-8"))
+            data = BOSS_STORE.load()
             if key in data:
                 data[key]["traits"] = None
                 data[key].pop("traits_v", None)
                 data[key].pop("traits_manual", None)
-                tmp = MONSTERS.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-                os.replace(tmp, MONSTERS)
+                BOSS_STORE.save(data)
             self._refresh_bosses(force=True)
         except (OSError, ValueError) as ex:
             note.configure(text=f"失敗：{ex}", fg=C["err"])
@@ -1355,12 +1348,8 @@ class Panel(tk.Tk):
         paint()
 
     def _edit_boss(self, key):
-        """手動修改 Boss 特性（OCR 讀錯時）：存回 monsters/index.json，標 traits_manual，之後不會被重新解析蓋掉"""
-        try:
-            data = json.loads(MONSTERS.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        e = data.get(key) or {}
+        """手動修改 Boss 特性（OCR 讀錯時）：存進本機的 local/monsters/index.json，標 traits_manual，之後不會被重新解析蓋掉"""
+        e = BOSS_STORE.load().get(key) or {}
         tr = dict(e.get("traits") or {})
         els = list("火水雷土風秘光暗")
         sts = ["燃燒", "冰凍", "凍傷", "麻痺", "暈眩", "擊退", "烙印", "束縛", "中毒"]
@@ -1418,13 +1407,11 @@ class Panel(tk.Tk):
                 msg.configure(text=str(ex), fg=C["err"])
                 return
             try:
-                d2 = json.loads(MONSTERS.read_text(encoding="utf-8"))
+                d2 = BOSS_STORE.load()
                 ent = d2.setdefault(key, {})
                 ent.update(name=name.get().strip(), traits=new, traits_manual=True,
                            traits_t=time.strftime("%Y-%m-%d %H:%M:%S"))
-                tmp = MONSTERS.with_suffix(".tmp")
-                tmp.write_text(json.dumps(d2, ensure_ascii=False, indent=1), encoding="utf-8")
-                os.replace(tmp, MONSTERS)
+                BOSS_STORE.save(d2)
             except (OSError, ValueError) as ex:
                 msg.configure(text=f"儲存失敗：{ex}", fg=C["err"])
                 return
@@ -1750,10 +1737,10 @@ class Panel(tk.Tk):
         return any(c in cats or not cats for sk in manual.values() for c in sk or [])
 
     def _update_unfinished(self):
-        """上次更新還沒把本機資料合併回去（launch.py 會接著做）：先別讓主迴圈、模擬選卡用舊編號寫紀錄"""
+        """上次更新沒做完（launch.py 會接著做）：先別讓主迴圈、模擬選卡用還沒改好的編號寫紀錄"""
         if not updater.pending_backups():
             return False
-        self._append("[warn] 上次更新還沒把本機資料合併回去，在跳出的更新視窗重試或略過", "warn")
+        self._append("[warn] 上次更新沒做完，在跳出的更新視窗重試或略過", "warn")
         self.show_page("狀態")
         self._update_dialog()
         return True
@@ -2016,11 +2003,11 @@ class Panel(tk.Tk):
                 self.destroy()
                 return
             if self.upd_win is not None and self.upd_win.winfo_exists() and updater.pending_backups():
-                self._fill_update()  # 合併失敗：顯示錯誤，換成「重試合併」／「略過」
+                self._fill_update()  # 沒做完：顯示錯誤，換成「重試」／「略過」
             elif self.upd_win is not None and self.upd_win.winfo_exists():
                 latest = val == updater.EXIT_LATEST
                 self.upd_msg.configure(text="已經是最新版" if latest else
-                                       "更新失敗，看上面的訊息。本機資料有備份，重新開啟面板時會接著合併回去。",
+                                       "更新失敗，看上面的訊息。本機資料有備份，重新開啟面板時會接著做。",
                                        fg=C["ok"] if latest else C["err"])
                 self.upd_go.set("關閉", "ghost")
                 self.upd_go.cmd = self.upd_win.destroy
@@ -2039,7 +2026,7 @@ class Panel(tk.Tk):
         self.upd_text = tk.Text(win, bg=C["card"], fg=C["text"], relief="flat", bd=0, wrap="char", font=(UI, 9),
                                 width=60, height=9, padx=d(8), pady=d(6), highlightthickness=0)
         self.upd_text.pack(fill="x")
-        tk.Label(win, text="你記錄到的卡片、Boss、角色頭像、技能圖示，還有設定、模擬選卡的回答和紀錄都會保留，"
+        tk.Label(win, text="你記錄到的卡片、Boss、角色頭像、技能圖示（local 資料夾），還有設定、模擬選卡的回答和紀錄都會保留，"
                            "更新前也會先備份。執行中的自動選技能和模擬選卡會先停止，更新完自動重新開啟。",
                  bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.8i", justify="left").pack(anchor="w",
                                                                                                 pady=(d(8), 0))
@@ -2051,7 +2038,7 @@ class Panel(tk.Tk):
         self.upd_go = Btn(acts, "更新並重新開啟", "go", self._run_update, padx=16, pady=6)
         self.upd_go.pack(side="right")
         Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
-        # 合併一直失敗時的退路：放棄合併（備份留著），面板才能繼續用；平常不顯示
+        # 一直失敗時的退路：放棄上次沒做完的（備份留著），面板才能繼續用；平常不顯示
         self.upd_skip = Btn(acts, "略過", "ghost", self._skip_merge, padx=14, pady=6)
         self._fill_update()
         if self.upd_info is None or self.upd_info.get("error"):  # 還沒檢查過、上次失敗：再檢查一次
@@ -2066,15 +2053,15 @@ class Panel(tk.Tk):
         self.upd_skip.pack_forget()
         self.upd_text.configure(state="normal")
         self.upd_text.delete("1.0", "end")
-        if updater.pending_backups():  # 上次更新還沒把本機資料合併回去：先處理這個
+        if updater.pending_backups():  # 上次更新沒做完：先處理這個
             err = updater.last_error()
-            self.upd_ver.configure(text="上次更新已換成新版，但本機的卡片等資料還沒合併回去")
+            self.upd_ver.configure(text="上次更新沒做完")
             if err:
                 self.upd_text.insert("end", err)
                 self.upd_skip.pack(side="right", padx=(0, d(8)))
-            self.upd_msg.configure(text="合併失敗。可以再試一次；一直失敗就按「略過」（本機資料的備份會留著）"
+            self.upd_msg.configure(text="失敗了。可以再試一次；一直失敗就按「略過」（本機資料的備份會留著）"
                                    if err else "", fg=C["err"])
-            self.upd_go.set("重試合併", "go")
+            self.upd_go.set("重試", "go")
             self.upd_text.configure(state="disabled")
             return
         if info is None:
@@ -2084,8 +2071,6 @@ class Panel(tk.Tk):
             self.upd_ver.configure(text=f"目前版本：{info.get('current', '?')}\n最新版本：{info.get('latest', '?')}")
             if info.get("changes"):
                 self.upd_text.insert("end", "這次更新的內容：\n" + "\n".join("・" + c for c in info["changes"]))
-            elif info.get("available"):
-                self.upd_text.insert("end", "不知道目前是哪一版，更新後就會記下來。")
             problem = info.get("error") or info.get("problem")
             ok = info.get("available") and not problem
             self.upd_msg.configure(text=problem or ("" if ok else "已經是最新版"), fg=C["err"] if problem else C["ok"])
@@ -2094,7 +2079,7 @@ class Panel(tk.Tk):
 
     def _run_update(self):
         info = self.upd_info
-        resume = bool(updater.pending_backups())  # 上次沒合併完：只重跑合併（程式已經是新版，更新按鈕本來按不了）
+        resume = bool(updater.pending_backups())  # 上次沒做完：只重跑 --resume（程式可能已經是新版，更新按鈕本來按不了）
         if self.upd_proc or not resume and (not info or not info.get("available") or info.get("error")
                                              or info.get("problem")):
             return
@@ -2122,11 +2107,11 @@ class Panel(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _skip_merge(self):
-        """放棄合併上次更新的本機資料（update.py --skip）：面板才能繼續用；備份資料夾留著"""
+        """放棄上次沒做完的更新（update.py --skip）：面板才能繼續用；備份資料夾留著"""
         if self.upd_proc or not updater.pending_backups():
             return
         from tkinter import messagebox
-        if not messagebox.askyesno("略過合併", "這次更新前本機新增的卡片、Boss、頭像不會加回來，"
+        if not messagebox.askyesno("略過", "上次更新沒做完的部分不做了（本機的卡片、Boss、頭像可能沒整理好），"
                                              "紀錄檔裡的編號也不會改。備份會留在 logs\\update_backup。\n\n確定略過？",
                                    parent=self.upd_win):
             return
@@ -2153,7 +2138,7 @@ class Panel(tk.Tk):
         self._append("[sys ] Windows 正在關機或登出，背景程式已停止")
 
     def _close(self):
-        if self.upd_proc:  # 更新到一半關掉，換了新版卻還沒把本機資料合併回去
+        if self.upd_proc:  # 更新到一半關掉：換了新版卻還沒整理好本機資料
             self._update_dialog()
             self.upd_msg.configure(text="更新中，等它跑完會自動重新開啟，請不要關掉面板。", fg=C["err"])
             return

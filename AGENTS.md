@@ -33,20 +33,22 @@
 |---|---|
 | `panel.py` | 控制面板（tkinter）：所有設定開關（`SECTIONS`）、開始/停止主迴圈、日誌 |
 | `auto_skill.py` | 主迴圈：截圖、畫面分類、戰鬥判定、選卡、轉盤、角色大招、讀「?」、換配裝、自動通關、紀錄 |
-| `cards.py` | 卡片資料庫 `cards/index.json` + `cards/cXXXX.png`：同卡判斷、合併重複卡 |
+| `localdata.py` | 本機資料和共用資料分兩層：共用的 `cards/`、`monsters/`、`characters/`、`skills/`（作者發佈，程式只讀）疊上本機的 `local/`（不進版本庫）；新編號 `c-` + 亂數；作者的合併表 `aliases.json`。見 [cards.md](docs/dev/cards.md#資料庫維護) |
+| `cards.py` | 卡片資料庫（`localdata.Store("cards")`）：同卡判斷、合併重複卡 |
 | `tree.py` | 技能樹（前置/衝突/跨系列/技能等級解鎖），資料抓自 catshino.org 存 `data/skill_tree.json`（放進版本庫，新環境直接能用；`python tree.py --update` 更新，沒有檔案時按開始也會自動下載）；`TreeState`；`match_card` 卡片 → 節點 |
 | `runstate.py` | 這一場的狀態（開場技能、已有系列、選過的節點）；寫 `logs/decisions.jsonl`、`logs/runs.jsonl`、`logs/characters.json` |
 | `brain.py` | 依局面選卡（線性特徵 × 權重 + 學到的偏好，可解釋）與 `train()` |
 | `sim.py` | 模擬戰鬥：開一場、照技能樹出 3 張卡、選了更新狀態；寫 `logs/sim.jsonl`、`logs/sim_session.json`、`logs/sim_model.json` |
 | `picker.py` + `picker.html` | 模擬選卡網頁伺服器與前端 |
-| `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像存 `monsters/mXXXX.png`、`characters/pXXXX.png`（放進版本庫共用；Boss 特性在 `monsters/index.json`）。不進版本庫的只有個人資料：`config.json`（含模擬選卡學到的偏好）、`logs/`（含模擬選卡的回答）、`shots/`、`skills/_unknown/` |
+| `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像在 `monsters/`、`characters/`（共用）＋ `local/` 同名資料夾（本機新看到的、Boss 特性）。不進版本庫的只有個人資料：`config.json`（含模擬選卡學到的偏好）、`logs/`（含模擬選卡的回答）、`shots/`、`local/` |
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `navigate.py` | 走到要打的關卡：主畫面分頁 → 大廳「任務」、選關視窗（分頁、第幾關、📍 最新一關） |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 頁面每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
-| `update.py` | 面板「更新」：備份 → 換成 GitHub 新版（git 或下載 zip）→ 把本機新增的卡片、Boss、頭像、技能圖示合併回去，撞號就換編號並改寫紀錄檔，見 [ui.md](docs/dev/ui.md#更新updatepy) |
+| `update.py` | 面板「更新」：比 `VERSION` 和 GitHub Release → 備份 `local/` 和紀錄 → 換成新版（git 或下載 zip）→ 套用作者的合併表；`--resume` 接著做沒做完的、第一次把舊版面搬進 `local/`（`update_legacy.py` 只接手舊版更新做到一半的），見 [ui.md](docs/dev/ui.md#更新updatepy) |
+| `release.py`、`collect.py` | 作者用：發佈新版（改 `VERSION`、tag、`gh release create`）；把問題回報 zip 裡別人的 `local/` 收進共用資料 |
 | `bugreport.py` | 問題回報：`logs/run.log`、`logs/recent_shots/`（主迴圈存的最近截圖）、打包 `logs/reports/*.zip`、GitHub issue 網址，見 [ui.md](docs/dev/ui.md#問題回報bugreportpy) |
-| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；技能樹沒有的卡（緊急屏障修復）用標題當檔名；`skills/_ult/` 放角色大招圖示，這個資料夾就是大招清單；`skills/_unknown/` 只放標題讀不出來、或系列不能確定的圖示；`skills/_bar/` 技能欄樣板 |
+| `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；技能樹沒有的卡（緊急屏障修復）用標題當檔名；`skills/_ult/` 放角色大招圖示，這個資料夾就是大招清單；`skills/_bar/` 技能欄樣板。主迴圈新存的圖示都寫 `local/skills/` 同樣的位置；標題讀不出來、或系列不能確定的放 `local/skills/_unknown/` |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |
 | `logs/picks.csv` | 每次選卡紀錄 |
 
@@ -56,7 +58,7 @@
 - **`config.json` 會被熱更新**：執行中的腳本看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能之前先備份、測完還原；測試模擬選卡會寫 `logs/sim*` 和 config 的 `brain_weights`/`brain_taste`，測完刪掉/還原。
 - **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有勾選的組合表達；使用者要求的才加新開關（例：進關方式由「打法」單選一個設定決定，取代以前兩個勾選，見 [screens.md](docs/dev/screens.md#進關方式打法)）。
 - **只能有一個主迴圈**：兩個會搶 ADB 截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈綁 127.0.0.1:8799 當鎖，第二個直接退出。背景任務停掉後確認 python 子程序真的結束了。
-- **改 `cards/`** 用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
+- **共用資料夾程式只讀**：存檔一律寫 `local/`（`localdata.Store`、`new_icon_path`），不然 git 使用者 `git pull` 會衝突、更新會蓋掉。改卡片用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
 - **路徑有中文**：`cv2.imread/imwrite` 讀不到，一律用 `imread`/`imwrite` 輔助函式（`np.fromfile` + `imdecode`）。主控台輸出前 `sys.stdout.reconfigure(encoding="utf-8")`。
 - **座標**以寬 1440 為基準（`BASE_W`），校正用 `--shot` 抓實機畫面量，見 [screens.md](docs/dev/screens.md#座標)。
 

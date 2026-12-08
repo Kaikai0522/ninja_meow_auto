@@ -19,6 +19,7 @@ from collections import Counter
 from pathlib import Path
 
 import brain as brainmod
+import localdata
 import loadouts
 import tree as treemod
 
@@ -27,9 +28,6 @@ LOGS = ROOT / "logs"
 SIM_LOG = LOGS / "sim.jsonl"          # 每一題一筆
 SESSION = LOGS / "sim_session.json"   # 目前這場（關掉網頁再開可以接著選）
 REPORT = LOGS / "sim_model.json"      # 上次學習的結果
-MONSTERS = ROOT / "monsters" / "index.json"
-CHARACTERS = ROOT / "characters" / "index.json"
-CARD_INDEX = ROOT / "cards" / "index.json"
 
 RUN_PICKS = 18      # 一場選幾次（實戰一場約 15~20 次）
 ROOT_W = 0.85       # 新技能卡的抽中權重
@@ -43,6 +41,19 @@ DECISIONS = LOGS / "decisions.jsonl"
 ICON_NAME = {v: k for k, v in treemod.ALIAS.items()}  # 網站系列名 → skills/*.png 檔名
 
 
+def _monsters():
+    """Boss（共用 + 本機兩層，localdata.Store）"""
+    return localdata.Store("monsters").load()
+
+
+def _characters():
+    return localdata.Store("characters").load()
+
+
+def _cards():
+    return localdata.Store("cards").load()
+
+
 def _read_json(path, default):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -53,14 +64,14 @@ def _read_json(path, default):
 def boss_pool():
     """讀過特性的妖魔"""
     return [{"id": k, "name": v.get("name") or k, "traits": v["traits"]}
-            for k, v in _read_json(MONSTERS, {}).items() if v.get("traits")]
+            for k, v in _monsters().items() if v.get("traits")]
 
 
 def card_images(tree):
     """技能樹節點 → 最常出現的那張實際卡片截圖 id（沒有就用文字卡）"""
     best = {}
     ov = treemod.overrides()
-    for cid, e in _read_json(CARD_INDEX, {}).items():
+    for cid, e in _cards().items():
         nid = treemod.card_node(tree, cid, e, ov)
         if nid and e.get("seen", 0) >= best.get(nid, ("", -1))[1]:
             best[nid] = (cid, e.get("seen", 0))
@@ -74,7 +85,7 @@ def is_ult(n):
 def ult_images():
     """角色大招系列（天照、封閉花園…）→ 最常出現的那張實際卡片截圖 id"""
     best = {}
-    for cid, e in _read_json(CARD_INDEX, {}).items():
+    for cid, e in _cards().items():
         f = e.get("family")
         if f in brainmod.ULT_FAMILIES and e.get("seen", 0) >= best.get(f, ("", -1))[1]:
             best[f] = (cid, e.get("seen", 0))
@@ -167,7 +178,7 @@ class Session:
         """角色（大廳主角頭像編號）給網頁顯示：頭像 + 名字（面板沒取名就用大招當稱呼）"""
         if not cid:
             return None
-        name = ((_read_json(CHARACTERS, {}).get(cid) or {}).get("name") or "").strip()
+        name = ((_characters().get(cid) or {}).get("name") or "").strip()
         return {"id": cid, "name": name, "ult": ult or ""}
 
     def _boss_note(self, cat):
@@ -241,7 +252,7 @@ class Session:
 
     def stage_info(self):
         """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式：Boss 特性 + 角色 char）"""
-        mons = {k: v for k, v in _read_json(MONSTERS, {}).items()}
+        mons = {k: v for k, v in _monsters().items()}
         out = []
         for b in self.run.get("bosses", []):
             tr = (mons.get(b["id"]) or {}).get("traits")
@@ -352,7 +363,7 @@ class Session:
     # ---------- 給畫面的資料 ----------
     def view(self, br=None):
         t, s = self.tree, self.state
-        mons = _read_json(MONSTERS, {})
+        mons = _monsters()
         bosses = []
         for b in self.run.get("bosses", []):
             tr = (mons.get(b["id"]) or {}).get("traits") or {}
@@ -474,7 +485,7 @@ def boss_tags(n, stage):
         return out
     cat = n.category
     el = treemod.ELEMENT.get(cat)
-    mons = _read_json(MONSTERS, {})
+    mons = _monsters()
     sts = {v for k, v in brainmod.STATUS_WORDS.items() if not n.root and k in n.desc}
     for m in stage.get("monsters") or []:
         tr = m["traits"]

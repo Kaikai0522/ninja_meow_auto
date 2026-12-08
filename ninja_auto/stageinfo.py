@@ -14,7 +14,6 @@
 座標以寬 1440 為基準（2026-12-03 Google Play 版 shots/shot_035432.png 大廳、shot_035241.png「?」畫面量的）。
 妖魔加成數字的「9」這個字型 Windows OCR 會漏讀（94000% 讀成 4000%），所以加成只存原文，不拿來算。
 """
-import json
 import re
 import threading
 import time
@@ -22,6 +21,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+import localdata
 
 ROOT = Path(__file__).resolve().parent
 BASE_W = 1440
@@ -49,6 +50,7 @@ MATCH_TH = 0.85  # 同一隻妖魔/角色的頭像相似度
 # 大廳被彈出視窗蓋暗時同一個角色 0.74。所以低於 CHAR_NEW_TH 才存新角色，中間的算最像的那個
 # （妖魔不能這樣：鬼將軍跟鬼將軍(上層)這種不同編號的就有 0.6~0.84）
 CHAR_NEW_TH = 0.6
+TRAIT_FIELDS = ("traits", "traits_raw", "traits_t", "traits_v", "traits_manual")  # Boss 特性存的欄位
 PORTRAIT_PAD = 40  # 主角頭像四周多留幾像素找位置
 # 妖魔詳細（點「?」畫面的頭像後跳出來的）：2026-12-04 Google Play 版 shots/mon_mon_044656.png 量的
 DETAIL_NAME = (630, 740, 300, 1140)
@@ -124,37 +126,51 @@ class Gallery:
     面板「Boss」頁會改這個檔（重新讀取 = 清掉 traits），所以每次讀寫前看檔案有沒有被別人改過（_sync）"""
 
     def __init__(self, folder, prefix):
-        self.dir, self.prefix = ROOT / folder, prefix
-        self.index = self.dir / "index.json"
+        # 共用的 folder/ 疊上本機的 local/folder/（localdata.Store）；dir 是共用的資料夾（只讀）
+        self.store = localdata.Store(folder)
+        self.dir, self.prefix = self.store.shared_dir, prefix
         self.data, self.vecs, self.imgs, self._mt = {}, {}, {}, None
         self._sync()
 
-    def _mtime(self):
-        try:
-            return self.index.stat().st_mtime_ns
-        except OSError:
-            return None
+    def image(self, key):
+        return self.store.image(key)
+
+    def only_shared(self):
+        """只留共用的（collect.py 跟共用資料比對用；不存檔）"""
+        shared = self.store.shared
+        self.data = {k: dict(v) for k, v in shared.items()}
+        self.vecs = {k: v for k, v in self.vecs.items() if k in shared}
+        self.imgs = {k: v for k, v in self.imgs.items() if k in shared}
+        return self
+
+    def find_file(self, png, pad=12):
+        """頭像圖檔（別台電腦存的，可能是不同截圖方式）是哪一隻：(編號, 分數, 算不算同一隻, 圖)。
+        四周補 pad 像素再用 match 找位置（見 match 的說明）"""
+        img = _imread(png)
+        best, s, _ = self.match(cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_REPLICATE), pad)
+        th = CHAR_NEW_TH if self.prefix == "p" else MATCH_TH
+        return best, s, best is not None and s >= th, img
+
+    def remember(self, key, entry, img):
+        """先記在記憶體裡（collect.py：同一批後面的也要能對到它）"""
+        self.data[key] = entry
+        self.vecs[key], self.imgs[key] = _vec(img), img
 
     def _sync(self):
-        mt = self._mtime()
+        mt = self.store.stamp()
         if mt == self._mt:
             return
-        try:
-            self.data = json.loads(self.index.read_text(encoding="utf-8")) if mt else {}
-        except (OSError, ValueError):
-            return
+        self.data = self.store.load()
         self._mt = mt
         for k in self.data:
-            if k not in self.vecs and (self.dir / f"{k}.png").exists():
-                img = _imread(self.dir / f"{k}.png")
+            if k not in self.vecs and self.image(k).exists():
+                img = _imread(self.image(k))
                 if img is not None:
                     self.vecs[k], self.imgs[k] = _vec(img), img
 
     def _save(self):
-        tmp = self.index.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.index)
-        self._mt = self._mtime()
+        self.store.save(self.data)
+        self._mt = self.store.stamp()
 
     def align(self, big, r, pad):
         """big = 頭像框中心附近多留 pad 像素的裁圖。在 ±pad 內找跟已知頭像最像的位置，回傳那個 2r×2r 的裁圖。
@@ -225,10 +241,8 @@ class Gallery:
                         e[k2] = e.get(k2, 0) + 1
                 new = False
             else:
-                n = max([int(k[1:]) for k in self.data] + [0]) + 1
-                best = f"{self.prefix}{n:04d}"
-                self.dir.mkdir(parents=True, exist_ok=True)
-                _imwrite(self.dir / f"{best}.png", img)
+                best = localdata.new_id(self.prefix, self.data)  # 亂數編號：別台電腦新增的不會撞號
+                _imwrite(self.store.local_path(best), img)
                 self.data[best] = {"name": "", "seen": 1, "first": now, "last": now,
                                    **{k2: int(bool(v2)) for k2, v2 in extra.items()}}
                 self.vecs[best], self.imgs[best] = v, img.copy()

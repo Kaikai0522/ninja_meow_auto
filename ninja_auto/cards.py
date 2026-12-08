@@ -6,7 +6,6 @@
   2. 同系列裡，比對卡片上的文字筆畫（標題+效果）和等級區域，允許幾個像素的位移
 文字用 Windows OCR 讀出來當作顯示用的標籤（OCR 可能漏字，但卡片本身的圖會完整保存）
 """
-import json
 import threading
 import time
 from pathlib import Path
@@ -14,8 +13,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import localdata
+
 ROOT = Path(__file__).resolve().parent
-CARD_DIR = ROOT / "cards"
+CARD_DIR = ROOT / "cards"           # 共用的卡片（版本庫，只讀）；本機新增的在 local/cards/（localdata.Store）
 INDEX = CARD_DIR / "index.json"
 
 W, H = 430, 986          # 比對用的卡片尺寸
@@ -32,6 +33,7 @@ NEW_TH = 0.01            # 等級區黃色比例 ≥ 這個 = New（New 卡 ≥0
 OCC_TH = 0.08           # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
 
 _lock = threading.Lock()
+_EMPTY_MASKS = (np.zeros((TITLE_Y[1] - TITLE_Y[0], W), np.uint8), np.zeros((DESC_Y[1] - DESC_Y[0], W), np.uint8), False)
 
 
 def _imread(p):
@@ -198,26 +200,48 @@ def _cached(fn):
 
 
 class CardDB:
+    """共用的 cards/ 疊上本機的 local/cards/（見 localdata.py）。data 是合起來的樣子，存檔只寫本機那份"""
+
     def __init__(self):
-        CARD_DIR.mkdir(exist_ok=True)
-        self.data = json.loads(INDEX.read_text(encoding="utf-8")) if INDEX.exists() else {}
+        self.store = localdata.Store("cards")
+        self.data = self.store.load()
         self._mask_cache = {}
-        self._mtime = INDEX.stat().st_mtime_ns if INDEX.exists() else None
+        self._mtime = self.store.stamp()
 
     def save(self):
         with _lock:
-            tmp = INDEX.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(INDEX)
-            self._mtime = INDEX.stat().st_mtime_ns
+            self.store.save(self.data)
+            self._mtime = self.store.stamp()
 
     def image_path(self, cid):
-        return CARD_DIR / f"{cid}.png"
+        p = self.store.image(cid)
+        # 圖片還不存在（要存新的）時先建好資料夾：舊版 update.py 的合併程式拿這個路徑直接複製圖片進來
+        if not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+        return p
 
     def _mask(self, cid):
         if cid not in self._mask_cache:
-            self._mask_cache[cid] = _masks(_imread(self.image_path(cid)))
+            p = self.store.image(cid)
+            img = _imread(p) if p.exists() else None
+            self._mask_cache[cid] = _masks(img) if img is not None else _EMPTY_MASKS
         return self._mask_cache[cid]
+
+    def only_shared(self):
+        """只留共用的卡（collect.py 跟共用資料比對用；不存檔）"""
+        self.data = {k: dict(v) for k, v in self.store.shared.items()}
+        return self
+
+    def find_file(self, png, entry):
+        """圖檔 png（別台電腦存的卡）在這個資料庫裡是哪一張：(id 或 None, masks)。entry 是那張卡的 {family, title, desc}"""
+        img = _imread(png)
+        masks = _masks(img)
+        return self.find(img, entry.get("family", ""), masks=masks, loose=True, read=lambda: entry), masks
+
+    def remember(self, cid, entry, masks):
+        """先記在記憶體裡（collect.py：同一批後面的卡也要能對到它）"""
+        self.data[cid] = entry
+        self._mask_cache[cid] = masks
 
     def same_card(self, card_or_text, masks, cid):
         """masks 和 cid 是不是同一張卡（card_or_text 可給圖或已讀好的 {title, desc}）"""
@@ -260,7 +284,8 @@ class CardDB:
             groups.setdefault(root(i), []).append(i)
         mapping = {}
         for g in groups.values():
-            keep = max(g, key=lambda i: (self.data[i].get("seen", 0), -int(i[1:])))
+            # 出現最多次的；一樣多就留共用的，再一樣留編號小的（舊流水號 c0005 比 c0012 早）
+            keep = min(g, key=lambda i: (-self.data[i].get("seen", 0), i not in self.store.shared, i))
             mapping.update({i: keep for i in g if i != keep})
         if mapping:
             self._apply(mapping)
@@ -285,26 +310,18 @@ class CardDB:
         for old, keep in mapping.items():
             e = self.data.pop(old)
             if keep:
-                k = self.data[keep]
-                k["seen"] = k.get("seen", 0) + e.get("seen", 0)
-                k["first"], k["last"] = min(k["first"], e["first"]), max(k["last"], e["last"])
-            for suffix in (".png", "_icon.png"):
-                f = CARD_DIR / f"{old}{suffix}"
-                if f.exists():
-                    f.unlink()
+                localdata.add_stats(self.data[keep], e)
+            self.store.remove_local_files(old)  # 共用的圖不動：本機記成「拿掉了」（localdata.REMOVED）
             self._mask_cache.pop(old, None)
         self.save()
         rewrite_refs(mapping)
 
     def reload_if_changed(self):
         """別的程式（選擇器手動合併/刪除）改了資料庫就重讀，免得下次存檔把它蓋回去"""
-        try:
-            m = INDEX.stat().st_mtime_ns
-        except FileNotFoundError:
-            return False
+        m = self.store.stamp()
         if m == self._mtime:
             return False
-        self.data = json.loads(INDEX.read_text(encoding="utf-8"))
+        self.data = self.store.load()
         self._mask_cache = {k: v for k, v in self._mask_cache.items() if k in self.data}
         self._mtime = m
         return True
@@ -326,16 +343,16 @@ class CardDB:
         if not cid:  # 存新卡前再用 OCR 文字寬鬆比一次（點擊前為了快沒做）
             cid = self.find(card, family, masks, loose=True, read=label)
         if cid:
-            self.data[cid]["seen"] += 1
+            self.data[cid]["seen"] = self.data[cid].get("seen", 0) + 1
             self.data[cid]["last"] = now
             self.save()
             return cid, False
         if occluded(card):
             return None, False
-        cid = f"c{max((int(i[1:]) for i in self.data), default=0) + 1:04d}"  # 不重用刪掉的 id
-        _imwrite(self.image_path(cid), card)
+        cid = localdata.new_id("c", self.data)  # 亂數編號：別台電腦新增的卡不會撞號
+        _imwrite(self.store.local_path(cid), card)
         if icon is not None:
-            _imwrite(CARD_DIR / f"{cid}_icon.png", icon)
+            _imwrite(self.store.local_path(cid, "_icon.png"), icon)
         self._mask_cache[cid] = masks
         self.data[cid] = {"family": family, **label(), "seen": 1, "first": now, "last": now}
         self.save()
@@ -356,7 +373,7 @@ class CardDB:
         """之前圖示未知（family 以 ? 開頭）的卡，圖示庫更新後重新判斷系列"""
         changed = False
         for cid, e in self.data.items():
-            ip = CARD_DIR / f"{cid}_icon.png"
+            ip = self.store.image(cid, "_icon.png")
             if e["family"].startswith("?") and ip.exists():
                 name, score = identify(_imread(ip), lib)
                 if score >= threshold:

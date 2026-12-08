@@ -26,6 +26,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import localdata
 import tree as treemod
 
 ROOT = Path(__file__).resolve().parent
@@ -33,7 +34,6 @@ LOGS = ROOT / "logs"
 DECISIONS = LOGS / "decisions.jsonl"
 RUNS = LOGS / "runs.jsonl"
 CHARS = LOGS / "characters.json"
-BAR_DIR = ROOT / "skills" / "_bar"
 
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
 BAR_GRAY = 0.3      # 變灰比例低於這個 = 亮著（有技能、不在冷卻）
@@ -237,8 +237,7 @@ class RunState:
         name, sim = slots[idx][0], slots[idx][1]
         if self.category(name) == cat and sim >= 0.75:
             return  # 已經認得很好
-        BAR_DIR.mkdir(parents=True, exist_ok=True)
-        if len(list(BAR_DIR.glob(f"{cat}_*.png"))) >= BAR_MAX_TPL:
+        if len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
             return
         if self.on_learn:
             self.on_learn(cat, icons[idx])
@@ -259,9 +258,8 @@ class RunState:
             if cat not in self.learn_start or self.lit_streak[i] < 3 or sim < START_LEARN_MIN or i >= len(icons):
                 continue
             self.learn_start.discard(cat)
-            if sim >= 0.75 or len(list(BAR_DIR.glob(f"{cat}_*.png"))) >= BAR_MAX_TPL:
+            if sim >= 0.75 or len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
                 continue  # 已經認得很好 / 樣板夠多了
-            BAR_DIR.mkdir(parents=True, exist_ok=True)
             if self.on_learn:
                 self.on_learn(cat, icons[i])
             print(f"[state] 技能欄第 {i + 1} 格是開場技能 {cat}（相似度 {sim:.2f}），存成技能欄樣板")

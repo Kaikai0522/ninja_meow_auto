@@ -155,19 +155,20 @@ def _git(*args):
 
 
 def version():
-    """有 git 就用 commit 短碼＋日期；用 Download ZIP 下載的沒有 .git，寫「下載版」＋程式檔最新的修改日期"""
+    """VERSION 檔的版本號（發佈時 release.py 改）；有 git 再加 commit 短碼＋日期"""
+    try:
+        ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        ver = ""
     try:
         v = _git("log", "-1", "--format=%h %cd", "--date=short")
         if v:
             dirty = _git("status", "--porcelain", "--untracked-files=no")
-            return v + ("（有改過的檔案）" if dirty else "")
+            return f"{ver} {v}".strip() + ("（有改過的檔案）" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         pass
-    try:  # 用面板「更新」裝過的下載版會記下 commit（update.py）
-        inst = json.loads((ROOT / "data" / "installed.json").read_text(encoding="utf-8"))
-        return f"下載版 {inst['commit'][:7]} {inst.get('date', '')}".strip()
-    except (OSError, ValueError, KeyError):
-        pass
+    if ver:
+        return f"{ver} 下載版"
     newest = max((p.stat().st_mtime for p in ROOT.glob("*.py")), default=0)
     return "下載版，程式檔最新修改 " + time.strftime("%Y-%m-%d", time.localtime(newest))
 
@@ -301,6 +302,15 @@ def make_report(desc=""):
         cfg = ROOT / "config.json"
         if cfg.exists():
             z.writestr("config.json", scrub(cfg.read_text(encoding="utf-8", errors="replace")))
+        # 本機記錄到的卡片、Boss、頭像、技能圖示（作者用 collect.py 收進共用資料）
+        local = ROOT / "local"
+        for p in sorted(local.rglob("*")) if local.exists() else []:
+            if p.is_file() and p.suffix in (".png", ".json") and p.name != "installed.json":  # 檔案清單很大、沒用
+                try:
+                    z.write(p, p.relative_to(ROOT).as_posix(), compress_type=zipfile.ZIP_STORED
+                            if p.suffix == ".png" else zipfile.ZIP_DEFLATED)
+                except OSError:
+                    pass
         for p in sorted(SHOTS.glob("*.jpg")) if SHOTS.exists() else []:
             try:
                 z.write(p, f"截圖/{p.name}", compress_type=zipfile.ZIP_STORED)  # JPEG 壓不小了

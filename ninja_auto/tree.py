@@ -24,10 +24,12 @@ import time
 import urllib.request
 from pathlib import Path
 
+import localdata
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 TREE_FILE = DATA / "skill_tree.json"
-OVERRIDES = DATA / "node_overrides.json"
+OVERRIDES = localdata.NODE_OVERRIDES  # 本機的手動修正（以前在 data/）
 SITE = "https://catshino.org"
 
 # 我們的系列名（skills/*.png 檔名）→ 網站的系列名
@@ -358,7 +360,7 @@ def card_node(tree, cid, entry, ov=None):
 # ---------- 指令 ----------
 def check():
     tree = load()
-    idx = json.loads((ROOT / "cards" / "index.json").read_text(encoding="utf-8"))
+    idx = localdata.Store("cards").load()
     ov = overrides()
     miss = 0
     for cid, e in sorted(idx.items()):

@@ -45,6 +45,7 @@ from pathlib import Path
 
 import numpy as np
 
+import localdata
 import tree as treemod
 
 ROOT = Path(__file__).resolve().parent
@@ -61,24 +62,21 @@ DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "star
              "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 0.3, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
 class _UltFamilies:
-    """角色大招卡的系列 = skills/_ult/ 裡的圖示檔名（天照.png、封閉花園_2.png → 天照、封閉花園），資料夾就是清單。
+    """角色大招卡的系列 = skills/_ult/（和本機的 local/skills/_ult/）裡的圖示檔名（天照.png、封閉花園_2.png → 天照、封閉花園），資料夾就是清單。
     主迴圈遇到沒見過的大招卡（cards.is_ult_card：卡面亮粉紫）會用標題當名稱把圖示存進去，不用手動加。
     資料夾改了（別的程序存了新的）就重讀，所以模擬選卡、主迴圈都看得到。
     另外的「角色大招」是模擬選卡不知道是哪個角色時的泛稱"""
-    DIR = ROOT / "skills" / "_ult"
+    SUB = "_ult"
     GENERIC = "角色大招"
 
     def __init__(self):
         self._mtime, self._names = None, {self.GENERIC}
 
     def _load(self):
-        try:
-            m = self.DIR.stat().st_mtime
-        except OSError:
-            return self._names
+        m = localdata.icons_mtime(self.SUB)
         if m != self._mtime:
             try:
-                self._names = {self.GENERIC} | {f.stem.split("_")[0] for f in self.DIR.glob("*.png")}
+                self._names = {self.GENERIC} | {f.stem.split("_")[0] for f in localdata.icon_files(self.SUB)}
                 self._mtime = m
             except OSError:
                 pass

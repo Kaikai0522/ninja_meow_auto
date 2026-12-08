@@ -13,7 +13,8 @@ config.json 的 "auto_pick": false → 不幫你點技能卡（你自己選）�
     skills/閃電雲.png  → 技能名稱就是檔名（可放多張: 閃電雲_2.png，底線後面會被忽略）
     圖示認不出來時先用卡片標題對技能樹找系列，找到就自動存成那個系列的參考圖；
     技能樹完全沒有這個標題的（緊急屏障修復）用標題當名稱存進 skills/，角色大招卡存進 skills/_ult/；
-    標題讀不出來、或是合成/跨系列/同名卡這種不能確定系列的，才存到 skills/_unknown/。
+    標題讀不出來、或是合成/跨系列/同名卡這種不能確定系列的，才存到 local/skills/_unknown/。
+    skills/ 是作者發佈的共用圖示（只讀）；主迴圈自己存的都寫在 local/skills/（見 localdata.py）。
 優先順序寫在 config.json 的 "priority"。
 """
 import argparse
@@ -30,10 +31,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import localdata
+
 ROOT = Path(__file__).resolve().parent
-SKILL_DIR = ROOT / "skills"
-UNKNOWN_DIR = SKILL_DIR / "_unknown"
-ULT_DIR = SKILL_DIR / "_ult"  # 角色大招的圖示；這個資料夾就是大招清單（brain.ULT_FAMILIES）
+# 技能圖示：共用的 skills/ 和本機的 local/skills/ 兩邊都讀，新存的寫本機（localdata.icon_files / new_icon_path）
+UNKNOWN_DIR = localdata.UNKNOWN_DIR
+ULT = "_ult"  # 角色大招的圖示放 skills/_ult/；這個資料夾就是大招清單（brain.ULT_FAMILIES）
 TPL_DIR = ROOT / "templates"
 SHOT_DIR = ROOT / "shots"
 
@@ -628,7 +631,7 @@ def similarity(a, b):
 
 def load_library():
     lib = []
-    for p in sorted(SKILL_DIR.glob("*.png")) + sorted(ULT_DIR.glob("*.png")):
+    for p in localdata.icon_files() + localdata.icon_files(ULT):
         name = p.stem.split("_")[0]
         img = imread(p)
         if img is not None:
@@ -647,7 +650,7 @@ def identify(icon, lib):
 
 
 def save_unknown(icon, card=None):
-    """存沒見過的圖示到 skills/_unknown/，整張卡片(含名稱說明)另存到 skills/_unknown/cards/ 方便你看是什麼技能"""
+    """存沒見過的圖示到 local/skills/_unknown/，整張卡片(含名稱說明)另存到 _unknown/cards/ 方便你看是什麼技能"""
     (UNKNOWN_DIR / "cards").mkdir(parents=True, exist_ok=True)
     n = norm_icon(icon)
     for p in UNKNOWN_DIR.glob("*.png"):  # 已經存過就不重複存
@@ -720,11 +723,7 @@ def family_by_title(c, det, tree=None):
         return None, None, None
     if not fam:
         return None, None, None
-    d = ULT_DIR if kind == "title" and is_ult_card(c["card"]) else SKILL_DIR
-    d.mkdir(exist_ok=True)
-    p, k = d / f"{fam}.png", 2
-    while p.exists():
-        p, k = d / f"{fam}_{k}.png", k + 1
+    p = localdata.new_icon_path(fam, ULT if kind == "title" and is_ult_card(c["card"]) else "")
     imwrite(p, c["icon"])
     ref = (fam, norm_icon(c["icon"]))
     det.lib.append(ref)
@@ -982,12 +981,12 @@ def bar_slots(s, lib, icons=None):
     return out
 
 
-BAR_DIR = SKILL_DIR / "_bar"
+BAR = "_bar"
 
 
 def load_bar_library():
-    """skills/_bar/系列_時間.png：技能欄上的圖示樣板（runstate 在選了「獲得X」後自己存的）"""
-    return [(p.stem.split("_")[0], norm_icon(img)) for p in sorted(BAR_DIR.glob("*.png"))
+    """skills/_bar/系列_時間.png：技能欄上的圖示樣板（runstate 在選了「獲得X」後自己存的，存在 local/skills/_bar/）"""
+    return [(p.stem.split("_")[0], norm_icon(img)) for p in localdata.icon_files(BAR)
             if (img := imread(p)) is not None]
 
 
@@ -1157,8 +1156,7 @@ def setup_state(cfg, det):
         rs = runstate.RunState(t, cfg, det.db)
 
         def learn(cat, icon):
-            BAR_DIR.mkdir(parents=True, exist_ok=True)
-            imwrite(BAR_DIR / f"{cat}_{int(time.time() * 1000)}.png", icon)
+            imwrite(localdata.new_icon_path(f"{cat}_{int(time.time() * 1000)}", BAR), icon)
             det.bar_lib.insert(0, (cat, norm_icon(icon)))
 
         rs.on_learn = learn
@@ -1736,7 +1734,7 @@ def run(cfg, adv_flag=False):
                         kind = {"tree": f"卡片標題是 {fam} 系列",
                                 "own": f"「{fam}」是合成/進化卡，圖示是它自己的，用節點名稱"}.get(
                             kind, f"技能樹沒有「{fam}」這張卡，用標題當名稱")
-                        if p.parent == ULT_DIR:
+                        if p.parent.name == ULT:
                             kind += "；卡面是角色大招卡，記成大招"
                         print(f"[new ] 圖示沒認出來（{c['score']:.2f}），{kind}，圖示存成參考圖 {p.relative_to(ROOT)}")
                         continue

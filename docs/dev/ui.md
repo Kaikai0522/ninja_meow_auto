@@ -48,32 +48,30 @@
 - **觸發**：「狀態」頁紀錄框標題列的「回報問題」；另外，程式出錯時會自動跳出同一個視窗，標題是「○○出錯了，要回報嗎？」。出錯指的是子程式輸出裡有 `Traceback`、主迴圈非正常結束（不是按停止），或面板自己出例外（`report_callback_exception`、`threading.excepthook`）。同一個來源只問一次，主迴圈每次按開始時重設。卡在同一個畫面很久不算出錯。
 - **視窗**：一個描述框（可以不寫）、公開提醒，以及「打包並開啟 GitHub」和「只打包」兩個按鈕。兩個按鈕都會在檔案總管裡選取打包好的 zip。前者還會開 GitHub 的新 issue 頁面，標題（描述第一行，沒寫就用「問題回報 日期」）、內文（描述、環境、拖 zip 的提示）和 `bug` 標籤都先填好。網址超過 7500 字就把描述截短。
 - **打包在背景執行緒**：環境資訊要跑 PowerShell 查顯示卡（約 3 秒、最多 20 秒），在 Tk 主執行緒做面板會卡住；打包中再按按鈕不會重複打包。
-- **zip**：`logs/reports/回報_時間.zip`，只留最近 10 個。內容有 `描述.txt`、`環境.txt`（版本：有 git 就寫 commit 和日期，沒有就寫「下載版」＋程式檔最新修改日；Windows、Python、遊戲在哪跑、截圖解析度、顯示卡和驅動版本、Google Play 遊戲用哪張卡、MPO 有沒有關，見 [device.md](device.md)）、`run.log`、`config.json`、`截圖/`。
+- **zip**：`logs/reports/回報_時間.zip`，只留最近 10 個。內容有 `描述.txt`、`環境.txt`（版本：`VERSION` 的版本號，有 git 再加 commit 和日期，沒有就寫「下載版」；Windows、Python、遊戲在哪跑、截圖解析度、顯示卡和驅動版本、Google Play 遊戲用哪張卡、MPO 有沒有關，見 [device.md](device.md)）、`run.log`、`config.json`、`截圖/`、`local/`（本機記錄的卡片、Boss、頭像、技能圖示：使用者決定 2026-12-09 用問題回報收別人的新卡，作者用 `collect.py` 收進共用資料，見 [cards.md](cards.md#資料庫維護)）。
 - 不自動上傳：上傳要放金鑰，不適合公開 repo。
 
 ### 更新（`update.py`）
 
-2026-12-09 使用者要求：別人照網路教學 `git pull` 會失敗或把自己記錄的卡片刪掉，所以做成面板按鈕。
+2026-12-09 使用者要求：別人照網路教學 `git pull` 會失敗或把自己記錄的卡片刪掉，所以做成面板按鈕。同一天改成本機資料和共用資料分開放（[update_redesign.md](update_redesign.md)），更新不再需要猜哪些是本機新增的、再合併回去。
 
-- **問題**：`cards/`、`monsters/`、`characters/`、`skills/` 放進版本庫共用，但主迴圈一直寫（`index.json` 的出現次數每場都變），編號又是流水號，兩台電腦各自新增會撞號（都叫 c0334 卻是不同張）。
-- **面板**：導覽列左下「檢查更新」。開面板時背景跑 `update.py --check`，有新版就變成「⬆ 有新版本」。點了開視窗：目前／最新版本、這次的 commit 標題、不能自動更新的原因（紅字）、「更新並重新開啟」。按下先停掉主迴圈和模擬選卡並等它們結束，背景跑 `update.py`，輸出顯示在視窗也寫進 run.log（`[更新]`）；結束代碼 0 = 換了新版 → 用新主控台開 `start.bat`（requirements 變了 `launch.py` 會補裝）再關掉面板；3 = 已經是最新；其他 = 失敗。
-- **兩種安裝方式**：
-  - 有 `.git` 而且 `git` 指令能用：`git fetch`，資料夾還原成 HEAD（`checkout` + `clean`，不加 `-x`，`skills/_unknown` 不動）再 `merge --ff-only`。資料夾以外的程式檔有改過、或有自己的 commit（作者的開發環境）就拒絕，請使用者自己用 git。git 指令一律加 `-c core.quotepath=off`，不然中文檔名會變成八進位跳脫字元、對不到上一版。
-  - 下載版：GitHub API 拿 main 的 commit，下載 codeload 的 zip 整個蓋過去；上一版有、新版刪掉、本機沒改過的檔案一起刪。版本記在 `data/installed.json`（commit、日期、每個檔案的 git blob hash，不進版本庫）。還沒有這個檔時用 API 的檔案清單比對（`_adopt` / `_fit`）：程式檔都一樣、資料夾的圖片內容也都一樣（`index.json`、`data/skill_tree.json` 只看在不在），就直接記成最新版，剛下載的人不會看到「有新版本」。**圖片要比內容**（2026-12-09 審查後改）：卡片、頭像是流水號，本機新增的 c0200 跟新版的 c0200 同檔名不同圖，只看在不在的話，只更新資料的新版會被誤判成已經裝好。不是最新版的話，按更新時（`run()`，`walk=True`）才往回找最近 `ADOPT_MAX`（20）版：程式檔一樣的那幾版裡取「圖片對得上 − 對不上」最多的（只看對不上最少的話，舊版檔案少一定贏），一樣多取舊的。都對不上（改過程式或太舊）才照舊全部當本機新增，寧可多加回去也不弄丟本機的。比對時容許 CRLF。
-  - **API 次數**：沒登入每小時 60 次。`--check`（每次開面板）不往回找，只跟最新版比一次；比過對不上就在 `installed.json` 記 `{"commit": null, "checked": 最新版, "walked": …}`，同一個最新版不再重比（以前每次開面板打 23 次，開兩次再按更新就 403）。之後每次檢查只打 1～2 次；往回找一次約 24 次，只在按更新時、每個最新版一次。被限制時顯示「GitHub 暫時限制查詢次數」。
-- **合併**（`Merger`）：先把資料夾和 `logs/*.json*`、`logs/*.csv`、`config.json` 備份到 `logs/update_backup/時間/`（留 2 份），換成新版後拿備份比。「本機新增」= 備份的檔案跟上一版（git HEAD 或 `installed.json`）、新版都不一樣。
-  - 卡片：沒改過、新版也有 → 同一張。其他的用 `CardDB.find`（同系列、loose）在新版找同一張卡；找不到又是上一版就有的 → 新版刪掉了（編號對到 None）；找不到的本機新卡 → 加進去，編號沒被占用就沿用，不然換新編號。
-  - Boss／角色頭像：用 `Gallery.match`（±12 像素找位置再比，兩邊可能是不同截圖方式存的）相似 ≥ `stageinfo.MATCH_TH`（角色用 `CHAR_NEW_TH`）就是同一隻；本機有 `traits_manual`（手動修改）或新版還沒讀到特性的，用本機的特性；名稱新版沒填就用本機的。
-  - 技能圖示（含 `_ult`、`_cards`、`_bar`）：同資料夾已有一樣內容的就跳過；檔名被占用就換成 `系列_N.png`。
-  - 出現次數、第一次／最後一次看到的時間保留本機的（幾筆對到同一個編號就加起來）。
-  - 換了編號的：`logs/` 的 `.json`、`.jsonl`、`.csv` 和 `config.json` 裡完全等於舊編號的字串（含 dict 的 key）一次換掉。兩個舊編號變成同一個 key 時合起來（次數加總、dict 逐項合併、時間留晚的）。一律拿備份裡的那份來改，重跑不會連鎖換兩次。`config.json` 只換備份裡有舊編號的欄位，其他欄位用現在的（下載新版那幾分鐘在面板改的設定不會被備份蓋掉）。
-  - Boss／角色頭像跟卡片一樣：上一版就有、本機沒改過、新版刪掉又對不到別隻的，不加回去（編號對到 None）。
-  - **本機刪掉的不加回來**（`Merger.local_removed`，2026-12-09 審查後補的）：模擬選卡網頁手動刪除／合併、主迴圈自動合併重複卡、自己刪檔，換成新版時上一版的檔案會被放回來。上一版有、備份裡沒有、新版也沒改過的卡片／頭像／技能圖示，合併完再拿掉；本機有卡對到它的留著（例：本機的 c0210 合併掉上一版的 c0050，這次 c0210 對回 c0050）。紀錄檔不動，跟更新前本機的樣子一樣（`CardDB.merge/delete` 只改 `picks.csv`）。新版改過的（作者重截圖）用新版的。
-- **中途失敗**（2026-12-09 審查後補的）：備份先複製到 `時間.tmp/`，寫好 `pending.json`（上一版的 hash）才改名，之後才動本機的檔案；合併完才刪 `pending.json`。有 `pending.json` 的備份不會被輪替刪掉。接著做的時機：`launch.py` 開面板前跑 `update.py --resume`，再按更新時 `run()` 也先 `resume()`。合併可以重跑：已經加回去的卡片、頭像、圖示會對到自己。沒合併完之前，面板的「開始」和「模擬選卡」不讓按（`_update_unfinished`），免得用還沒改好的編號寫紀錄。
-  - **合併一直失敗時的出路**（2026-12-09 審查後補的）：以前程式已經是新版、`--check` 說最新版，更新按鈕按不了；`launch.py` 又不看 `--resume` 的結束代碼，錯誤一閃就關，面板永遠擋著「開始」。現在：合併出錯時錯誤記進 `pending.json`（`error`、`trace`），`update.py` 失敗時把 traceback 印進 run.log；`launch.py` 失敗就停下來等 Enter 再開面板；導覽列按鈕變「⚠ 更新沒做完」，按「開始」也會跳出更新視窗，顯示錯誤、按鈕變「重試合併」（跑 `--resume`，成功就跟更新成功一樣重開）；出過錯才出現「略過」（確認後跑 `--skip`：`pending.json` 改名成 `skipped.json`，備份不會被輪替刪掉，可以自己找回來）。
-- **擋下的情況**：面板以外還有主迴圈（綁得到 8799 鎖就是沒有）或模擬選卡（8765 連得上）在跑，就拒絕更新；更新中按關閉面板會被擋下。`say()` 寫不出輸出（管線斷了）也繼續做完。下載版先下載完 zip 才備份、動檔案。`data/skill_tree.json`（`tree.py --update` 會改）不算改過程式，更新時用新版蓋掉。
+- **資料放哪**（`localdata.py`）：`cards/`、`monsters/`、`characters/`、`skills/` 是作者發佈的共用資料，程式只讀；本機記錄的全部寫 `local/`（不進版本庫），讀的時候兩層疊起來，見 [cards.md](cards.md#資料庫維護)。所以更新就是把程式和共用資料換掉，`local/`、`logs/`、`config.json` 不動，git 版直接 `git pull` 也不會衝突。
+- **版本**：使用者決定（2026-12-09）只看 **GitHub Release**，不看 main 的每個 commit。目前版本是 `ninja_auto/VERSION`（例 `2026.12.09`），比 Release 的 tag（`v2026.12.09`，數字逐段比大小）。檢查只打 1 次 API（`/releases`），更新內容 = 比目前新的各版 Release 說明。還沒有 Release 時顯示「還沒有發佈的版本」。作者發佈用 `python release.py`（改 VERSION、commit、tag、push、`gh release create`；`--dry-run` 只印出來）。
+- **面板**：導覽列左下「檢查更新」。開面板時背景跑 `update.py --check`，有新版就變成「⬆ 有新版本」。點了開視窗：目前／最新版本、更新內容、不能自動更新的原因（紅字）、「更新並重新開啟」。按下先停掉主迴圈和模擬選卡並等它們結束，背景跑 `update.py`，輸出顯示在視窗也寫進 run.log（`[更新]`）；結束代碼 0 = 換了新版 → 用新主控台開 `start.bat`（requirements 變了 `launch.py` 會補裝）再關掉面板；3 = 已經是最新；其他 = 失敗。
+- **流程**（`run()`）：先做完上次沒做完的（`resume()`）→ 檢查 → 備份 `local/`、`logs/*.json*`、`logs/*.csv`、`config.json` 到 `logs/update_backup/時間/`（留 2 份）→ 換成新版 → 用**新版的程式**跑 `update.py --resume`（記憶體裡的還是舊程式；子程序要明確給 `stdout`，`CREATE_NO_WINDOW` 不會自動繼承，面板會看不到輸出）。
+  - git 版：`git fetch` 那個 tag，`merge --ff-only`。有改過的檔案（`data/skill_tree.json` 除外，`tree.py --update` 會改）或 HEAD 不是那個 tag 的祖先（自己的 commit、作者的開發環境）就拒絕，請使用者自己用 git。git 指令一律加 `-c core.quotepath=off`。
+  - 下載版：下載 `codeload.github.com/…/zip/refs/tags/<tag>`（不算 API 次數）蓋過去；上一版有、新版刪掉、本機沒改過的檔案刪掉。上一版的清單在 `local/installed.json`（沒有的話用舊版更新寫的 `data/installed.json`）。**`VERSION` 最後才寫**：`--resume` 靠「VERSION 比 `update_pending.json` 的版本舊」判斷沒裝完，zip 裡 `VERSION` 排第一個，先寫的話裝到一半斷掉，重開會當成裝好了、之後按更新也說已經是最新（2026-12-09 測到）。
+- **`--resume`**（`launch.py` 每次開面板前跑、更新完也跑；都沒事做就馬上結束）：
+  1. 舊版更新做到一半的備份（`pending.json` 有 `base` 的）：用舊的合併程式 `update_legacy.py` 做完。這份程式只為了過渡，跟新版的 `CardDB`／`Gallery` 一起跑過（所以 `CardDB.data/image_path/find/save`、`Gallery.dir/data/match/_save` 這些名字要留著；`Store.image()` 回本機路徑時要先建好資料夾）。
+  2. 遷移（還沒有 `local/migrated.json`）：見下面。
+  3. `local/update_pending.json` 記著要換成的版本、VERSION 還比它舊 → 換新版做到一半，再換一次，再用新程式跑 `--resume`。
+  4. 套用作者的合併表（`localdata.apply_aliases`）、收進共用資料的本機項目改用共用的（`localdata.tidy`）。
+- **遷移**（`migrate()`，舊的版面 → `local/`，每台電腦只做一次）：共用資料夾裡跟版本庫不一樣的檔案（git：`ls-tree HEAD`；下載版：`installed.json` 的 hash；都沒有就全部當共用的）搬進 `local/`；`skills/_unknown` 搬到 `local/skills/_unknown`；`data/node_overrides.json` 搬到 `local/`；index.json 跟版本庫那份比，出現次數和不一樣的欄位搬進本機那份、本機刪掉的記 `_removed`；git 版再把共用資料夾 `checkout HEAD`。本機新增的流水號（`c0173`）換成亂數編號、改寫紀錄檔：不換的話兩個人的 `c0173` 被作者收進共用資料時會撞號。共用的 index.json 有出現次數的拿掉（作者的版本庫）。測過的三種狀況：作者的版本庫、舊版 `update.py`（git／下載版）換成新版後才跑、舊版更新做到一半。
+- **作者的合併表**：別人的卡收進共用資料（`collect.py`）時，已經有的寫進共用資料夾的 `aliases.json` {本機編號: 共用編號 或 null}。使用者更新後把本機的出現次數併過去、紀錄檔（`logs/` 的 json/jsonl/csv、`config.json`）的舊編號改掉，套用過的記在 `local/aliases_applied.json`。這張表是作者看過才寫的，不像以前用圖片相似度在每個人電腦上自動猜。
+- **中途失敗**：錯誤記進 `local/update_pending.json`（`error`、`trace`），`update.py` 失敗時把 traceback 印進 run.log；`launch.py` 失敗就停下來等 Enter 再開面板。有 `update_pending.json` 或舊版的 `pending.json` 時（`updater.pending_backups()`）：導覽列按鈕變「⚠ 更新沒做完」，「開始」和「模擬選卡」不讓按（`_update_unfinished`），按了跳出更新視窗，按鈕變「重試」（跑 `--resume`，成功就跟更新成功一樣重開）；出過錯才出現「略過」（`--skip`：舊版的 `pending.json` 改名 `skipped.json`、刪掉 `update_pending.json`；遷移失敗的就記成不遷移）。
+- **擋下的情況**：面板以外還有主迴圈（綁得到 8799 鎖就是沒有）或模擬選卡（8765 連得上）在跑，就拒絕更新；更新中按關閉面板會被擋下。`say()` 寫不出輸出（管線斷了）也繼續做完。下載版先下載完 zip 才備份、動檔案。
 - 重開面板用新主控台開 `start.bat`，是「不開主控台視窗」的例外：`launch.py` 補裝套件和 `--resume` 要讓使用者看到進度。
-- **測試**：別在這個資料夾按更新（會被「改過程式碼」擋下，但 `--check` 會 `git fetch`）。用暫存資料夾：`git clone --bare` 當遠端，clone 一份當作者、一份當使用者，兩邊各自新增撞號的卡片／Boss／頭像／圖示再跑 `update.py`；下載版用 `git archive` 做 zip，把 `update._get` 換成讀本機檔案。中途失敗用 monkeypatch 讓 `Merger.icons` 或寫紀錄檔時丟例外，再跑 `--resume`，結果要跟一次做完的一樣。要測的 `update.py` 還沒 commit 的話，先 commit 進假遠端再 clone 使用者那份（不然 clone 到的是舊版，或被「改過程式」擋下）。zip 用 `git -c core.autocrlf=false archive`（GitHub 的 zip 是 LF）。另外要測：本機撞號時下載版不能被判成最新版、`--check` 第二次只打 1 次 API、本機刪掉／合併的卡更新後不回來、備份的 `index.json` 弄壞讓合併一直失敗時面板能顯示錯誤、重試、略過。
+- **測試**：別在這個資料夾按更新。用暫存資料夾：`git clone --bare` 當遠端，clone 一份當作者（改完 commit、打 tag、push）、一份當使用者；`update.releases` 換成回傳假的 Release 清單，下載版的 `update._get` 換成讀 `git -c core.autocrlf=false archive` 做的 zip（GitHub 的 zip 是 LF）。舊版更新的過渡：使用者那份停在舊的 commit，先跑**舊的** `update.run()`（`busy` 換掉），再跑新的 `--resume`。要測：撞號的本機卡換了編號、紀錄檔跟著改；本機刪掉的共用卡還是不見；手動改的 Boss 特性留著；合併表套用後出現次數加總、重跑不再改；收進共用的本機卡改用共用的圖；下載版刪掉新版沒有的檔案；`update_pending.json` 裡的版本比 VERSION 新時會重裝；出錯能重試、略過；`git status` 共用資料夾保持乾淨。中途失敗用替換函式丟例外：下載版 `update.write_atomic` 寫到第 N 個檔案、git 版 `_git("merge")`、套用合併表時的 `localdata.rewrite_ids`；之後跑 `--resume` 或再按更新，結果要跟沒失敗一樣（出現次數不能加兩次）。使用者那份的 `core.autocrlf` 別在 clone 之後才改，不然整個資料夾都算改過。
 
 ## 模擬選卡網頁（`picker.py` + `picker.html` + `sim.py`）
 

@@ -9,8 +9,8 @@
 - 圖示認不出來時（低於門檻），先用 RapidOCR 讀卡片標題、對技能樹找系列（`Tree.family_by_title`，用 `match_card` 的全域門檻）。找到就把圖示存成 `skills/系列_N.png` 並加進執行中的圖示庫（`auto_skill.family_by_title`）。2026-12-05 起：電腦版截的月光線圖示相似度只有 0.598（門檻 0.6），被存成未知、拆出 6 張重複卡。
   - 卡面圖示不是所屬系列圖示的不用標題認，免得把別的圖存成這個系列的參考圖：合成／進化卡（`tree.is_big`：雙颶風、風暴奇點、陽電磁砲）、跨系列卡（`cross` 不空：秘遁術增幅-丙、雷遁術增幅有自己的圖示）、好幾個系列都有的同名卡（衝擊強化：火球和沙暴都有）。「獲得X」直接看 X 是不是系列。資料庫 170 張驗證過沒有認錯。
   - **卡面暗紫的合成/進化卡**（`cards.is_evolve_card`：下半部 H 135~160、S ≥ 90、V < 150）圖示是卡片自己的：對得到節點就用**節點名稱**當系列名，存成 `skills/節點名.png`（跟陽電磁砲、雙颱風一樣，`match_card` 用這個名字在全部節點找回節點）。使用者 2026-12-08 提議用卡片背景顏色分：「火焰苦無」技能樹只寫 +[點燃]效果，`is_big`、`cross` 都看不出來，卡面圖示是火焰苦無，同一畫面其他苦無卡還是原本的圖，曾被存成 `苦無_2.png`（已改名 `火焰苦無.png`）。資料庫 170 張暗紫的 5 張（三角冰矛、陽電磁砲、月光苦無、雙颶風、火焰苦無）全是合成卡；反過來不成立：風暴奇點、光線亂射是藍灰卡，前者用自己的圖示、後者用太陽光線的，分不出來，照舊不認。
-  - 標題在技能樹**完全對不到節點**（`match_card("", 標題)` 是 None，例如屏障被打壞才出現的「緊急屏障修復」、角色大招卡「天照」）：標題去掉括號空白當系列名（`auto_skill.title_family`），圖示存成 `skills/標題.png`（大招卡存 `skills/_ult/標題.png`），不用人處理。使用者 2026-12-08：不該要使用者去改 `_unknown` 的檔名。
-  - 對得到節點但 `family_by_title` 故意不認的（藍灰的合成卡、跨系列卡、同名卡），或標題讀不出像樣的中文的，才存 `skills/_unknown/unknown_<ms>.png`（整張卡在 `_unknown/cards/`）。下次啟動 `refresh_families` 會用更新後的圖示庫改掉資料庫裡 `?unknown_…` 的系列，`merge_duplicates` 再併掉重複卡。模擬選卡「卡片」頁的合併只比**同系列**的卡（`CardDB.similar`），處理不了 `?unknown` 系列。
+  - 標題在技能樹**完全對不到節點**（`match_card("", 標題)` 是 None，例如屏障被打壞才出現的「緊急屏障修復」、角色大招卡「天照」）：標題去掉括號空白當系列名（`auto_skill.title_family`），圖示存成 `local/skills/標題.png`（大招卡存 `local/skills/_ult/標題.png`），不用人處理。使用者 2026-12-08：不該要使用者去改 `_unknown` 的檔名。
+  - 對得到節點但 `family_by_title` 故意不認的（藍灰的合成卡、跨系列卡、同名卡），或標題讀不出像樣的中文的，才存 `local/skills/_unknown/unknown_<ms>.png`（整張卡在 `_unknown/cards/`）。下次啟動 `refresh_families` 會用更新後的圖示庫改掉資料庫裡 `?unknown_…` 的系列，`merge_duplicates` 再併掉重複卡。模擬選卡「卡片」頁的合併只比**同系列**的卡（`CardDB.similar`），處理不了 `?unknown` 系列。
 - 系列名與卡名照遊戲內名稱（2026-12-02 正名）。舊紀錄可能用舊名：電磁雲 → 閃電雲、分裂光線 → 太陽光線、連鎖光線 → 月光線、吸力強化 → 颶風、擲彈兵 → 沙暴。
 - 角色大招卡的卡面是角色頭像（天照、封閉花園），圖示放在 `skills/_ult/`，**這個資料夾就是大招清單**：`brain.ULT_FAMILIES` = 裡面的檔名（底線後面忽略）+ 模擬選卡用的泛稱「角色大招」，資料夾改了各程序自己重讀。使用者 2026-12-08 要求分開放、拿掉另外記的清單。**不用手動加**（使用者 2026-12-08）：新角色的大招卡圖示認不出來 → 技能樹對不到標題 → `cards.is_ult_card` 看卡面是大招卡 → 標題當名稱存成 `skills/_ult/標題.png`（`auto_skill.family_by_title`）。
   - `is_ult_card`：卡片縮成 430×986，下半部（y 750~950）中位數 HSV 在 H 120~155、S ≥ 60、V ≥ 150。大招卡下半部是亮粉紫（H 132~133、V 222），一般卡暗藍灰（H 109~114、V 49~57），合成卡偏紫但暗（H 143、V 66）。資料庫 168 張只有天照、封閉花園兩張判成大招。
@@ -28,10 +28,12 @@
 
 ## 資料庫維護
 
-- `cards/index.json` + `cards/cXXXX.png`。新卡 id 用最大 id + 1，不重用刪掉的。
+- **兩層**（2026-12-09，`localdata.Store`）：共用的 `cards/index.json` + `cards/<id>.png`（作者發佈，程式只讀，沒有出現次數）疊上本機的 `local/cards/index.json` + `local/cards/<id>.png`。本機那份：本機新增的卡整筆；共用的卡只放不一樣的欄位（`seen`/`first`/`last` 一定在這、`refresh_families` 改的系列）；本機合併／刪掉的共用卡記 `{"_removed": true}`（共用的圖不動）。`CardDB.data` 是合起來的樣子，`save()` 只寫本機那份；圖片本機有就用本機的。`monsters/`、`characters/`（`stageinfo.Gallery`）和技能圖示（`localdata.icon_files`：`skills/` + `local/skills/`，新存的寫本機）也一樣。
+- **編號**：新的用前綴 + 8 位十六進位亂數（`c-3f9a01bc`、`m-…`、`p-…`），兩台電腦不會撞號；舊的流水號（`c0001`）照用。`localdata.is_id` 認兩種寫法（模擬選卡網頁的圖片網址用它擋路徑）。
+- **收別人的卡**（作者，`python collect.py 回報.zip … [--apply]`、`--mine` = 自己的 `local/`）：用 `CardDB.find`／`Gallery.match` 跟共用的比，新的照原編號加進共用資料夾（使用者更新後本機那份被 `localdata.tidy` 換成共用的，紀錄檔不用改），已經有的寫進共用資料夾的 `aliases.json`（使用者更新後 `localdata.apply_aliases` 改紀錄檔、併出現次數）。不加 `--apply` 只列出來。
 - 主迴圈啟動時跑 `CardDB.merge_duplicates()`（保留出現最多次的那張）。合併/刪除都走 `CardDB._apply` → `rewrite_refs`，同步改 `picks.csv` 的舊 id。手動合併/刪除在模擬選卡網頁的「卡片」頁。
-- 例外：面板「更新」（`update.py`）是把備份和新版兩個資料庫合併，`_apply` 只能處理同一個資料庫裡的 id，所以它直接加卡片、自己改寫紀錄檔（範圍比 `rewrite_refs` 大：`logs/` 全部的 json/jsonl/csv 和 `config.json`），見 [ui.md](ui.md#更新updatepy)。
-- 主迴圈查卡前 `reload_if_changed()` 看 `index.json` mtime 重讀，所以執行中也能改。直接手改 `index.json` 時，查卡到存檔之間改的會被蓋掉，最好先停掉 `auto_skill.py`。
+- 例外：作者的合併表（`localdata.apply_aliases`）和第一次遷移（`update.migrate`）自己改寫紀錄檔（範圍比 `rewrite_refs` 大：`logs/` 全部的 json/jsonl/csv 和 `config.json`，`localdata.rewrite_ids`），見 [ui.md](ui.md#更新updatepy)。
+- 主迴圈查卡前 `reload_if_changed()` 看兩個 `index.json` 的 mtime 重讀，所以執行中也能改。直接手改 `index.json` 時，查卡到存檔之間改的會被蓋掉，最好先停掉 `auto_skill.py`。
 - 被大塊亮白色蓋住的卡（`occluded`：最大亮色區塊 ≥ `OCC_TH` 0.08；雷電音量面板 0.11、正常卡 ≤ 0.042）認不出來時不存新卡。
 
 ## 先點再存
@@ -46,4 +48,4 @@
 - 其他比標題：同系列優先，也比去掉「增幅/傷害」的寫法（遊戲「增幅太陽光傷害」= 網站「太陽光增幅」）；「颱」當「颶」。對不到再比**同系列**的效果文字（跨系列比效果會對錯，例如反彈火球 → 靈魂矢）。
 - 系列別名 `冰霜監獄` → `冰雪監獄`。
 - 對不到的當「技能樹沒有」，只看學到的系列偏好：角色招式（天照、封閉花園，另有 `ult` 特徵）、緊急屏障修復、網站沒收的殘留的火種/反彈火球/貫穿火球。
-- 手動修正寫 `data/node_overrides.json`；`python tree.py --check` 看卡片對應。
+- 手動修正寫 `local/node_overrides.json`（以前在 `data/`，遷移時搬過去）；`python tree.py --check` 看卡片對應。

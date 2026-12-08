@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import brain as brainmod
 import cards
+import localdata
 import sim
 import tree as treemod
 
@@ -217,20 +218,21 @@ class Handler(BaseHTTPRequestHandler):
         got = None
         if path.startswith("/card/"):
             cid = path[len("/card/"):].removesuffix(".png")
-            if cid.startswith("c") and cid[1:].isdigit():
-                got = _file(cards.CARD_DIR / f"{cid}.png", "image/png")
+            if localdata.is_id(cid, "c"):
+                got = _file(localdata.Store("cards").image(cid), "image/png")
         elif path.startswith("/skill/"):
             name = path[len("/skill/"):].removesuffix(".png")
             if "/" not in name and "\\" not in name and ".." not in name:
-                got = _file(ROOT / "skills" / f"{name}.png", "image/png")
+                p = localdata.icon_path(name)
+                got = _file(p, "image/png") if p else None
         elif path.startswith("/monster/"):
             mid = path[len("/monster/"):].removesuffix(".png")
-            if mid.startswith("m") and mid[1:].isdigit():
-                got = _file(ROOT / "monsters" / f"{mid}.png", "image/png")
+            if localdata.is_id(mid, "m"):
+                got = _file(localdata.Store("monsters").image(mid), "image/png")
         elif path.startswith("/char/"):
             pid = path[len("/char/"):].removesuffix(".png")
-            if pid.startswith("p") and pid[1:].isdigit():
-                got = _file(ROOT / "characters" / f"{pid}.png", "image/png")
+            if localdata.is_id(pid, "p"):
+                got = _file(localdata.Store("characters").image(pid), "image/png")
         if got:
             return self._send(200, *got)
         return self._send(404, b"", "text/plain")

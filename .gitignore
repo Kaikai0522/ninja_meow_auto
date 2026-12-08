@@ -11,6 +11,8 @@ ninja_auto/config.json.tmp
 ninja_auto/logs/
 ninja_auto/shots/
 ninja_auto/skills/_unknown/
+# 本機記錄的卡片、Boss、頭像、技能圖示、出現次數（localdata.py）；更新不會動
+ninja_auto/local/
 ninja_auto/data/*.tmp
 # 下載版（沒有 .git）目前是哪一版，更新功能（update.py）寫的
 ninja_auto/data/installed.json
