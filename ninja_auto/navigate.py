@@ -33,6 +33,13 @@ SEL_NUM = (1380, 1460, 570, 870)     # 「第 151 關門」
 SEL_MINUS, SEL_PLUS = (506, 1416), (934, 1416)
 SEL_SLIDER = (194, 1256, 1580)       # 拉桿左端 x、右端 x、y（點下去就跳到那附近）
 SEL_PIN, SEL_OK, SEL_CLOSE = (248, 1812), (720, 1812), (1304, 592)
+# 認不出來的畫面（通行證、禮包推銷、郵箱…）怎麼離開：有叉叉先按叉叉（視窗疊在頁面上，後面的返回鍵按不到），
+# 再來是左下角的返回鍵。樣板是灰階，量自 Google Play 版實機（2026-12-09）：
+# 叉叉在禮包視窗 1.00、「?」視窗 0.94，其他 159 張截圖 ≤ 0.77（ⓘ 圖示）；
+# 返回鍵在通行證頁 0.99、大廳／「?」0.97（認得的畫面，不會用到），被「獲得獎勵」蓋住變暗 0.79、其他 ≤ 0.6
+CLOSE_AREA = (0, 1400, 700, 1440)    # (y0, y1, x0, x1) 找叉叉的範圍：右上半邊（視窗大小不一，叉叉不一定在最角落）
+BACK_AREA = (-360, None, 0, 420)     # 找返回鍵的範圍：左下角（y 從畫面底部算）
+CLOSE_TH = BACK_TH = 0.85
 
 
 def _imread(p):
@@ -77,6 +84,8 @@ class Navigator:
     def __init__(self):
         self.nav_tpl = _imread(TPL / "nav_label.png")
         self.task_tpl = _imread(TPL / "home_task.png")
+        self.close_tpl = _imread(TPL / "close_btn.png")
+        self.back_tpl = _imread(TPL / "back_btn.png")
 
     # ---------- 認畫面 ----------
     def nav_score(self, s):
@@ -130,6 +139,34 @@ class Navigator:
             return "點「任務」進任務大廳"
         dev.tap(NAV_LOBBY[0] * k, (s.shape[0] + NAV_LOBBY[1]) * k)
         return "點下方「大廳」分頁"
+
+    def exit_button(self, s):
+        """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面"""
+        gray = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
+        for name, tpl, (y0, y1, x0, x1), th in (("叉叉", self.close_tpl, CLOSE_AREA, CLOSE_TH),
+                                                ("返回鍵", self.back_tpl, BACK_AREA, BACK_TH)):
+            if tpl is None:
+                continue
+            y0 = y0 if y0 >= 0 else gray.shape[0] + y0
+            img = gray[y0:y1, x0:x1]
+            if img.shape[0] < tpl.shape[0] or img.shape[1] < tpl.shape[1]:
+                continue
+            r = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+            _, v, _, (lx, ly) = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
+            if v >= th:
+                return name, (x0 + lx + tpl.shape[1] // 2, y0 + ly + tpl.shape[0] // 2), float(v)
+        return None
+
+    def leave(self, dev, raw):
+        """raw = 原始截圖。有叉叉按叉叉、有返回鍵按返回鍵，回傳做了什麼（都沒有回 None）"""
+        s = scaled(raw)
+        hit = self.exit_button(s)
+        if not hit:
+            return None
+        name, (x, y), v = hit
+        k = raw.shape[1] / BASE_W
+        dev.tap(x * k, y * k)
+        return f"按{name}（{v:.2f}）"
 
     def goto(self, dev, tab=None, stage=None, log=print):
         """在任務大廳切到 tab 分頁的第 stage 關；stage = "latest" 是最新一關（📍）。

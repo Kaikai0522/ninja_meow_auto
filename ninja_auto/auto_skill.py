@@ -61,6 +61,10 @@ LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）
 LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
+MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
+LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
+LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
+LEAVE_MAX = 5                 # 連續按幾次還認不出畫面就不按了（交給「找不到關卡」通知）
 LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
 
@@ -1212,6 +1216,8 @@ def run(cfg, adv_flag=False):
     played_stage, next_tries = None, 0
     lost_t, lost_warned = 0.0, False  # 從什麼時候開始一直認不出畫面、通知過了沒
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
+    main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
+    leave_t, leave_n = 0.0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
     retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
@@ -1268,7 +1274,11 @@ def run(cfg, adv_flag=False):
         # 按了開始就要自己動）。「不自動進關」不動，使用者可能在看別的分頁
         # 主畫面也算認得的畫面：「不自動進關」停在主畫面不能發「找不到關卡」通知（使用者可能本來就在看別的分頁）
         on_main = not kind and not battle and nav is not None and nav.is_main(navigate.scaled(screen))
-        if on_main and mode != "manual" and time.time() - home_t > 2.5:
+        # 主畫面剛出現先等 MAIN_SETTLE 秒：2026-12-09 打完回主畫面的第一張就點「任務」，結果開成通行證頁卡住
+        main_t = (main_t or time.time()) if on_main else 0.0
+        if battle:
+            battle_t = time.time()
+        if on_main and mode != "manual" and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5:
             home_t = time.time()
             try:
                 act = nav.to_lobby(adb, screen)
@@ -1281,13 +1291,26 @@ def run(cfg, adv_flag=False):
         if kind or battle or on_main:
             if lost_warned:
                 print(f"[stat] 找到了（{res.get('battle_info') or '戰鬥畫面'}），繼續自動操作")
-            lost_t, lost_warned, known_t = 0.0, False, time.time()
+            lost_t, lost_warned, known_t, leave_n = 0.0, False, time.time(), 0
         elif not lost_t:
             lost_t = time.time()
         elif not lost_warned and time.time() - lost_t > LOST_WARN and time.time() - adb.tapped_at > LOST_AFTER_TAP \
                 and (not known_t or time.time() - known_t > LOST_RECENT):
             lost_warned = True
             notify("忍者喵喵：找不到關卡", "請在遊戲裡開到要打的關卡（大廳的關卡大門），程式會自動接著做")
+        # 停在認不出來的畫面（通行證、禮包推銷、郵箱…）：有叉叉按叉叉、有返回鍵按返回鍵，回主畫面再走去大廳
+        # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；按了 LEAVE_MAX 次還出不去就交給上面的通知。
+        # 跟通知分開判斷：畫面上沒有叉叉/返回鍵時通知照樣會發（按過的話 tapped_at 會讓通知晚 LOST_AFTER_TAP 秒）
+        if (lost_t and mode != "manual" and nav is not None and time.time() - lost_t >= LEAVE_AFTER
+                and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP and leave_n < LEAVE_MAX):
+            try:
+                act = nav.leave(adb, screen)
+            except Exception as e:
+                act = None
+                print(f"[warn] 按返回／叉叉失敗：{e}")
+            if act:
+                leave_t, leave_n = time.time(), leave_n + 1
+                print(f"[nav ] 認不出來的畫面：{act}")
         shots.add(screen, kind or ("battle" if battle else None))  # 問題回報用的最近截圖（背景存檔）
         if kind != last_kind:
             seen, handled = 0, False
