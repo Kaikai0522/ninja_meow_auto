@@ -92,8 +92,20 @@ def ult_images():
     return {k: v[0] for k, v in best.items()}
 
 
+_ULT_LO = [None, {}]  # [(紀錄檔 mtime, 大小, 大招清單), 結果]
+
+
 def ult_by_loadout():
-    """配裝名稱 → 用它打的場次出現過的角色大招（大招跟角色綁定，角色跟配裝一起換）"""
+    """配裝名稱 → 用它打的場次出現過的角色大招（大招跟角色綁定，角色跟配裝一起換）。
+    紀錄檔幾千行、每次畫面都要用，照 mtime/大小/大招清單快取（主迴圈寫了新的一筆才重讀）"""
+    ults = frozenset(brainmod.ULT_FAMILIES)
+    try:
+        st = DECISIONS.stat()
+        key = (st.st_mtime_ns, st.st_size, ults)
+    except OSError:
+        return {}
+    if _ULT_LO[0] == key:
+        return dict(_ULT_LO[1])
     seen = {}
     try:
         for line in DECISIONS.read_text(encoding="utf-8").splitlines():
@@ -103,11 +115,12 @@ def ult_by_loadout():
                 continue
             lo = loadouts.norm(((d.get("state") or {}).get("stage") or {}).get("loadout"))
             for o in d.get("options") or []:
-                if lo and o.get("family") in brainmod.ULT_FAMILIES:
+                if lo and o.get("family") in ults:
                     seen.setdefault(lo, Counter())[o["family"]] += 1
     except OSError:
-        pass
-    return {k: v.most_common(1)[0][0] for k, v in seen.items()}
+        return {}
+    _ULT_LO[:] = [key, {k: v.most_common(1)[0][0] for k, v in seen.items()}]
+    return dict(_ULT_LO[1])
 
 
 def icon_of(cat):

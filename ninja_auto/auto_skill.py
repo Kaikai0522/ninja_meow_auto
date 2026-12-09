@@ -638,6 +638,12 @@ def family_by_title(c, det, tree=None):
         return None, None, None
     p = localdata.new_icon_path(fam, ULT if kind == "title" and is_ult_card(c["card"]) else "")
     imwrite(p, c["icon"])
+    if p.parent.name == ULT:  # 大招清單最多每秒看一次資料夾，剛存的要馬上算進去
+        try:
+            import brain
+            brain.ULT_FAMILIES.reset()
+        except Exception:
+            pass
     ref = (fam, norm_icon(c["icon"]))
     det.lib.append(ref)
     det.bar_lib.append(ref)
@@ -1729,6 +1735,8 @@ def run(cfg, adv_flag=False):
 
             if not auto_pick:  # 你自己選：只把卡存進資料庫（模擬選卡的卡面截圖用），不點
                 record()
+                if rs is not None:
+                    rs.mark_unknown_pick()  # 不知道你選了哪張：出卡不能拿來修正開場技能
                 labels = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
                 print(f"[card] {labels}（自動選技能卡關著，你自己選）")
                 handled = True
@@ -1765,6 +1773,8 @@ def run(cfg, adv_flag=False):
                     print(f"[warn] 同一組卡點了 {max_tries} 次都沒選到，點擊可能沒作用，先停手 {info}")
                     notify("忍者喵喵：點擊沒作用",
                            "同一組技能卡點了好幾次都沒選到。請手動點一下遊戲視窗或自己選這張卡，之後會自動接手")
+                    if rs is not None:
+                        rs.mark_unknown_pick()  # 可能是你手動選的別張
                 time.sleep(0.5)
                 continue
             t_tap = time.time()

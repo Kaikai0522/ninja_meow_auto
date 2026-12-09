@@ -11,7 +11,8 @@
   3. 出卡：出現 X 的升級卡 = 已經有 X
 選了「獲得X」之後，原本空著、之後亮起來的那一格一定是 X → 存成技能欄樣板 skills/_bar/X_*.png，
 之後技能欄辨識會更準（欄上的圖示跟選卡畫面的大圖示長得不完全一樣，進化後也會換圖示）。
-開場技能的那幾格也一樣（知道開場技能後，前幾格第一名是開場技能之一就存）。
+開場技能的那幾格也一樣（知道開場技能後，前幾格第一名是開場技能之一就存；被認成別的系列、
+只剩一個開場技能沒對到的那格也存成它，見 _learn_start）。
 
 紀錄：
   logs/decisions.jsonl  每次選卡一筆（選之前的狀態、三個選項、選了哪個、誰選的），只是紀錄（學選法改用模擬選卡 sim.py）
@@ -44,6 +45,7 @@ LIT_GRAY, LIT_BRIGHT = 0.2, 0.75
 LEARN_WAIT = 30     # 選了「獲得X」後幾秒內要看到新的一格亮起來
 BAR_MAX_TPL = 4     # 每個系列最多存幾張技能欄樣板
 START_LEARN_MIN = 0.4  # 開場技能那格第一名至少這樣才存成樣板（太低可能是畫面被蓋住）
+START_DUP_GAP = 0.08   # 兩格第一名是同一個開場技能、都沒投票確定時，分數至少差這麼多才分得出哪格是它
 START_FRAMES = 20   # 定開場技能前至少看幾張技能欄（第一次選卡前；選卡時還沒認出就選完再看這麼多張）
 
 
@@ -78,7 +80,10 @@ class RunState:
         self.slot_lit = [False] * 5  # 這格看過亮著
         self.picks = []
         self.pending_learn = None    # (系列, 第幾格, 期限)
-        self.learn_start = None      # 還沒存技能欄樣板的開場技能（知道開場技能後才建）
+        self.start_learned = set()   # 這場已經處理過技能欄樣板的開場技能（每個系列一場一次）
+        self.offer_proof = []        # 出過升級卡（資料庫認得的卡）的系列，照看到的順序：這場一定有
+        self.start_extra = []        # 出卡證明是開場、但原本的開場還有沒證實的（不知道哪個錯）：先另外放，不寫紀錄、不對配裝
+        self.unknown_pick = False    # 這場有不知道選了什麼的卡（你自己選）：出卡分不出是開場的還是選到的
         self.lit_streak = [0] * 5
         self.bar_frames = 0
         self.pick_frame = 0          # 第一次選卡時已經看了幾張技能欄
@@ -87,6 +92,7 @@ class RunState:
         self.next_stage = {}
         self.char = (self.stage or {}).get("char")  # 主角頭像編號
         self.known_start = self._char_start(self.char)
+        self.loadout_start = self._loadout_start()
         who = f"，角色 {self.char}" + (f"（以前開場：{'+'.join(self.known_start)}）" if self.known_start else "")             if self.char else ""
         print(f"[run ] 新的一場{who}{'（程式啟動時已在戰鬥中，開場技能可能不準）' if self.partial else ''}")
 
@@ -105,6 +111,19 @@ class RunState:
         if not starts:
             return None
         return max(starts.items(), key=lambda kv: kv[1])[0].split("+")
+
+    def _loadout_start(self):
+        """這場帶的配裝在面板「配裝」頁填的技能（config.json 的 loadout_skills）；不知道是第幾組或沒填回傳 None"""
+        lo = (self.stage or {}).get("loadout")
+        if not lo:
+            return None
+        try:
+            import loadouts
+            slot = loadouts.slot_of(lo)
+        except Exception:
+            return None
+        sk = (self.cfg.get("loadout_skills") or {}).get(str(slot)) if slot else None
+        return [treemod.ALIAS.get(c, c) for c in sk] if sk else None
 
     def end(self, kind, stars=None):
         """看到結算/失敗/大廳：先記著，等真的離開（下一場或大廳）再寫檔，結算星星要等動畫"""
@@ -187,6 +206,8 @@ class RunState:
                     print(f"[state] 技能欄第 {i + 1} 格：{cat}")
         if self.start is None:
             self._resolve_start()
+        elif self.start_from not in ("bar", "offer"):
+            self._fix_start()  # 還有沒證實的開場技能：技能欄看清楚了就可能確定舊的是錯的
         self._learn(slots, icons)
         self._learn_start(slots, icons)
 
@@ -223,6 +244,84 @@ class RunState:
         for c in self.start:
             self.state.add_family(c)
         print(f"[run ] 開場技能（角色）：{'+'.join(self.start)}")
+        self._fix_start()
+
+    def _got(self):
+        """這場選卡拿到的新系列"""
+        return {self.tree.nodes[p["node"]].category for p in self.picks if p.get("root") and p.get("node")}
+
+    def proved_start(self):
+        """出卡證明一定是開場技能的系列：出過它的升級卡（或要它的跨系列卡），而且不是這場選到的"""
+        if self.partial:  # 程式啟動時已在戰鬥中：之前選了什麼不知道，出卡分不出是開場的還是選到的
+            return []
+        # 你自己選了卡（unknown_pick）之後 on_offer 就不再收新的證據；之前收到的是那之前看到的，照樣算
+        got = self._got()
+        return [c for c in self.offer_proof if c not in got]
+
+    def mark_unknown_pick(self):
+        """出卡後沒經過 on_pick（自動選技能卡關著、你自己選）：這場選到哪些新系列不知道了"""
+        if self.active and not self.unknown_pick:
+            self.unknown_pick = True
+            print("[run ] 這場有你自己選的卡，之後出的卡不再拿來修正開場技能")
+
+    def _open_slots(self):
+        """開場技能確定有幾格，不確定回傳 None。兩種情況才確定：
+          1. 技能欄 5 格全亮過（技能最多 5 種，2026-12-10 使用者）：5 − 這場選到的新系列
+          2. 這場選到的新系列每個都已經在技能欄認出來（投票確定），而且亮過的格子連續：
+             新系列排在開場後面，它們都亮了，前面開場的格子就一定都亮過 → 亮過的格數 − 選到的新系列
+        沒選過新系列時開場某格可能一直在冷卻沒亮過，分不出來，不算確定"""
+        if self.bar_frames < START_FRAMES or self.unknown_pick or self.partial:
+            return None
+        got = self._got()
+        if all(self.slot_lit):
+            n = len(self.slot_lit) - len(got)
+            return n if n > 0 else None
+        lit = next((j for j, v in enumerate(self.slot_lit) if not v), len(self.slot_lit))
+        if not got or any(self.slot_lit[lit:]):
+            return None
+        voted = {v.most_common(1)[0][0] for v in self.slot_votes[:lit] if v and v.most_common(1)[0][1] >= BAR_VOTES}
+        if not got <= voted:
+            return None
+        n = lit - len(got)
+        return n if n > 0 else None
+
+    def _fix_start(self):
+        """出卡證明有某個開場技能、但目前的開場技能沒有它 → 修正（2026-12-10 使用者要求）。
+        原本沒證實的（角色以前的）先不拿掉：分不出是哪個錯了，證明的先放 start_extra（選卡打分算它是開場，
+        但不寫進紀錄、不拿去對配裝）。確定開場有幾格（_open_slots）、技能欄確定的 + 出卡證明的已經佔滿，
+        剩下沒證實的就一定不是這場的 → 換掉。全部都證實了才記成 start_from="offer"（寫進角色以前的開場）"""
+        if self.start is None:
+            return
+        proved = self.proved_start()
+        bar = set(self.bar_families()) - self._got()
+        confirmed = self.start_from in ("bar", "offer")
+        cur = self.start + [c for c in self.start_extra if c not in self.start]
+        sure = [c for c in cur if (confirmed and c in self.start) or c in bar or c in proved]
+        sure += [c for c in proved if c not in sure]
+        unsure = [c for c in self.start if c not in sure]
+        n = self._open_slots() if unsure else None
+        old = list(self.start)
+        if not unsure or (n and len(sure) >= n):  # 全部證實 / 確定沒證實的不是
+            new = [c for c in cur if c in sure] + [c for c in sure if c not in cur]
+            if new == self.start and not self.start_extra:
+                self.start_from = "offer"
+                return
+            for c in unsure:
+                if c in self.state.families and c not in proved:
+                    self.state.families.remove(c)
+            for c in new:
+                self.state.add_family(c)
+            self.start, self.start_extra, self.start_from = new, [], "offer"
+            what = f"；{'、'.join(unsure)} 確定不是（開場只有 {n} 格）" if unsure else ""
+            print(f"[run ] 出卡/技能欄證實，修正開場技能：{'+'.join(old)} → {'+'.join(new)}{what}")
+            return
+        extra = [c for c in proved if c not in self.start]
+        if not extra or extra == self.start_extra:
+            return
+        for c in extra:
+            self.state.add_family(c)
+        self.start_extra = extra
+        print(f"[run ] 出了升級卡，{'、'.join(extra)} 也是開場技能；{'、'.join(unsure)} 還沒證實，先不拿掉")
 
     def _learn(self, slots, icons):
         if not self.pending_learn or icons is None:
@@ -243,26 +342,93 @@ class RunState:
             self.on_learn(cat, icons[idx])
         print(f"[state] 技能欄第 {idx + 1} 格是剛選的 {cat}（原本認成 {name} {sim:.2f}），存成技能欄樣板")
 
+    def expected_start(self):
+        """(開場技能, 從哪知道的)，存技能欄樣板用：這場配裝在面板填的 > 這個角色以前的 > 技能欄認出來的。
+        技能欄只認出一部分（另一格分數不到 BAR_SIM）時也用前兩個，存了樣板之後技能欄才認得出來；
+        技能欄很確定認出了前兩個沒有的系列，就照技能欄（填的或以前的可能不是這場的）"""
+        bar = self.start if self.start_from in ("bar", "offer") else None
+        proved = self.proved_start()
+        if self.start is None:  # 開場還沒定案：技能欄投票確定的格子也算（扣掉這場選到的新系列）
+            fams = self.bar_families()
+            n = len(fams) - sum(1 for p in self.picks if p.get("root"))
+            bar = fams[:n] if n > 0 else None
+        for cand, src in ((self.loadout_start, "配裝填的"), (self.known_start, "角色以前的")):
+            if cand and (not bar or set(bar) <= set(cand)) and set(proved) <= set(cand):
+                return list(cand), src
+        st = list(bar or self.start or [])
+        extra = [c for c in self.start_extra + proved if c not in st]
+        extra = list(dict.fromkeys(extra))
+        src = "技能欄" if bar else "角色以前的" if st else ""
+        if extra:  # 填的/以前的跟出卡對不上：至少有出卡證明的那幾個
+            st += extra
+            src = f"{src}＋出卡" if src else "出卡"
+        return (st, src) if st else (None, "")
+
     def _learn_start(self, slots, icons):
-        """開場技能的那幾格（技能欄最前面 len(start) 格）也存成技能欄樣板：選卡畫面的大圖示跟欄上的
+        """開場技能的那幾格（技能欄最前面 len(開場) 格）也存成技能欄樣板：選卡畫面的大圖示跟欄上的
         不像（閃電雲在欄上只有 0.45~0.58），沒有欄樣板的話開場技能永遠過不了 BAR_SIM，每場都只能用以前的補。
-        某格第一名剛好是開場技能之一、而且分數不夠好，就存那格；每個系列一場存一張"""
-        if not self.start or icons is None:
+        每個系列一場存一張，兩種情況會存：
+          1. 某格第一名剛好是開場技能之一、而且分數不夠好（0.4~0.75）
+          2. 某格被認成同場另一個開場技能（或認不出來）而且分數不高（< BAR_SIM），其他開場的格子都對到開場技能、
+             只剩一個開場技能沒對到 → 這格就是它（2026-12-10 使用者要求；閃電網在欄上可能被認成長得像的閃電雲）"""
+        if self.start is None and self.bar_frames < START_FRAMES:
+            return  # 開場技能還沒定案：先多看幾張、等技能欄投票，別只憑一張畫面的第一名就存
+        exp, src = self.expected_start()
+        if not exp or icons is None:
             return
-        if self.learn_start is None:
-            self.learn_start = set(self.start)
-        if not self.learn_start:
-            return
-        for i, (name, sim, _gray, _bright) in enumerate(slots[:len(self.start)]):
-            cat = self.category(name)
-            if cat not in self.learn_start or self.lit_streak[i] < 3 or sim < START_LEARN_MIN or i >= len(icons):
+        k = min(len(exp), len(slots), len(icons))
+        cats = [self.category(s[0]) for s in slots[:k]]
+        voted = [v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
+                 for v in self.slot_votes[:k]]
+        got = {self.tree.nodes[p["node"]].category for p in self.picks if p.get("root") and p.get("node")}
+        lit = next((j for j, v in enumerate(self.slot_lit) if not v), len(self.slot_lit))
+        # 每格對到的開場技能：技能欄投票確定的，或第一名是開場技能之一、分數不太低的
+        labels = [voted[j] or (cats[j] if cats[j] in exp and slots[j][1] >= START_LEARN_MIN else None)
+                  for j in range(k)]
+        for i, (name, sim, _gray, _bright) in enumerate(slots[:k]):
+            if self.lit_streak[i] < 3:
                 continue
-            self.learn_start.discard(cat)
-            if sim >= 0.75 or len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
-                continue  # 已經認得很好 / 樣板夠多了
+            cat = cats[i]
+            # 第一名是開場技能，但另一格才是它（例：閃電網那格被認成同場的閃電雲）→ 當成認錯。
+            # 投票確定的格子一律是正主；都沒投票就比同樣認成它的格子，分數差不到 START_DUP_GAP 就先不存
+            dup = False
+            if cat in exp and voted[i] != cat:
+                if any(j != i and voted[j] == cat for j in range(k)):
+                    dup = True
+                else:
+                    rival = max((slots[j][1] for j in range(k) if j != i and cats[j] == cat), default=None)
+                    if rival is not None and rival >= sim + START_DUP_GAP:
+                        dup = True
+                    elif rival is not None and rival > sim - START_DUP_GAP:
+                        continue  # 分不出哪格才是它，等分數差距夠大
+            if cat in exp and not dup:
+                if cat in self.start_learned or sim < START_LEARN_MIN:
+                    continue
+                self.start_learned.add(cat)
+                if sim >= 0.75:
+                    continue  # 已經認得很好
+                why = f"相似度 {sim:.2f}"
+            else:
+                if sim >= BAR_SIM or cat in got or voted[i] in got or i >= lit - len(got):
+                    continue  # 很像別的系列（開場技能可能記錯）/ 是這場選到的技能 / 不在開場那幾格
+                if (cat is not None and cat not in exp) or (voted[i] and voted[i] not in exp):
+                    continue  # 第一名/投票是開場以外的系列：可能是預期的開場記錯（換了飾品、面板沒改），不存
+                others = [labels[j] for j in range(k) if j != i]
+                if not all(c in exp for c in others):
+                    continue  # 其他開場的格子還沒全部對到開場技能，分不出這格是哪個
+                left = set(exp) - set(others)
+                if len(left) != 1:
+                    continue
+                cat = left.pop()
+                if cat in self.start_learned:
+                    continue
+                self.start_learned.add(cat)
+                why = f"認成 {name or '?'} {sim:.2f}，開場技能（{src}）只剩它沒對到"
+            if len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
+                continue  # 樣板夠多了
             if self.on_learn:
                 self.on_learn(cat, icons[i])
-            print(f"[state] 技能欄第 {i + 1} 格是開場技能 {cat}（相似度 {sim:.2f}），存成技能欄樣板")
+            print(f"[state] 技能欄第 {i + 1} 格是開場技能 {cat}（{why}），存成技能欄樣板")
 
     # ---------- 選卡 ----------
     def node_of(self, card):
@@ -272,16 +438,21 @@ class RunState:
         return None
 
     def on_offer(self, cards):
-        """出卡：升級卡 → 那個系列已經有了"""
+        """出卡：升級卡 → 那個系列已經有了（跨系列的卡 → 要求的系列也有了）。
+        資料庫認得的卡（有 id）才當證據，拿來修正開場技能（_fix_start）；第一次出現的卡是讀字對節點的，可能對錯"""
         if not self.active:
             return
         for c in cards:
             nid = c.get("node")
             if nid and not self.tree.nodes[nid].root:
-                cat = self.tree.nodes[nid].category
-                if cat not in self.state.families:
-                    self.state.add_family(cat)
-                    print(f"[state] 出了 {cat} 的升級卡 → 已有 {cat}")
+                n = self.tree.nodes[nid]
+                for cat in [n.category] + [x for x in n.cross if x in self.tree.categories]:
+                    if cat not in self.state.families:
+                        self.state.add_family(cat)
+                        print(f"[state] 出了 {n.name}（{n.category}）→ 已有 {cat}")
+                    if c.get("id") and not self.unknown_pick and cat not in self.offer_proof:
+                        self.offer_proof.append(cat)
+        self._fix_start()
 
     def own_sub(self):
         """(角色自帶的技能, 其中的副技能)（面板「配裝」頁標的）：看這場帶第幾組配裝；
@@ -291,11 +462,13 @@ class RunState:
         lo = (self.stage or {}).get("loadout")
         slot = loadouts.slot_of(lo) if lo else None
         r = brain.own_sub(self.cfg, slot=slot) if slot else (None, [])
-        return r if r[0] is not None else brain.own_sub(self.cfg, start=self.start_guess())
+        return r if r[0] is not None else brain.own_sub(self.cfg, start=self.start or self.known_start)
 
     def start_guess(self):
-        """選卡打分用的開場技能：還在等技能欄認出來時，先用這個角色以前的"""
-        return self.start or self.known_start
+        """選卡打分用的開場技能：還在等技能欄認出來時，先用這個角色以前的；含出卡證明、還沒確定換掉誰的 start_extra"""
+        if self.start:
+            return self.start + [c for c in self.start_extra if c not in self.start]
+        return self.known_start
 
     def own(self):
         return self.own_sub()[0]

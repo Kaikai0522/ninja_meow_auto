@@ -69,10 +69,16 @@ class _UltFamilies:
     SUB = "_ult"
     GENERIC = "角色大招"
 
+    CHECK_EVERY = 1.0  # 秒；資料夾 mtime 最多這麼久看一次（每次都 stat 的話一次畫面上萬次，模擬選卡會卡）
+
     def __init__(self):
-        self._mtime, self._names = None, {self.GENERIC}
+        self._mtime, self._names, self._checked = None, {self.GENERIC}, 0.0
 
     def _load(self):
+        now = time.monotonic()
+        if now - self._checked < self.CHECK_EVERY:
+            return self._names
+        self._checked = now
         m = localdata.icons_mtime(self.SUB)
         if m != self._mtime:
             try:
@@ -81,6 +87,10 @@ class _UltFamilies:
             except OSError:
                 pass
         return self._names
+
+    def reset(self):
+        """這個程序剛存了新的大招圖示：下次查就重看資料夾，不等 CHECK_EVERY"""
+        self._checked = 0.0
 
     def __contains__(self, name):
         return name in self._load()
