@@ -735,7 +735,11 @@ def orange_button(s):
     hsv = cv2.cvtColor(s[y0:], cv2.COLOR_BGR2HSV)
     m = ((hsv[..., 0] >= 10) & (hsv[..., 0] <= 28) & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 200)).astype(np.uint8)
     n, _, st, cen = cv2.connectedComponentsWithStats(m)
-    big = [i for i in range(1, n) if st[i, 4] >= 30000 and st[i, 2] >= 300 and st[i, 3] >= 90]
+    # 按鈕是實心圓角矩形，填滿外框 ≥ 0.78（大廳 0.78–0.80、結算 0.87–0.91）；
+    # 橘紅色地圖的地面也會連成一大塊但形狀不規則（0.42–0.47，2026-12-09 第 207 關被當成按鈕，
+    # 整場判成不在戰鬥），主畫面「任務」按鈕被 80% 線切到只剩 0.57–0.60
+    big = [i for i in range(1, n) if st[i, 4] >= 30000 and st[i, 2] >= 300 and st[i, 3] >= 90
+           and st[i, 4] >= 0.68 * st[i, 2] * st[i, 3]]
     if not big:
         return None
     i = max(big, key=lambda j: st[j, 4])
