@@ -499,8 +499,6 @@ class Window:
 
 def make_device(cfg):
     """Google Play 遊戲電腦版視窗（雷電模擬器 + ADB 的版本 2026-12-09 刪掉了）"""
-    if cfg.get("device") == "adb":  # 舊設定還是雷電：說清楚，不然只會一直看到「找不到視窗」
-        print("[warn] 雷電模擬器已經不支援了，請改用 Google Play 遊戲電腦版開遊戲")
     print("[init] 截圖/點擊方式：Google Play 遊戲視窗（背景截圖 + 背景點擊）")
     return Window(cfg.get("win_title") or "忍者喵喵")
 
@@ -1190,9 +1188,8 @@ def run(cfg, adv_flag=False):
             print(f"[warn] {e}")
             time.sleep(1)
             continue
-        if min_t:
-            if min_warned:
-                print("[stat] 遊戲視窗還原了，繼續自動操作")
+        if min_t:  # 最小化時印過 [warn]：還原了就印一行 [stat]，面板狀態列才不會一直停在最小化
+            print("[stat] 遊戲視窗還原了，繼續自動操作")
             min_t, min_warned = 0.0, False
         try:
             res = det.analyze(screen)

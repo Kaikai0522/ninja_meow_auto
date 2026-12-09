@@ -130,85 +130,101 @@ def ult_by_loadout():
     return dict(_ULT_LO[1])
 
 
-_REAL_Q = [None, {}]  # [(紀錄檔 mtime, 大小, 大招清單), 結果]
+def _by_mtime(cache, path, build, extra=()):
+    """紀錄檔沒變（mtime、大小一樣）就用上次的結果；cache = [key, 結果]，檔案不在時 build 自己處理"""
+    try:
+        st = path.stat()
+        key = (st.st_mtime_ns, st.st_size, *extra)
+    except OSError:
+        key = None
+    if key is None or cache[0] != key:
+        cache[:] = [key, build()]
+    return cache[1]
+
+
+_REAL_Q = [None, {}]  # [(紀錄檔 mtime, 大小, 大招清單, 技能樹), 結果]
+_OUTCOMES = [None, {}]
+_ANSWERED = [None, set()]
 
 
 def real_questions(tree):
     """實戰紀錄 decisions.jsonl 照場次分組 → {場次: [題目, ...]}（照時間）。一題 = 實戰當下的局面 state、
-    出的卡 offer（節點；角色大招寫成 ult:名稱）、每張卡的截圖 id、實戰選了第幾張、誰選的。
+    出的卡 offer（節點；角色大招寫成 ult:名稱）、每張卡的截圖 id、實戰選了第幾張、誰選的、時間。
     跳過：技能樹對不到又不是角色大招的卡（緊急屏障修復、網站沒收的火球卡，模擬選卡畫不出來也學不到東西）、
     同一組卡重點留下的重複紀錄。紀錄檔幾千行，照 mtime/大小快取"""
     ults = frozenset(brainmod.ULT_FAMILIES)
-    try:
-        st = DECISIONS.stat()
-        key = (st.st_mtime_ns, st.st_size, ults, id(tree))
-    except OSError:
-        return {}
-    if _REAL_Q[0] == key:
-        return _REAL_Q[1]
-    out, prev = {}, None
-    try:
-        lines = DECISIONS.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return {}
-    for line in lines:
+
+    def build():
+        out, prev = {}, None
         try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        run, opts, state = d.get("run"), d.get("options") or [], d.get("state") or {}
-        if not run or len(opts) < 2 or not isinstance(d.get("chosen"), int) or not 0 <= d["chosen"] < len(opts):
-            continue
-        k = (run, tuple(o.get("id") for o in opts))
-        if k == prev:
-            continue
-        prev = k
-        offer = []
-        for o in opts:
-            nid, fam = o.get("node"), o.get("family")
-            if nid in tree.nodes:
-                offer.append(nid)
-            elif fam in ults:
-                offer.append(ULT + fam)
+            lines = DECISIONS.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return {}
+        for line in lines:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            run, opts, state = d.get("run"), d.get("options") or [], d.get("state") or {}
+            if not run or len(opts) < 2 or not isinstance(d.get("chosen"), int) or not 0 <= d["chosen"] < len(opts):
+                continue
+            k = (run, tuple(o.get("id") for o in opts))
+            if k == prev:
+                continue
+            prev = k
+            offer = []
+            for o in opts:
+                nid, fam = o.get("node"), o.get("family")
+                if nid in tree.nodes:
+                    offer.append(nid)
+                elif fam in ults:
+                    offer.append(ULT + fam)
+                else:
+                    break
             else:
-                break
-        else:
-            out.setdefault(run, []).append({
-                "qid": f"{REAL}{run}-{state.get('picks', 0)}-{d.get('time', '')}", "state": state, "offer": offer,
-                "ids": [o.get("id") for o in opts], "chosen": d["chosen"], "by": d.get("by")})
-    _REAL_Q[:] = [key, out]
-    return out
+                out.setdefault(run, []).append({
+                    "qid": f"{REAL}{run}-{state.get('picks', 0)}-{d.get('time', '')}", "time": d.get("time", ""),
+                    "state": state, "offer": offer,
+                    "ids": [o.get("id") for o in opts], "chosen": d["chosen"], "by": d.get("by")})
+        return out
+
+    return _by_mtime(_REAL_Q, DECISIONS, build, (ults, id(tree)))
 
 
 def run_outcomes():
     """實戰場次 → 結果文字（「3 星通關」「輸了」）；runs.jsonl 是打完才寫的，還在打的場次沒有"""
-    out = {}
-    try:
-        for line in RUNS.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            if r.get("outcome") == "fail":
-                out[r.get("run")] = "輸了"
-            elif r.get("outcome") == "result":
-                out[r.get("run")] = f"{r['stars']} 星通關" if r.get("stars") else "通關"
-    except OSError:
-        pass
-    return out
+    def build():
+        out = {}
+        try:
+            for line in RUNS.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("outcome") == "fail":
+                    out[r.get("run")] = "輸了"
+                elif r.get("outcome") == "result":
+                    out[r.get("run")] = f"{r['stars']} 星通關" if r.get("stars") else "通關"
+        except OSError:
+            pass
+        return out
+
+    return _by_mtime(_OUTCOMES, RUNS, build)
 
 
 def answered_real():
     """已經回答過的實戰題目 qid"""
-    return {r.get("qid") for r in brainmod.load_answers(SIM_LOG) if str(r.get("qid", "")).startswith(REAL)}
+    return _by_mtime(_ANSWERED, SIM_LOG, lambda: {r.get("qid") for r in brainmod.load_answers(SIM_LOG)
+                                                   if str(r.get("qid", "")).startswith(REAL)})
 
 
-def real_left(tree, done=None):
-    """還有沒答完題目的實戰場次 [(場次, 題目)]：打完的在前（還在打的那場最後才出），各自照時間新到舊"""
+def real_left(tree, done=None, oc=None):
+    """還有沒答完題目的實戰場次 [(場次, 題目)]：打完的在前（還在打的那場最後才出），各自照時間新到舊。
+    排序用紀錄的時間（有年份），不用場次編號（月日時分秒，跨年會排錯）"""
     done = answered_real() if done is None else done
-    oc = run_outcomes()
+    oc = run_outcomes() if oc is None else oc
     left = [(r, qs) for r, qs in real_questions(tree).items() if any(q["qid"] not in done for q in qs)]
-    return sorted(left, key=lambda kv: (kv[0] in oc, kv[1][0].get("qid", "")), reverse=True)
+    return sorted(left, key=lambda kv: (kv[0] in oc, kv[1][0].get("time", "")), reverse=True)
 
 
 def icon_of(cat):
@@ -238,6 +254,8 @@ class Session:
             self.state = brainmod.state_from_snapshot(self.tree, d["state"], self.levels())
             self.offer = [n for n in d["offer"] if n in self.tree.nodes or is_ult(n)]
             self.history = d.get("history", [])
+            if self.run.get("real"):
+                return self._refresh_real()
             return bool(self.offer) or self.run.get("done") or self.run.get("choosing")
         except (KeyError, TypeError):
             return False
@@ -306,8 +324,9 @@ class Session:
 
     @staticmethod
     def _run_no():
+        """第幾場模擬：sim.jsonl 每場第一題算一場（實戰題目不算）"""
         return 1 + sum(1 for line in (SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else [])
-                       if '"pick": 0,' in line)
+                       if '"pick": 0,' in line and '"by": "real"' not in line)
 
     def new_run(self, slot=None):
         """用第 slot 組配裝的技能開場；slot 是 None（一組都沒設定）就隨機 2~3 個技能"""
@@ -359,16 +378,15 @@ class Session:
 
     def real_summary(self):
         """選配裝畫面顯示：還有幾場實戰沒答、其中輸的幾場、共幾題"""
-        done = answered_real()
-        left = real_left(self.tree, done)
-        oc = run_outcomes()
+        done, oc = answered_real(), run_outcomes()
+        left = real_left(self.tree, done, oc)
         return {"runs": len(left), "lost": sum(1 for r, _ in left if oc.get(r) == "輸了"),
                 "qs": sum(1 for _, qs in left for q in qs if q["qid"] not in done)}
 
     def new_real(self):
         """開一場實戰題目：還有沒答的題目、最近打完的那場，從第一題沒答的開始"""
-        done = answered_real()
-        left = real_left(self.tree, done)
+        done, oc = answered_real(), run_outcomes()
+        left = real_left(self.tree, done, oc)
         if not left:
             return False
         run, qs = left[0]
@@ -381,11 +399,33 @@ class Session:
                                for m in stage.get("monsters") or [] if m.get("boss") and m.get("id")],
                     "loadout": {"slot": slot, "name": lo} if slot else None,
                     "ult": next((n[len(ULT):] for q in qs for n in q["offer"] if is_ult(n)), None),
-                    "char": stage.get("char"), "stage_no": stage.get("stage"), "outcome": run_outcomes().get(run, ""),
+                    "char": stage.get("char"), "stage_no": stage.get("stage"), "outcome": oc.get(run, ""),
                     "qs": qs, "idx": next(i for i, q in enumerate(qs) if q["qid"] not in done)}
         self.history, self.last = [], None
         self._load_real()
         self.save()
+        return True
+
+    def _refresh_real(self):
+        """接回存檔裡的實戰題目：題目照現在的技能樹重抓（技能樹更新後，對不到節點的題目就不在了），
+        用 qid 找回答到哪一題；這場一題都不剩就回傳 False（改開新的一場）"""
+        qs = real_questions(self.tree).get(self.run["real"])
+        if not qs:
+            return False
+        old = self.run.get("qs") or []
+        if [q["qid"] for q in qs] != [q.get("qid") for q in old]:  # 題目變了：上一題重選的紀錄對不上，清掉
+            self.history = []
+            cur = old[min(self.run.get("idx", 0), len(old) - 1)].get("qid") if old else None
+            done = answered_real()
+            self.run["idx"] = next((i for i, q in enumerate(qs) if q["qid"] == cur and not self.run.get("done")),
+                                   next((i for i, q in enumerate(qs) if q["qid"] not in done), len(qs)))
+            self.run["done"] = self.run["idx"] >= len(qs)
+            self.last = None
+        self.run["qs"] = qs
+        if self.run["done"]:
+            self.offer = []
+        else:
+            self._load_real()
         return True
 
     def _load_real(self):

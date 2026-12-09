@@ -66,7 +66,7 @@
 
 - `picker.py` 每答 `TRAIN_EVERY` 10 題在背景跑。
 - 條件 logit：每題 = 在出的這幾張裡選一張的 softmax。同時學特徵權重（L2 拉回預設 `LAM_W`）、系列偏好（拉回 0）、節點偏好（拉得更緊）。Adam 400 步，numpy 向量化，幾百題不到 1 秒。角色大招卡沒有系列/卡片偏好（最後一格固定 0）。
-- 回答有兩種，一起學：模擬的（`by: sim`）和**實戰題目**（`by: real`，`sim.real_questions` 從 `decisions.jsonl` 拿實戰當下的局面和真的出過的卡，qid = `real-場次-第幾次選卡-時間`，答過的不再出；row 多 `real` = 實戰那場、實戰選了第幾張、誰選的、結果）。實戰題目跳過技能樹對不到、又不是大招的卡（緊急屏障修復、網站沒收的火球卡）和同一組卡重點的重複紀錄。實戰記的關卡資訊有小怪（traits 是 null），`boss_tags`、`_boss_note` 只看有特性的 Boss（跟 `brain` 一樣）。
+- 回答有兩種，一起學：模擬的（`by: sim`）和**實戰題目**（`by: real`，`sim.real_questions` 從 `decisions.jsonl` 拿實戰當下的局面和真的出過的卡，qid = `real-場次-第幾次選卡-時間`，答過的不再出；row 多 `real` = 實戰那場、實戰選了第幾張、誰選的、結果）。實戰題目跳過技能樹對不到、又不是大招的卡（緊急屏障修復、網站沒收的火球卡）和同一組卡重點的重複紀錄。實戰記的關卡資訊有小怪（traits 是 null），`boss_tags`、`_boss_note` 只看有特性的 Boss（跟 `brain` 一樣）。場次照紀錄的 `time` 排（場次編號沒有年份，跨年會排錯）；實戰題目不算進模擬的「第幾場」。`decisions.jsonl`、`runs.jsonl`、`sim.jsonl` 照 mtime／大小快取（`_by_mtime`），選配裝畫面每次更新不用重讀。`sim_session.json` 接回實戰題目時（`_refresh_real`）照現在的技能樹重抓這場的題目、用 qid 找回答到哪題：技能樹更新後對不到的題目就不出，這場一題不剩就換新的一場。
 - 以「場」為單位分最多 10 份交叉驗證；驗證時用沒學過偏好的特徵，免得偷看答案。
 - **學到的比預設準才套用**：寫 `config.json` 的 `brain_weights`、`brain_taste`；一樣準、或不到 2 場無法驗證時兩個都設 null 用預設。
 - 假使用者測試結果（改學習時拿來對照）：
