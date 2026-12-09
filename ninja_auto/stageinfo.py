@@ -498,6 +498,17 @@ class StageReader:
             pass
         return out
 
+    @staticmethod
+    def detail_box(s):
+        """說明框的灰階小圖，拿來比「捲了有沒有動」：OCR 同一行每次讀的空格不一樣（「5 秒」/「5秒」），不能用文字比"""
+        g = cv2.cvtColor(_crop(s, DETAIL_BOX), cv2.COLOR_BGR2GRAY)
+        return cv2.resize(g, (g.shape[1] // 4, g.shape[0] // 4), interpolation=cv2.INTER_AREA)
+
+    @staticmethod
+    def detail_same(a, b):
+        return a is not None and b is not None and a.shape == b.shape \
+            and float(cv2.absdiff(a, b).mean()) < 3.0
+
     def detail_name(self, s):
         return _ocr(_crop(s, DETAIL_NAME))
 

@@ -27,6 +27,7 @@ COLS = [220, 552, 884, 1216]   # 4 欄的中心
 TOP, BOTTOM = 560, 2150        # 格子可見範圍（上面是標題，下面是「忍術/作坊/屏障」按鈕）
 ICON_DY, ICON_R = 154, 100     # 圖示中心在標籤中心上方多少、圖示半徑
 ROW_DY = 454                   # 列距（shot_041752 標籤 891、1347、1799）
+EDGE = [(-112, -102), (108, 118)]  # 標籤左右、格子裡還是羊皮紙的兩條（相對欄中心；標籤約 ±80，格子約 ±130）
 # 忍術頁的排列（由左到右、由上到下；每個玩家都一樣）。2026-12-09 從 shot_041752（第 1~3 列）
 # 和使用者回報的捲動後讀到的順序（第 3~5 列）排出來
 ORDER = ["苦無", "火球", "冰矛", "雷電",
@@ -46,10 +47,13 @@ def scaled(screen):
 
 
 def label_bands(s, x):
-    """這一欄裡「黑底白字」標籤的 (上緣 y, 下緣 y)。圖示外圈的黑色墨跡也很黑，但只有十幾列高，標籤約 40 列"""
-    strip = s[TOP:BOTTOM, x - 70:x + 70]
-    hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
-    rows = (hsv[..., 2] < 50).mean(1) > 0.45
+    """這一欄裡「黑底白字」標籤的 (上緣 y, 下緣 y)。圖示外圈的黑色墨跡也很黑，但只有十幾列高，標籤約 40 列。
+    列與列之間的木架也是暗的、高度也像標籤（Google Play 1344x2389 畫面木架約 70 列，被當成標籤），
+    但木架整排都暗，標籤兩旁還是格子的羊皮紙：左右 EDGE 那兩條是暗的列不算"""
+    v = cv2.cvtColor(s[TOP:BOTTOM], cv2.COLOR_BGR2HSV)[..., 2]
+    rows = (v[:, x - 70:x + 70] < 50).mean(1) > 0.45
+    for a, b in EDGE:
+        rows &= (v[:, x + a:x + b] < 50).mean(1) < 0.5
     out, start = [], None
     for i, v in enumerate(list(rows) + [False]):
         if v and start is None:
@@ -145,6 +149,7 @@ def read_levels(screen, score):
     if not ts:
         return [], [], ""
     y0 = min(y for _, y, _, _ in ts)
+    ts.sort(key=lambda t: (round((t[1] - y0) / ROW_DY), t[0]))  # 跟遊戲畫面一樣由左到右、由上到下（log 照這個順序）
     scores = [score(icon) for _, _, icon, _ in ts]
     names, how = by_order([(c, round((y - y0) / ROW_DY)) for c, y, _, _ in ts], scores)
     if names:

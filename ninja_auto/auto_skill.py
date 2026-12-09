@@ -1966,19 +1966,18 @@ def read_boss_traits(dev, det, info):
             if k < 2:
                 print(f"[stage] 點了 Boss {m['id']} 的頭像沒反應，再點一次")
         pages, name, last = [], "", None
-        for i in range(6):  # 說明框可能要捲好幾次；捲不動（內容一樣）就是到底了
+        for i in range(6):  # 說明框可能要捲好幾次；捲了畫面沒變就是到底了（比圖不比字：OCR 每次讀的空格不一樣）
             raw = dev.screencap()
             s = S.scaled(raw)
             if not det.stage.is_detail(s):
                 break
+            box = det.stage.detail_box(s)
+            if det.stage.detail_same(box, last):
+                break
+            last = box
             if i == 0:
                 name = det.stage.detail_name(s)
-            lines = det.stage.detail_lines(s)
-            key = tuple(lines[-1]) if lines else ()
-            if key == last:
-                break
-            last = key
-            pages += lines
+            pages += det.stage.detail_lines(s)
             (x0, y0), (x1, y1) = (S.tap_point(raw, p) for p in S.DETAIL_SWIPE)
             dev.swipe(x0, y0, x1, y1, 0.6)
             time.sleep(0.8)
@@ -2037,7 +2036,9 @@ def read_skill_levels(cfg):
     os.replace(tmp, ROOT / "config.json")
     print("[lvl ] 讀到 " + "、".join(f"{k} Lv.{v}" for k, v in got.items()))
     if t:
-        miss = [k for k in t.categories if k not in lv]
+        cats = list(t.categories)
+        miss = [k for k in skilllevels.ORDER if k in cats and k not in lv] + \
+               [k for k in cats if k not in skilllevels.ORDER and k not in lv]
         print(f"[lvl ] 還沒讀到：{'、'.join(miss)}（捲下去再讀一次）" if miss else "[lvl ] 全部技能的等級都有了")
 
 

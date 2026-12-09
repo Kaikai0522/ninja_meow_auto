@@ -701,27 +701,39 @@ class Panel(tk.Tk):
         except (OSError, ValueError, KeyError):
             return []
 
+    @classmethod
+    def _level_order(cls, cats=None):
+        """忍術頁的排法（由左到右、由上到下，skilllevels.ORDER）；技能樹有、排列沒有的（遊戲改版新加的）接在最後"""
+        from skilllevels import ORDER
+        cats = cls._categories() if cats is None else list(cats)
+        return [c for c in ORDER if c in cats] + [c for c in cats if c not in ORDER]
+
     def _levels_editor(self, parent):
         """右欄一張卡片：每個技能的等級輸入框，「讀取忍術等級」讀錯、讀不到時自己改（清空 = 當作沒讀過）"""
         box = Box(parent)
         box.pack(fill="x")
         f, bg = box.inner, C["card"]
         tk.Label(f, text="手動修正忍術等級", bg=bg, fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w")
-        tk.Label(f, text="讀錯或沒讀到就改這裡。按Enter存，清空＝當作沒讀過。", bg=bg,
-                 fg=C["text"], wraplength="3.4i", justify="left", anchor="w").pack(fill="x", pady=(d(4), d(8)))
+        about = tk.Label(f, text="讀錯或沒讀到就改這裡。按Enter存，清空＝當作沒讀過", bg=bg,
+                         fg=C["text"], wraplength="3.4i", justify="left", anchor="w")
+        about.pack(fill="x", pady=(d(4), d(8)))
+        about.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
         grid = tk.Frame(f, bg=bg)
         grid.pack(fill="x")
         self.lv_vars = {}
-        for i, cat in enumerate(self._categories()):
-            r, c = divmod(i, 3)
+        # 跟遊戲 貓莊園 → 忍術 一樣：4 欄，每格名稱在上、等級在下，方便對照
+        for c in range(4):
+            grid.columnconfigure(c, weight=1, uniform="lv")
+        for i, cat in enumerate(self._level_order()):
+            r, c = divmod(i, 4)
             v = tk.StringVar()
             self.lv_vars[cat] = v
-            tk.Label(grid, text=cat, bg=bg, fg=C["text"], font=(UI, 9), anchor="e").grid(
-                row=r, column=2 * c, sticky="e", padx=(d(10) if c else 0, d(4)), pady=d(2))
+            tk.Label(grid, text=cat, bg=bg, fg=C["text"], font=(UI, 9)).grid(
+                row=2 * r, column=c, pady=(d(6) if r else 0, d(1)))
             ent = tk.Entry(grid, textvariable=v, width=4, justify="center", relief="flat", bd=0, bg=C["muted"],
                            fg=C["text"], insertbackground=C["text"], font=(self.mono, 10), highlightthickness=d(1),
                            highlightcolor=C["ring"], highlightbackground=C["muted"])
-            ent.grid(row=r, column=2 * c + 1, sticky="w", ipady=d(2))
+            ent.grid(row=2 * r + 1, column=c, ipady=d(2))
             for ev in ("<FocusOut>", "<Return>"):
                 ent.bind(ev, lambda e, k=cat: self._save_level(k))
         self.lv_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w")
@@ -1528,7 +1540,7 @@ class Panel(tk.Tk):
             t["status"].configure(text="還沒讀過")
             t["sub"].configure(text="沒讀的技能當作每張卡都出得來")
         elif cats:
-            miss = sorted(cats - set(lv))
+            miss = [c for c in self._level_order(cats) if c not in lv]
             t["status"].configure(text=f"已讀 {len(cats & set(lv))}／{len(cats)} 個技能")
             t["sub"].configure(text=("還沒讀到：" + "、".join(miss)) if miss else "全部都讀到了")
         else:
