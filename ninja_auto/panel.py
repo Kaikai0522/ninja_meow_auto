@@ -106,11 +106,13 @@ def d(n):
     return max(1, int(round(n * SCALE))) if n else 0
 
 
-# ---------- 字型（視窗拉大時跟著放大）----------
+# ---------- 字型（Ctrl＋滾輪、Ctrl＋加減 調大小）----------
 # 全部字型都是具名字型：F(9) 拿到「基準 9 點」那個字型，ZOOM 改了就把每個字型重設大小，
-# 元件不用重建字就會變大；Btn、開關這種自己量字寬的，登記在 REDRAW 裡重新量
+# 元件不用重建字就會變大；Btn、開關這種自己量字寬的，登記在 REDRAW 裡重新量。
+# 2026-12-10 使用者：本來拉大視窗字就跟著放大，但要重排 0.5~1.4 秒、畫面一塊塊變大像壞掉，改成快捷鍵（跟瀏覽器一樣）
 FONTS = {}     # (基準大小, 粗細, 字族) → tkfont.Font
-ZOOM = 1.0     # 目前放大倍數（Panel._rezoom 依視窗大小算）
+ZOOM = 1.0     # 目前放大倍數（config.json 的 ui_zoom）
+ZOOMS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6)  # 每按一下跳一級
 REDRAW = []    # 字變大後要重新量大小的元件（已經刪掉的會自動移除）
 
 
@@ -337,6 +339,10 @@ class Panel(tk.Tk):
         self.bind_all("<Button-1>", self._blur, add="+")  # 點輸入框以外的地方 = 輸入完了
         threading.excepthook = lambda a: self._panel_error(a.exc_type, a.exc_value, a.exc_traceback)
         self.cfg = load_cfg()
+        try:  # 上次調的字大小（建元件前先設好，開視窗時就是那個大小）
+            set_zoom(min(ZOOMS, key=lambda z: abs(z - float(self.cfg.get("ui_zoom", 1.0)))))
+        except (TypeError, ValueError):
+            pass
         if "play_mode" not in self.cfg:  # 舊設定（兩個勾選）換成「打法」單選，算法跟 auto_skill.play_mode 一樣
             mode = ("latest" if self.cfg.get("auto_advance") else
                     "once" if self.cfg.get("read_stage_info", True) else "manual")
@@ -360,6 +366,7 @@ class Panel(tk.Tk):
         self.protocol("WM_SAVE_YOURSELF", self._end_session)
         self.after(100, self._poll)
         self._fit_screen()
+        self._zoom_keys()
         self._check_update()
 
     # ---------- 版面 ----------
@@ -394,6 +401,8 @@ class Panel(tk.Tk):
             b = Btn(tools, text, "tool", cmd, padx=16, pady=7, r=CHIP_R + 2, width=150, anchor="w")
             b.pack(fill="x", pady=(0, d(6)))
         self.upd_btn = b
+        tk.Label(tools, text="Ctrl＋滾輪 調字的大小", bg=C["rail"], fg=C["hint"], font=F(8)).pack(anchor="w",
+                                                                                          padx=d(6))
         Tip(self.upd_btn, "看有沒有新版本，有的話一鍵更新")
         if updater.pending_backups():
             self.upd_btn.set("⚠  更新沒做完", "stop")
@@ -499,32 +508,63 @@ class Panel(tk.Tk):
         self.minsize(min(w, d(900)), min(h, d(560)))
         self.update_idletasks()  # 先畫好「狀態」頁、移到正中間，再顯示
         self.attributes("-alpha", 1.0)
-        self.base_size, self.zoom_job = (w, h), None  # 剛打開的大小 = 字放大 1 倍
-        self.bind("<Configure>", self._on_resize, add="+")
         self.after(300, self._refresh_bosses)  # 面板出現後再建 Boss 卡片，第一次點 Boss 頁才不會卡
 
-    ZOOM_MAX = 1.4   # 視窗拉大時字最多放大到幾倍（邊距不放大，所以不用跟視窗等比例）
+    def _zoom_keys(self):
+        """Ctrl＋滾輪、Ctrl＋加號/減號 調字的大小，Ctrl＋0 回到 100%（每個視窗都有效）"""
+        self.zoom_job, self.zoom_want, self.zoom_tip = None, ZOOM, None
+        for ev, step in (("<Control-equal>", 1), ("<Control-plus>", 1), ("<Control-KP_Add>", 1),
+                         ("<Control-minus>", -1), ("<Control-KP_Subtract>", -1),
+                         ("<Control-Key-0>", 0), ("<Control-KP_0>", 0)):
+            self.bind_all(ev, lambda e, s=step: self._zoom_step(s))
+        self.bind_all("<Control-MouseWheel>", lambda e: self._zoom_step(1 if e.delta > 0 else -1))
 
-    def _on_resize(self, e):
-        if e.widget is self:  # 每個子元件也會收到 <Configure>，只看主視窗；拖拉時最後停下來才算
-            if self.zoom_job:
-                self.after_cancel(self.zoom_job)
-            self.zoom_job = self.after(150, self._rezoom)
+    def _zoom_step(self, step):
+        cur = min(range(len(ZOOMS)), key=lambda k: abs(ZOOMS[k] - self.zoom_want))
+        self.zoom_want = 1.0 if step == 0 else ZOOMS[max(0, min(len(ZOOMS) - 1, cur + step))]
+        self._zoom_toast(f"字的大小 {self.zoom_want:.0%}")  # 先馬上顯示，重排要一下子
+        if self.zoom_job:  # 連續滾好幾格只重排一次
+            self.after_cancel(self.zoom_job)
+        self.zoom_job = self.after(60, self._apply_zoom)
+        return "break"
 
-    def _rezoom(self):
-        """視窗比剛打開時大，字和按鈕就跟著放大（取寬、高放大比例較小的那個，每 0.05 一級）"""
+    def _zoom_toast(self, text):
+        if not self.zoom_tip:
+            self.zoom_tip = tk.Label(self, bg=C["sel"], fg=C["sel_fg"], font=(UI, 11, "bold"),
+                                     padx=d(14), pady=d(6))
+        self.zoom_tip.configure(text=text)
+        self.zoom_tip.place(relx=1.0, y=d(16), x=-d(24), anchor="ne")
+        self.zoom_tip.lift()
+        self.zoom_tip.update_idletasks()
+        if getattr(self, "zoom_hide", None):
+            self.after_cancel(self.zoom_hide)
+        self.zoom_hide = self.after(1500, self.zoom_tip.place_forget)
+
+    def _apply_zoom(self):
         self.zoom_job = None
-        w0, h0 = self.base_size
-        r = min(self.winfo_width() / w0, self.winfo_height() / h0)
-        z = round(max(1.0, min(self.ZOOM_MAX, 1 + (r - 1) * 0.8)) * 20) / 20
-        if z == ZOOM:
+        if self.zoom_want == ZOOM:
             return
-        set_zoom(z)
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        set_zoom(self.zoom_want)
         if hasattr(self, "slot_cols"):  # 配裝列表的欄寬是照字寬量的：重量、重畫
             del self.slot_cols
             self._slot_grid(self.slot_head)
             if self.page["配裝"].winfo_ismapped():
                 self._refresh_loadouts()
+        self.update_idletasks()
+        # 字變大後放不下就把視窗加大（不超過螢幕；最大化時不動）
+        if self.wm_state() == "normal":  # self.state 是狀態文字的 Label
+            w = min(max(self.winfo_width(), self.winfo_reqwidth()), self.winfo_screenwidth() - d(16))
+            h = min(max(self.winfo_height(), self.winfo_reqheight()), self.winfo_screenheight() - d(80))
+            if (w, h) != (self.winfo_width(), self.winfo_height()):
+                self.geometry(f"{w}x{h}+{max(0, min(self.winfo_x(), self.winfo_screenwidth() - w))}"
+                              f"+{max(0, min(self.winfo_y(), self.winfo_screenheight() - h - d(48)))}")
+        self.configure(cursor="")
+        try:
+            save_keys({"ui_zoom": ZOOM})
+        except Exception:
+            pass
 
     # ---------- 區塊 ----------
     def _section(self, parent, title, rows):
