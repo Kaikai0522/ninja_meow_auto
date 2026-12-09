@@ -1,9 +1,9 @@
 """
-忍者喵喵 自動選技能 / 自動按轉盤確認（雷電模擬器 + ADB，或 Google Play 遊戲電腦版視窗）
+忍者喵喵 自動選技能 / 自動按轉盤確認（Google Play 遊戲電腦版視窗）
 
 用法:
     python auto_skill.py                 # 開始自動執行（Ctrl+C 停止）
-    python auto_skill.py --shot          # 存一張目前模擬器畫面到 shots/
+    python auto_skill.py --shot          # 存一張目前遊戲畫面到 shots/
     python auto_skill.py --test 圖.png    # 用一張截圖測試辨識結果（不會點擊）
     python auto_skill.py --stats         # 統計蒐集到的技能出現/被選次數
 
@@ -40,7 +40,7 @@ ULT = "_ult"  # 角色大招的圖示放 skills/_ult/；這個資料夾就是大
 TPL_DIR = ROOT / "templates"
 SHOT_DIR = ROOT / "shots"
 
-# 所有座標都以「寬 1440 px」的畫面為基準（從雷電實機 1440x2560 截圖量出來的）
+# 所有座標都以「寬 1440 px」的畫面為基準（最早從 1440x2560 的實機截圖量出來的；截圖先縮放到這個寬度）
 BASE_W = 1440
 ICON_OFFSETS = [(-441, -1012), (4, -1013), (446, -1012)]  # 技能圖示中心相對「重新抽出」按鈕中心
 ICON_R = 135  # 圖示裁切半徑
@@ -124,108 +124,12 @@ def latest_partial(cfg):
 
 
 def shutting_down():
-    """Windows 正在關機/登出。這時再開 adb.exe 會跳「應用程式無法正確啟動 (0xc0000142)」的錯誤視窗"""
+    """Windows 正在關機/登出。這時再開新程式（通知用的 powershell）會跳「應用程式無法正確啟動 (0xc0000142)」的錯誤視窗"""
     try:
         import ctypes
         return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))  # SM_SHUTTINGDOWN
     except Exception:
         return False
-
-
-def _ldplayer_dirs():
-    """可能裝了雷電模擬器的資料夾，新版（數字大）在前：先看登錄檔的解除安裝資訊，再看常見的安裝位置"""
-    import glob
-    import os
-    import re
-    import winreg
-    dirs = []
-    for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-                      (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-                      (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")):
-        try:
-            with winreg.OpenKey(hive, key) as k:
-                for i in range(winreg.QueryInfoKey(k)[0]):
-                    try:
-                        with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sub:
-                            icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0]).strip('"').split(",")[0]
-                    except OSError:
-                        continue
-                    if icon.lower().endswith("dnplayer.exe"):
-                        dirs.append(os.path.dirname(icon))
-        except OSError:
-            pass
-    drives = [f"{c}:\\" for c in "CDEFGHIJ" if os.path.exists(f"{c}:\\")]
-    for d in drives:  # 雷電國際版預設 C:\LDPlayer\LDPlayer9，中國版 C:\leidian\LDPlayer9
-        for pat in ("LDPlayer\\*", "leidian\\*", "Program Files\\LDPlayer\\*", "Program Files (x86)\\LDPlayer\\*",
-                    "ChangZhi\\*"):
-            dirs += glob.glob(d + pat)
-    ver = lambda p: int(m.group(1)) if (m := re.search(r"(\d+)\D*$", p)) else 0
-    out = []
-    for p in sorted(dirs, key=ver, reverse=True):
-        if os.path.normcase(p) not in map(os.path.normcase, out):
-            out.append(p)
-    return out
-
-
-def find_adb(path):
-    """config.json 的 "adb" 存在就用它，否則自動找雷電的 adb.exe；都找不到就停止並說明怎麼設定"""
-    if path and Path(path).is_file():
-        return path
-    for d in _ldplayer_dirs():
-        exe = Path(d) / "adb.exe"
-        if exe.is_file():
-            if path:
-                print(f"[adb] 設定的 {path} 不存在，改用找到的 {exe}")
-            else:
-                print(f"[adb] 使用 {exe}")
-            return str(exe)
-    sys.exit("找不到雷電模擬器的 adb.exe。請確認已安裝雷電模擬器；裝在特別的位置的話，"
-             "在 ninja_auto\\config.json 的 \"adb\" 填 adb.exe 的完整路徑（例如 \"D:/LDPlayer/LDPlayer9/adb.exe\"）。"
-             "用 Google Play 遊戲電腦版玩的話，在面板「在哪裡玩」選 Google Play 遊戲。")
-
-
-class Adb:
-    def __init__(self, exe, serial):
-        self.exe = find_adb(exe)
-        self.serial = serial or self._auto_serial()
-
-    def _run(self, *args, **kw):
-        if shutting_down():  # 關機時別再開 adb.exe（會跳錯誤視窗），直接結束
-            sys.exit("[sys ] Windows 正在關機/登出，停止")
-        cmd = [self.exe] + (["-s", self.serial] if self.serial else []) + list(args)
-        return subprocess.run(cmd, capture_output=True, timeout=15, **kw)
-
-    def _auto_serial(self):
-        if shutting_down():
-            sys.exit("[sys ] Windows 正在關機/登出，停止")
-        out = subprocess.run([self.exe, "devices"], capture_output=True, text=True).stdout
-        devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
-        if not devs:
-            subprocess.run([self.exe, "connect", "127.0.0.1:5555"], capture_output=True)
-            out = subprocess.run([self.exe, "devices"], capture_output=True, text=True).stdout
-            devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("device")]
-        if not devs:
-            sys.exit("找不到模擬器。請確認雷電已開啟，且 設定→其他設定→ADB調試 = 開啟本地連接")
-        print(f"[adb] 使用裝置 {devs[0]}")
-        return devs[0]
-
-    def screencap(self):
-        # 不壓縮 PNG，直接傳原始像素：比 screencap -p 快約 3 倍
-        data = self._run("exec-out", "screencap").stdout
-        if len(data) < 16:
-            raise RuntimeError("截圖失敗")
-        w, h = int.from_bytes(data[0:4], "little"), int.from_bytes(data[4:8], "little")
-        head = len(data) - w * h * 4  # 新版 Android 標頭 16 bytes，舊版 12 bytes
-        if head not in (12, 16):
-            raise RuntimeError("截圖格式不符")
-        rgba = np.frombuffer(data, np.uint8, offset=head).reshape(h, w, 4)
-        return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
-
-    def tap(self, x, y):
-        self._run("shell", "input", "tap", str(int(x)), str(int(y)))
-
-    def swipe(self, x0, y0, x1, y1, dur=0.5):
-        self._run("shell", "input", "swipe", *(str(int(v)) for v in (x0, y0, x1, y1)), str(int(dur * 1000)))
 
 
 class GhostFilter:
@@ -583,15 +487,14 @@ class Window:
 
 
 def make_device(cfg):
-    """config.json 的 "device"：adb（雷電模擬器）/ window（Google Play 遊戲電腦版）"""
-    if cfg.get("device", "adb") == "window":
-        print("[init] 截圖/點擊方式：Google Play 遊戲視窗（背景截圖 + 背景點擊）")
-        return Window(cfg.get("win_title") or "忍者喵喵")
-    print("[init] 截圖/點擊方式：ADB（雷電模擬器）")
-    return Adb(cfg.get("adb"), cfg.get("serial"))
+    """Google Play 遊戲電腦版視窗（雷電模擬器 + ADB 的版本 2026-12-09 刪掉了）"""
+    if cfg.get("device") == "adb":  # 舊設定還是雷電：說清楚，不然只會一直看到「找不到視窗」
+        print("[warn] 雷電模擬器已經不支援了，請改用 Google Play 遊戲電腦版開遊戲")
+    print("[init] 截圖/點擊方式：Google Play 遊戲視窗（背景截圖 + 背景點擊）")
+    return Window(cfg.get("win_title") or "忍者喵喵")
 
 
-DEVICE_KEYS = ("device", "adb", "serial", "win_title")
+DEVICE_KEYS = ("win_title",)
 
 
 # ---------- 辨識 ----------
@@ -1175,7 +1078,7 @@ def setup_state(cfg, det):
 
 # ---------- 主程式 ----------
 def run(cfg, adv_flag=False):
-    adb = track_taps(make_device(cfg))
+    dev = track_taps(make_device(cfg))
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
     result_waiting = False  # 已經印過「結算星數還在變」
@@ -1239,11 +1142,9 @@ def run(cfg, adv_flag=False):
                 time.sleep(0.2)
                 old, cfg = cfg, load_config()
                 det.cfg = cfg
-                if any(old.get(k) != cfg.get(k) for k in DEVICE_KEYS):  # 面板切換了截圖/點擊方式
-                    try:
-                        adb = track_taps(make_device(cfg))
-                    except (Exception, SystemExit) as e:
-                        print(f"[warn] 切換截圖/點擊方式失敗，沿用原本的：{e}")
+                if any(old.get(k) != cfg.get(k) for k in DEVICE_KEYS):  # 改了遊戲視窗標題
+                    dev._wgc_stop()  # 舊的擷取別留在背景跑
+                    dev = track_taps(make_device(cfg))
                 auto_pick = cfg.get("auto_pick", True)
                 if rs is not None:
                     rs.cfg = cfg
@@ -1251,7 +1152,7 @@ def run(cfg, adv_flag=False):
         except Exception as e:
             print(f"[warn] 讀取設定失敗：{e}")
         try:
-            screen = adb.screencap()
+            screen = dev.screencap()
             res = det.analyze(screen)
         except Exception as e:
             print(f"[warn] {e}")
@@ -1281,7 +1182,7 @@ def run(cfg, adv_flag=False):
         if on_main and mode != "manual" and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5:
             home_t = time.time()
             try:
-                act = nav.to_lobby(adb, screen)
+                act = nav.to_lobby(dev, screen)
                 if act:
                     print(f"[nav ] 主畫面：{act}")
             except Exception as e:
@@ -1294,7 +1195,7 @@ def run(cfg, adv_flag=False):
             lost_t, lost_warned, known_t, leave_n = 0.0, False, time.time(), 0
         elif not lost_t:
             lost_t = time.time()
-        elif not lost_warned and time.time() - lost_t > LOST_WARN and time.time() - adb.tapped_at > LOST_AFTER_TAP \
+        elif not lost_warned and time.time() - lost_t > LOST_WARN and time.time() - dev.tapped_at > LOST_AFTER_TAP \
                 and (not known_t or time.time() - known_t > LOST_RECENT):
             lost_warned = True
             notify("忍者喵喵：找不到關卡", "請在遊戲裡開到要打的關卡（大廳的關卡大門），程式會自動接著做")
@@ -1304,7 +1205,7 @@ def run(cfg, adv_flag=False):
         if (lost_t and mode != "manual" and nav is not None and time.time() - lost_t >= LEAVE_AFTER
                 and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP and leave_n < LEAVE_MAX):
             try:
-                act = nav.leave(adb, screen)
+                act = nav.leave(dev, screen)
             except Exception as e:
                 act = None
                 print(f"[warn] 按返回／叉叉失敗：{e}")
@@ -1369,7 +1270,7 @@ def run(cfg, adv_flag=False):
                         info["stage"] = info_for
                 mons = "、".join(m["id"] + ("(BOSS)" if m["boss"] else "") for m in info["monsters"])
                 print(f"[stage] 第 {info['stage']} 關妖魔：{mons}；{info['mult_raw']}")
-                read_boss_traits(adb, det, info)
+                read_boss_traits(dev, det, info)
                 for m in info["monsters"]:
                     m["traits"] = det.stage.traits(m["id"])
                 if info.get("stage") is not None:
@@ -1380,9 +1281,9 @@ def run(cfg, adv_flag=False):
                 print(f"[warn] 讀關卡資訊失敗：{e}")
             if ours:  # 是程式點開的：讀完就關掉，回大廳後再進關
                 time.sleep(0.3)
-                now_res = det.analyze(adb.screencap())  # 讀 Boss 時畫面換過，按現在這張的確認
+                now_res = det.analyze(dev.screencap())  # 讀 Boss 時畫面換過，按現在這張的確認
                 if now_res.get("kind") == "stage_info":
-                    adb.tap(*now_res["tap"])
+                    dev.tap(*now_res["tap"])
                     info_close_t, info_close_n = time.time(), 1
                 else:
                     print(f"[warn] 讀完關卡資訊後畫面不是「?」（{now_res.get('battle_info')}），沒按確認")
@@ -1398,7 +1299,7 @@ def run(cfg, adv_flag=False):
             if info_close_n < 3:
                 info_close_n += 1
                 print(f"[auto] 關卡資訊（?）按了確認還沒關掉，再按一次（第 {info_close_n} 次）")
-                adb.tap(*res["tap"])
+                dev.tap(*res["tap"])
                 info_close_t = time.time()
                 time.sleep(cfg.get("after_tap_delay", 0.8))
                 continue
@@ -1427,7 +1328,7 @@ def run(cfg, adv_flag=False):
         st_now = lobby.get("stage")
         if kind == "lobby" and det.stage is not None and cfg.get("read_stage_info", True) and stable                 and st_now in stage_bosses and st_now not in loadout_done and lobby.get("loadout")                 and now - info_tap_t > 2:
             loadout_done.add(st_now)
-            if stage_bosses[st_now] and choose_loadout(adb, det, lobby["loadout"], stage_bosses[st_now], cfg):
+            if stage_bosses[st_now] and choose_loadout(dev, det, lobby["loadout"], stage_bosses[st_now], cfg):
                 lobby_t = 0.0  # 換了配裝：重讀大廳（配裝名稱、主角）
                 seen = 0
                 continue
@@ -1501,14 +1402,14 @@ def run(cfg, adv_flag=False):
                     if repeat_done >= repeat_n:
                         finish_repeat(f" {stars} 星")
                         return
-                    adb.tap(*res["tap"]); tapped = True
+                    dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif three_star:
                     print(f"[auto] 3 星通關（{how}）→ 確認")
                     if retry_stage is not None:
                         print(f"[auto] 第 {retry_stage} 關重打到 3 星了，接著打最新一關")
                         retry_stage = None
-                    adb.tap(*res["tap"]); tapped = True
+                    dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on and latest_partial(cfg) == "retry":
                     if played_stage is None:  # 開始時已經在戰鬥中、沒經過大廳：從結算畫面讀這關是第幾關
@@ -1519,11 +1420,11 @@ def run(cfg, adv_flag=False):
                     else:
                         retry_stage = played_stage
                         print(f"[auto] 通關 {stars} 星（{how}；選了「重打這關」）→ 確認、再打第 {played_stage} 關")
-                        adb.tap(*res["tap"]); tapped = True
+                        dev.tap(*res["tap"]); tapped = True
                         phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on:
                     print(f"[auto] 通關 {stars} 星（{how}；選了「打下一關」）→ 確認、進下一關")
-                    adb.tap(*res["tap"]); tapped = True
+                    dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
                     halt(f"這場只拿到 {stars} 星（{how}）")
@@ -1536,7 +1437,7 @@ def run(cfg, adv_flag=False):
                     return
                 print("[auto] 任務失敗 → 確認、再打一場")
                 import stageinfo
-                adb.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                dev.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
                 phase, phase_t, last_tap_t = "to_lobby", now, now
             elif kind == "fail" and stable:
                 save_result(0)
@@ -1578,7 +1479,7 @@ def run(cfg, adv_flag=False):
                 where = (f"{navigate.TAB_NAMES[goal[0]]} " if goal[0] else "") + \
                     (f"第 {goal[1]} 關" if goal[1] != "latest" else "最新一關")
                 print(f"[auto] 關卡大廳是第 {lobby['stage']} 關 → 切到{where}")
-                got = nav.goto(adb, goal[0], goal[1])
+                got = nav.goto(dev, goal[0], goal[1])
                 if got is None:
                     nav_fail += 1
                 else:
@@ -1592,7 +1493,7 @@ def run(cfg, adv_flag=False):
             elif kind == "fail" and mode == "repeat" and now - last_tap_t >= 2:
                 # 失敗畫面按了確認還在（第一下只關掉「成長的TIP」）：再按
                 import stageinfo
-                adb.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                dev.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
                 last_tap_t = now
             elif need or tapped or (kind == "lobby" and (info_wait or settling)):
                 pass
@@ -1615,7 +1516,7 @@ def run(cfg, adv_flag=False):
                 else:
                     print("[auto] 關卡大廳 → 先看關卡資訊（?）")
                     import stageinfo
-                    adb.tap(*stageinfo.tap_point(screen, q))
+                    dev.tap(*stageinfo.tap_point(screen, q))
                     tapped = True
                     info_tap_t = last_tap_t = now
                     info_for = lobby.get("stage")
@@ -1623,7 +1524,7 @@ def run(cfg, adv_flag=False):
                 if look and lobby.get("stage") is None:
                     print(f"[auto] 關卡大廳：{LOBBY_SETTLE} 秒都讀不到關卡號碼，這關不看關卡資訊")
                 print("[auto] 關卡大廳 → 進入關門")
-                adb.tap(*res["tap"]); tapped = True
+                dev.tap(*res["tap"]); tapped = True
                 played_stage, next_tries = lobby.get("stage"), 0
                 if phase != "entering":
                     phase_t = now
@@ -1631,7 +1532,7 @@ def run(cfg, adv_flag=False):
             elif go_on and \
                     (phase == "idle" or now - last_tap_t >= 3):  # 只重按還看得到 3 星（或有開沒 3 星也繼續）的結算畫面
                 print(f"[auto] {min(recent)} 星結算 → 確認")
-                adb.tap(*res["tap"]); tapped = True
+                dev.tap(*res["tap"]); tapped = True
                 if phase != "to_lobby":
                     phase_t = now
                 phase, last_tap_t = "to_lobby", now
@@ -1689,7 +1590,7 @@ def run(cfg, adv_flag=False):
                 print(f"[stage] 在大廳：先點「?」看第 {lobby['stage']} 關的妖魔和 Boss（每關只看一次，讀完會關掉）"
                       + (f"（第 {n} 次；已讀過的關：{sorted(k for k, v in info_tries.items() if v >= 99 and k)}）" if n > 1 else ""))
                 import stageinfo
-                adb.tap(*stageinfo.tap_point(screen, q))
+                dev.tap(*stageinfo.tap_point(screen, q))
                 tapped = True
                 info_tap_t = now
                 info_for = lobby["stage"]
@@ -1716,7 +1617,7 @@ def run(cfg, adv_flag=False):
                 entered_once = True
             elif info_done:
                 print("[auto] 讀完關卡資訊 → 進入關門（只打這一場）")
-                adb.tap(*res["tap"]); tapped = True
+                dev.tap(*res["tap"]); tapped = True
                 once_stage = lobby.get("stage")
                 enter_t, enter_tries = now, enter_tries + 1
         if tapped:
@@ -1741,8 +1642,8 @@ def run(cfg, adv_flag=False):
             # 停住的兩張 diff 約 0.25；卡片差 4 像素就約 3.4
             settled = diff < cfg.get("settle_diff", 3) or now_t - cards_since >= 3  # 一直沒停住也別卡死
             confirm_more = not settled
-            if confirm_more and isinstance(adb, Window):
-                # 視窗模式一張截圖只要 0.04 秒，第一張認得就點時卡片常常還在滑進來，遊戲不吃
+            if confirm_more:
+                # 一張截圖只要 0.04 秒，第一張認得就點時卡片常常還在滑進來，遊戲不吃
                 # （2026-12-03 一場 35 次選卡有 15 次要 1 秒後重點）。等卡片停住再點，只多約 0.3 秒
                 time.sleep(cfg.get("interval", 0.05))
                 continue
@@ -1850,20 +1751,16 @@ def run(cfg, adv_flag=False):
             if tap_n > max_tries:
                 # 2026-12-03 Google Play 版整場點擊都跑到左上角，同一組卡狂點 18 次。點不到就別再點，通知使用者
                 if tap_n == max_tries + 1:
-                    info = adb.diag() if hasattr(adb, "diag") else ""
+                    info = dev.diag()
                     print(f"[warn] 同一組卡點了 {max_tries} 次都沒選到，點擊可能沒作用，先停手 {info}")
                     notify("忍者喵喵：點擊沒作用",
                            "同一組技能卡點了好幾次都沒選到。請手動點一下遊戲視窗或自己選這張卡，之後會自動接手")
                 time.sleep(0.5)
                 continue
             t_tap = time.time()
-            # 點兩下，避免載入時間不固定第一下沒吃到。但 Google Play 遊戲 0.15 秒內連點兩下
-            # 會讓卡片一直選不到（2026-12-02 同一組卡重選十幾次），只點一下、沒吃到就靠下一輪再點
-            taps = 1 if isinstance(adb, Window) else cfg.get("card_taps", 2)
-            for n in range(taps):
-                if n:
-                    time.sleep(cfg.get("card_tap_gap", 0.15))
-                adb.tap(*cards[i]["tap"])
+            # 只點一下：Google Play 遊戲 0.15 秒內連點兩下會讓卡片一直選不到
+            # （2026-12-02 同一組卡重選十幾次），沒吃到就靠下一輪再點
+            dev.tap(*cards[i]["tap"])
             record()  # 利用點擊後本來就要等的時間存檔
             names = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
             print(f"[pick] {names} {msg} 選 {cards[i]['name']}[{cards[i].get('id', '')}]")
@@ -1878,7 +1775,7 @@ def run(cfg, adv_flag=False):
 
         if kind == "wheel":  # 轉盤一出現就按下方跳過/確認，不等動畫
             print("[spin] 轉盤 → 跳過/確認")
-            adb.tap(*res["tap"])
+            dev.tap(*res["tap"])
             time.sleep(cfg.get("wheel_tap_delay", 0.4))
             continue
 
@@ -1889,7 +1786,7 @@ def run(cfg, adv_flag=False):
             fire = ult.update(res["slots"], res.get("lit", 1.0), res["ult"], cfg, rs)
             if fire:
                 print(f"[ult ] {fire}，怪到近處了 → 放角色大招")
-                adb.tap(*res["ult_tap"])
+                dev.tap(*res["ult_tap"])
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻
                     d = ROOT / "logs" / "ult"
                     d.mkdir(parents=True, exist_ok=True)
@@ -2170,7 +2067,7 @@ def main():
         imwrite(p, make_device(cfg).screencap())
         print("已存:", p)
     else:
-        # 只允許一個主迴圈：兩個同時跑會搶 ADB 截圖（變慢）、重複點擊、互相蓋掉卡片資料庫
+        # 只允許一個主迴圈：兩個同時跑會搶截圖、重複點擊、互相蓋掉卡片資料庫
         import socket
         lock = socket.socket()
         try:

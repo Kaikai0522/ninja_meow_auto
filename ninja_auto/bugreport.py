@@ -281,7 +281,6 @@ def env_info():
         "版本": version(),
         "Windows": platform.platform(),
         "Python": platform.python_version(),
-        "遊戲在哪裡跑": {"adb": "雷電模擬器", "window": "Google Play 遊戲"}.get(cfg.get("device", "adb"), cfg.get("device")),
         "截圖解析度": size.group(1) if size else "（沒有截圖）",
         **gpu_info(),
         "MPO": mpo_state(),

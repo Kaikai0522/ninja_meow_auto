@@ -19,7 +19,7 @@
 | 日文名稱 | ニャンニャン忍び（wiki 簡稱「にゃんシノ」） |
 | 開發／發行 | CookApps |
 | 類型 | Roguelike 塔防：主角站在城牆（防壁）後面，妖魔從畫面上方往下走，忍術自動攻擊；每波打完選一張強化卡〔商店〕〔wiki〕 |
-| 平台 | iOS、Android；PC 可用雷電模擬器或 Google Play 遊戲電腦版〔實機〕 |
+| 平台 | iOS、Android；PC 用 Google Play 遊戲電腦版〔實機〕 |
 
 ## 2. 主畫面導覽
 

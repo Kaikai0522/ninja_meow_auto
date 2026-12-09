@@ -48,16 +48,17 @@ PAD, GAP = (20, 16), 12             # 卡片內距、卡片間距
 # 每一列：(種類, config 欄位, 顯示文字, 預設值, 其他參數, 說明)
 #   check：開關；choice：單選（opts = [(值, 文字), ...]）；num：數字（lo, hi, step）
 SECTIONS = [
-    ("遊戲", [
-        ("choice", "device", "在哪裡玩", "adb",
-         {"opts": [("adb", "雷電模擬器"), ("window", "Google Play 遊戲")]},
-         "Google Play 遊戲可以被其他視窗蓋住，但不能最小化。"),
-    ]),
     ("自動操作", [
         ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動放角色大招", True, None, ""),
         ("check", "read_stage_info", "進關前看「?」＋依Boss換配裝", True, None, ""),
+    ]),
+    ("角色大招時機", [
+        ("order", "ult_skills", "看哪個技能變灰", ["月光線"], None,
+         "選射程短的：它一出手就代表怪靠近了。可排多個。"),
+        ("num", "ult_streak", "連續幾次變灰才放", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
+        ("num", "ult_cooldown", "大招最少間隔（秒）", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
     ]),
     # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
     # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；
@@ -75,12 +76,6 @@ SECTIONS = [
         ("num", "repeat_stage", "第幾關", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
         ("num", "repeat_times", "打幾場（輸了也算）", 10,
          {"lo": 1, "hi": 999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
-    ]),
-    ("角色大招時機", [
-        ("order", "ult_skills", "看哪個技能變灰", ["月光線"], None,
-         "選射程短的：它一出手就代表怪靠近了。可排多個。"),
-        ("num", "ult_streak", "連續幾次變灰才放", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
-        ("num", "ult_cooldown", "大招最少間隔（秒）", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
     ]),
 ]
 PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了，config 的 fallback 預設 left 照舊）
@@ -100,7 +95,6 @@ ADVANCED = [
     ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可以用時約 0.02"),
     ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可以放大招時約 0.6～0.7"),
     ("num", "ult_lit_min", "畫面亮度門檻", 0.2, {"lo": 0.05, "hi": 0.5, "step": 0.05}, "畫面變暗時不放大招"),
-    ("num", "card_taps", "雷電：技能卡點幾下", 2, {"lo": 1, "hi": 4, "step": 1}, ""),
     ("num", "result_wait", "結算畫面先等幾秒", 6, {"lo": 1, "hi": 30, "step": 1}, ""),
 ]
 STATS = (("pick", "選技能"), ("spin", "轉盤"), ("ult", "角色大招"), ("clear", "3星通關"))
@@ -328,7 +322,7 @@ class Panel(tk.Tk):
         dark_titlebar(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
         # Windows 關機/登出時（Tk 把 WM_QUERYENDSESSION 轉成 WM_SAVE_YOURSELF）先停掉背景程式：
-        # 不然主迴圈在關機途中還一直開 adb.exe 截圖，會跳「adb.exe 應用程式無法正確啟動 (0xc0000142)」
+        # 不然主迴圈在關機途中還開新程式（通知），會跳「應用程式無法正確啟動 (0xc0000142)」
         self.protocol("WM_SAVE_YOURSELF", self._end_session)
         self.after(100, self._poll)
         self._fit_screen()

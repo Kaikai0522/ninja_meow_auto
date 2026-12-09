@@ -1,6 +1,6 @@
 # 忍者喵喵 自動選技能
 
-用 ADB 截取雷電模擬器（LDPlayer 14）或 Google Play 遊戲電腦版的畫面，以 OpenCV 辨識手機遊戲「忍者喵喵」戰鬥中的技能卡（3 選 1）、Boss 轉盤、大廳和關卡資訊，再模擬點擊。選卡依據技能樹＋這場狀態＋Boss 特性，加上從使用者在本機網頁「模擬選卡」的回答學到的選法。使用者用繁體中文溝通，Windows 環境。
+截取 Google Play 遊戲電腦版的畫面（雷電模擬器 + ADB 的版本 2026-12-09 刪掉了），以 OpenCV 辨識手機遊戲「忍者喵喵」戰鬥中的技能卡（3 選 1）、Boss 轉盤、大廳和關卡資訊，再模擬點擊。選卡依據技能樹＋這場狀態＋Boss 特性，加上從使用者在本機網頁「模擬選卡」的回答學到的選法。使用者用繁體中文溝通，Windows 環境。
 增加功能或修改功能時，應考慮到會有不同角色、技能、情況的方式去做出通用版本，詳細遊戲畫面會出現什麼情況可詢問使用者，因為目前測試環境只有這個帳號與這台電腦。
 
 遊戲規則和每個畫面的版面／操作：[docs/game_guide.md](docs/game_guide.md)。
@@ -14,7 +14,7 @@
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點 | [docs/dev/cards.md](docs/dev/cards.md) |
 | 選卡打分 `brain.py`、學習、這場狀態 `runstate.py`、技能樹規則、模擬出卡 `sim.py` | [docs/dev/brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | [docs/dev/stage.md](docs/dev/stage.md) |
-| 雷電 ADB / Google Play 視窗的截圖和點擊 | [docs/dev/device.md](docs/dev/device.md) |
+| Google Play 視窗的截圖和點擊 | [docs/dev/device.md](docs/dev/device.md) |
 
 文件裡標 **定案** 的是使用者明確要求、或試過別的做法失敗後定下的，改之前先問使用者。
 
@@ -57,7 +57,7 @@
 - **使用者的遊戲在跑**：實機點擊會影響使用者正在玩的那一場。離線驗證優先用 `--test` 和 `shots/` 的截圖。改跟時間有關的流程（大廳、「?」、進關、換配裝）要自己用實機跑一遍，做法見 [stage.md](docs/dev/stage.md)。
 - **`config.json` 會被熱更新**：執行中的腳本看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能之前先備份、測完還原；測試模擬選卡會寫 `logs/sim*` 和 config 的 `brain_weights`/`brain_taste`，測完刪掉/還原。
 - **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有勾選的組合表達；使用者要求的才加新開關（例：進關方式由「打法」單選一個設定決定，取代以前兩個勾選，見 [screens.md](docs/dev/screens.md#進關方式打法)）。
-- **只能有一個主迴圈**：兩個會搶 ADB 截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈綁 127.0.0.1:8799 當鎖，第二個直接退出。背景任務停掉後確認 python 子程序真的結束了。
+- **只能有一個主迴圈**：兩個會搶截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈綁 127.0.0.1:8799 當鎖，第二個直接退出。背景任務停掉後確認 python 子程序真的結束了。
 - **共用資料夾程式只讀**：存檔一律寫 `local/`（`localdata.Store`、`new_icon_path`），不然 git 使用者 `git pull` 會衝突、更新會蓋掉。改卡片用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
 - **路徑有中文**：`cv2.imread/imwrite` 讀不到，一律用 `imread`/`imwrite` 輔助函式（`np.fromfile` + `imdecode`）。主控台輸出前 `sys.stdout.reconfigure(encoding="utf-8")`。
 - **座標**以寬 1440 為基準（`BASE_W`），校正用 `--shot` 抓實機畫面量，見 [screens.md](docs/dev/screens.md#座標)。

@@ -1,7 +1,4 @@
 {
-  "adb": "C:/LDPlayer/LDPlayer14/adb.exe",
-  "serial": "",
-  "device": "adb",
   "win_title": "忍者喵喵",
   "priority": [
     "閃電雲",
@@ -18,8 +15,6 @@
   "after_tap_delay": 0.8,
   "stable_frames": 1,
   "wheel_tap_delay": 0.4,
-  "card_taps": 2,
-  "card_tap_gap": 0.15,
   "auto_advance": false,
   "read_stage_info": true,
   "advance_timeout": 90,
