@@ -11,6 +11,11 @@
             技能欄滿了（max_trees）就不出新技能；已經選過的升級卡也會再出，但比較少）
             權重照實際戰鬥紀錄 decisions.jsonl 校正：技能欄 3~4 格時約 45% 的卡是新技能，跟實戰差不多
   一場 RUN_PICKS 次選卡
+
+實戰題目（「用實戰出過的卡出題」，2026-12-10 使用者要求，輸的贏的都出）：
+  從 logs/decisions.jsonl 照場次一題題出，局面（技能欄、已學的升級、Boss、角色）和 3 張卡都是實戰當下的，
+  卡面用那張卡真的截圖。你的回答跟模擬的一樣寫進 sim.jsonl（by = "real"、qid 以 real- 開頭），一起學；
+  答完顯示實戰時選了哪張。下一題的局面是實戰真的走下去的（不是照你選的）。
 """
 import json
 import random
@@ -38,6 +43,8 @@ ULT_P = 0.14        # 還沒選大招時，一題出現角色大招卡的機率�
                     # 沒選的話後面還會再出；選了就開了，這場不會再出（使用者 2026-12-04）
 ULT = "ult:"        # 出卡清單裡角色大招卡的寫法：ult:天照（不知道是哪個角色就是 ult:角色大招）
 DECISIONS = LOGS / "decisions.jsonl"
+RUNS = LOGS / "runs.jsonl"
+REAL = "real-"      # 實戰題目的場次、題目編號前綴
 ICON_NAME = {v: k for k, v in treemod.ALIAS.items()}  # 網站系列名 → skills/*.png 檔名
 
 
@@ -123,6 +130,87 @@ def ult_by_loadout():
     return dict(_ULT_LO[1])
 
 
+_REAL_Q = [None, {}]  # [(紀錄檔 mtime, 大小, 大招清單), 結果]
+
+
+def real_questions(tree):
+    """實戰紀錄 decisions.jsonl 照場次分組 → {場次: [題目, ...]}（照時間）。一題 = 實戰當下的局面 state、
+    出的卡 offer（節點；角色大招寫成 ult:名稱）、每張卡的截圖 id、實戰選了第幾張、誰選的。
+    跳過：技能樹對不到又不是角色大招的卡（緊急屏障修復、網站沒收的火球卡，模擬選卡畫不出來也學不到東西）、
+    同一組卡重點留下的重複紀錄。紀錄檔幾千行，照 mtime/大小快取"""
+    ults = frozenset(brainmod.ULT_FAMILIES)
+    try:
+        st = DECISIONS.stat()
+        key = (st.st_mtime_ns, st.st_size, ults, id(tree))
+    except OSError:
+        return {}
+    if _REAL_Q[0] == key:
+        return _REAL_Q[1]
+    out, prev = {}, None
+    try:
+        lines = DECISIONS.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        run, opts, state = d.get("run"), d.get("options") or [], d.get("state") or {}
+        if not run or len(opts) < 2 or not isinstance(d.get("chosen"), int) or not 0 <= d["chosen"] < len(opts):
+            continue
+        k = (run, tuple(o.get("id") for o in opts))
+        if k == prev:
+            continue
+        prev = k
+        offer = []
+        for o in opts:
+            nid, fam = o.get("node"), o.get("family")
+            if nid in tree.nodes:
+                offer.append(nid)
+            elif fam in ults:
+                offer.append(ULT + fam)
+            else:
+                break
+        else:
+            out.setdefault(run, []).append({
+                "qid": f"{REAL}{run}-{state.get('picks', 0)}-{d.get('time', '')}", "state": state, "offer": offer,
+                "ids": [o.get("id") for o in opts], "chosen": d["chosen"], "by": d.get("by")})
+    _REAL_Q[:] = [key, out]
+    return out
+
+
+def run_outcomes():
+    """實戰場次 → 結果文字（「3 星通關」「輸了」）；runs.jsonl 是打完才寫的，還在打的場次沒有"""
+    out = {}
+    try:
+        for line in RUNS.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("outcome") == "fail":
+                out[r.get("run")] = "輸了"
+            elif r.get("outcome") == "result":
+                out[r.get("run")] = f"{r['stars']} 星通關" if r.get("stars") else "通關"
+    except OSError:
+        pass
+    return out
+
+
+def answered_real():
+    """已經回答過的實戰題目 qid"""
+    return {r.get("qid") for r in brainmod.load_answers(SIM_LOG) if str(r.get("qid", "")).startswith(REAL)}
+
+
+def real_left(tree, done=None):
+    """還有沒答完題目的實戰場次 [(場次, 題目)]：打完的在前（還在打的那場最後才出），各自照時間新到舊"""
+    done = answered_real() if done is None else done
+    oc = run_outcomes()
+    left = [(r, qs) for r, qs in real_questions(tree).items() if any(q["qid"] not in done for q in qs)]
+    return sorted(left, key=lambda kv: (kv[0] in oc, kv[1][0].get("qid", "")), reverse=True)
+
+
 def icon_of(cat):
     return ICON_NAME.get(cat, cat)
 
@@ -197,7 +285,7 @@ class Session:
     def _boss_note(self, cat):
         """這個技能對這場的 Boss：吸收 / 打不到 / 免疫（給選配裝時看）"""
         st = self.stage_info()
-        worst = max((brainmod.boss_block(m["traits"], treemod.ELEMENT.get(cat), cat) for m in (st or {}).get("monsters", [])),
+        worst = max((brainmod.boss_block(m["traits"], treemod.ELEMENT.get(cat), cat) for m in (st or {}).get("monsters", []) if m.get("traits") and m.get("boss") is not False),
                     default=0)
         return "吸收" if worst >= brainmod.ABSORB else "打不到" if worst >= 1 else "免疫" if worst > 0 else ""
 
@@ -263,8 +351,59 @@ class Session:
                 return known[name]
         return None
 
+    # ---------- 實戰題目 ----------
+    def real_q(self):
+        """實戰題目的目前這一題（答完了就是最後一題）；不是實戰題目回傳 None"""
+        qs = self.run.get("qs") if self.run.get("real") else None
+        return qs[min(self.run.get("idx", 0), len(qs) - 1)] if qs else None
+
+    def real_summary(self):
+        """選配裝畫面顯示：還有幾場實戰沒答、其中輸的幾場、共幾題"""
+        done = answered_real()
+        left = real_left(self.tree, done)
+        oc = run_outcomes()
+        return {"runs": len(left), "lost": sum(1 for r, _ in left if oc.get(r) == "輸了"),
+                "qs": sum(1 for _, qs in left for q in qs if q["qid"] not in done)}
+
+    def new_real(self):
+        """開一場實戰題目：還有沒答的題目、最近打完的那場，從第一題沒答的開始"""
+        done = answered_real()
+        left = real_left(self.tree, done)
+        if not left:
+            return False
+        run, qs = left[0]
+        stage = qs[0]["state"].get("stage") or {}
+        mons = _monsters()
+        lo = stage.get("loadout")
+        slot = loadouts.slot_of(lo) if lo else None
+        self.run = {"id": REAL + run, "real": run, "no": self._run_no(), "start": [], "picks": [], "done": False,
+                    "bosses": [{"id": m["id"], "name": (mons.get(m["id"]) or {}).get("name") or "Boss"}
+                               for m in stage.get("monsters") or [] if m.get("boss") and m.get("id")],
+                    "loadout": {"slot": slot, "name": lo} if slot else None,
+                    "ult": next((n[len(ULT):] for q in qs for n in q["offer"] if is_ult(n)), None),
+                    "char": stage.get("char"), "stage_no": stage.get("stage"), "outcome": run_outcomes().get(run, ""),
+                    "qs": qs, "idx": next(i for i, q in enumerate(qs) if q["qid"] not in done)}
+        self.history, self.last = [], None
+        self._load_real()
+        self.save()
+        return True
+
+    def _load_real(self):
+        """局面換成第 idx 題當時的（開場技能可能這場中途才認出來，每題用當時的）"""
+        qs, i = self.run["qs"], self.run["idx"]
+        q = qs[i]
+        st = q["state"]
+        self.state = brainmod.state_from_snapshot(self.tree, st, self.levels())
+        self.run["start"] = list(st.get("start") or [])
+        self.run["own"], self.run["sub"] = st.get("own"), list(st.get("sub") or [])
+        self.run["picks"] = [p["offer"][p["chosen"]] for p in qs[:i]]
+        self.offer = list(q["offer"])
+
     def stage_info(self):
         """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式：Boss 特性 + 角色 char）"""
+        q = self.real_q()
+        if q is not None:  # 實戰題目：用當時記的（自動選技能那時拿到的就是這個）
+            return q["state"].get("stage") or None
         mons = {k: v for k, v in _monsters().items()}
         out = []
         for b in self.run.get("bosses", []):
@@ -331,22 +470,34 @@ class Session:
         if self.run.get("done") or self.run.get("choosing") or not (0 <= i < len(self.offer)):
             return None
         pred = self.predict(br)
-        qid = f"{self.run['id']}-{len(self.run['picks'])}"
+        q = self.real_q()
+        qid = q["qid"] if q else f"{self.run['id']}-{len(self.run['picks'])}"
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "qid": qid, "run": self.run["id"],
                "pick": len(self.run["picks"]), "state": self.snapshot(), "levels": self.levels(),
                "options": [{"node": None, "family": n[len(ULT):], "ult": True} if is_ult(n)
                            else {"node": n, "family": self.tree.nodes[n].category} for n in self.offer],
-               "chosen": i, "pred": pred, "by": "sim"}
+               "chosen": i, "pred": pred, "by": "real" if q else "sim"}
+        if q:
+            row["real"] = {"run": self.run["real"], "chosen": q["chosen"], "by": q.get("by"),
+                           "outcome": self.run.get("outcome", "")}
         LOGS.mkdir(exist_ok=True)
         with open(SIM_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         self.history.append({"qid": qid, "state": self.state.to_json(), "offer": self.offer,
-                             "picks": list(self.run["picks"])})
+                             "picks": list(self.run["picks"]), "idx": self.run.get("idx")})
+        self.last = {"chosen": i, "pred": pred, "options": self.offer, "real": q["chosen"] if q else None}
+        if q:  # 實戰題目：下一題是實戰真的走下去的局面
+            self.run["idx"] += 1
+            if self.run["idx"] >= len(self.run["qs"]):
+                self.run["done"], self.offer = True, []
+            else:
+                self._load_real()
+            self.save()
+            return self.last
         nid = self.offer[i]
         if not is_ult(nid):
             self.state.take(nid)
         self.run["picks"].append(nid)
-        self.last = {"chosen": i, "pred": pred, "options": self.offer}
         if len(self.run["picks"]) >= RUN_PICKS:
             self.run["done"] = True
             self.offer = []
@@ -367,8 +518,13 @@ class Session:
         tmp = SIM_LOG.with_suffix(".tmp")
         tmp.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
         tmp.replace(SIM_LOG)
-        self.state = brainmod.state_from_snapshot(self.tree, h["state"], self.levels())
-        self.offer, self.run["picks"], self.run["done"] = h["offer"], h["picks"], False
+        self.run["done"] = False
+        if self.run.get("real"):
+            self.run["idx"] = h["idx"]
+            self._load_real()
+        else:
+            self.state = brainmod.state_from_snapshot(self.tree, h["state"], self.levels())
+            self.offer, self.run["picks"] = h["offer"], h["picks"]
         self.last = None
         self.save()
         return True
@@ -391,12 +547,18 @@ class Session:
                         "sub": c in (self.run.get("sub") or []),
                         "ups": [{"name": n, "times": v} for n, v in ups]})
         stage = self.stage_info()
-        offer = [self.card_view(n, stage) for n in self.offer]
-        return {"run": {"id": self.run["id"], "no": self.run.get("no", 1), "pick": len(self.run["picks"]) + 1,
-                        "total": RUN_PICKS, "done": self.run.get("done", False),
+        q = self.real_q()
+        offer = [self.card_view(n, stage, q["ids"][i] if q and not self.run.get("done") else None)
+                 for i, n in enumerate(self.offer)]
+        real = {"stage": self.run.get("stage_no"), "outcome": self.run.get("outcome", "")} if q else None
+        return {"run": {"id": self.run["id"], "no": self.run.get("no", 1),
+                        "pick": self.run.get("idx", 0) + 1 if q else len(self.run["picks"]) + 1,
+                        "total": len(self.run["qs"]) if q else RUN_PICKS, "real": real,
+                        "done": self.run.get("done", False),
                         "choosing": self.run.get("choosing", False), "loadout": self.run.get("loadout"),
                         "char": self.char_view(self.run.get("char"), self.run.get("ult"))},
                 "loadouts": self.loadout_options(),
+                "real_left": self.real_summary() if self.run.get("choosing") or self.run.get("done") else None,
                 "start": [{"name": c, "icon": icon_of(c), "own": self._own(c), "sub": c in (self.run.get("sub") or [])}
                           for c in self.run["start"]],
                 "bar": bar, "cap": self.cap(), "bosses": bosses,
@@ -417,10 +579,12 @@ class Session:
             return None
         t = self.tree
         o = self.last["options"]
-        p = self.last["pred"]
+        p, r = self.last["pred"], self.last.get("real")
         return {"chosen": self.label(o[self.last["chosen"]]),
                 "pred": self.label(o[p]) if p is not None else None,
-                "hit": p == self.last["chosen"] if p is not None else None}
+                "hit": p == self.last["chosen"] if p is not None else None,
+                "real": self.label(o[r]) if r is not None else None,
+                "real_same": r == self.last["chosen"] if r is not None else None}
 
     def ult_view(self, nid):
         """角色大招卡：不在技能樹裡，沒有開放/封鎖；有實際截圖就用截圖"""
@@ -433,9 +597,13 @@ class Session:
                 "img": self.ult_imgs.get(fam), "times": 0,
                 "tags": [{"k": k, "t": x} for k, x in tags], "unlock": [], "block": []}
 
-    def card_view(self, nid, stage):
+    def card_view(self, nid, stage, img=None):
+        """img = 這張卡的實際截圖 id（實戰題目用那張卡真的截圖；沒給就用這個節點最常出現的那張）"""
         if is_ult(nid):
-            return self.ult_view(nid)
+            v = self.ult_view(nid)
+            if img:
+                v["img"] = img
+            return v
         t, s = self.tree, self.state
         n = t.nodes[nid]
         tags = []
@@ -458,7 +626,7 @@ class Session:
         block = [card_name(t.nodes[m]) for m in s.would_block(nid)] if not n.root else []
         return {"node": nid, "name": card_name(n), "family": n.category, "icon": icon_of(n.category),
                 "el": treemod.ELEMENT.get(n.category, ""), "desc": n.desc, "root": n.root,
-                "img": self.images.get(nid), "times": s.level(nid) if not n.root else 0,
+                "img": img or self.images.get(nid), "times": s.level(nid) if not n.root else 0,
                 "tags": [{"k": k, "t": x} for k, x in tags], "unlock": unlock[:6], "block": block[:6]}
 
 
@@ -501,7 +669,9 @@ def boss_tags(n, stage):
     mons = _monsters()
     sts = {v for k, v in brainmod.STATUS_WORDS.items() if not n.root and k in n.desc}
     for m in stage.get("monsters") or []:
-        tr = m["traits"]
+        tr = m.get("traits")
+        if not tr or m.get("boss") is False:  # 實戰記的關卡資訊也有小怪、沒讀過特性的（traits 是 null）
+            continue
         name = (mons.get(m["id"]) or {}).get("name") or "Boss"
         b = brainmod.boss_block(tr, el, cat)
         if b >= brainmod.ABSORB:

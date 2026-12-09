@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>忍者喵喵 模擬選卡</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
   /* Material 3 深色，顏色跟控制面板（panel.py 的 C）同一套 */
   :root {
@@ -135,6 +136,10 @@
   .done p { color: var(--hint); margin: 0 0 16px; }
   /* 開場前選配裝 */
   .choose { margin: auto; width: min(900px, 100%); }
+  .realbox { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 16px;
+             border: 1px solid var(--line); border-radius: var(--r-md); font-size: 14px; }
+  .realbox span { color: var(--hint); }
+  .realbox .btn { margin-left: auto; }
   .choose h2 { margin: 0 0 4px; font-size: 18px; }
   .choose > p { color: var(--hint); margin: 0 0 14px; font-size: 14px; }
   .los { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
@@ -401,7 +406,10 @@ function render(v) {
   V = v;
   const s = v.sim, r = s.run;
   const lo = r.loadout ? `・第 ${r.loadout.slot} 組${r.loadout.name ? "「" + r.loadout.name + "」" : ""}` : "";
-  $("title").textContent = r.choosing ? `第 ${r.no} 場・先選配裝` : r.done ? `第 ${r.no} 場・選完了${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
+  const rl = r.real ? `實戰・第 ${r.real.stage ?? "?"} 關${r.real.outcome ? "（" + r.real.outcome + "）" : ""}${lo}` : "";
+  $("title").textContent = r.choosing ? `第 ${r.no} 場・先選配裝`
+    : r.real ? (r.done ? `${rl}・答完了` : `${rl}・第 ${r.pick}／${r.total} 題`)
+    : r.done ? `第 ${r.no} 場・選完了${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
   const ch = r.char;
   $("who").hidden = r.choosing || !ch;
   $("who").innerHTML = ch ? `<img src="/char/${ch.id}.png" alt="" onerror="this.style.visibility='hidden'">角色 ${esc(charName(ch))}<small>${ch.name && ch.ult ? "大招 " + esc(ch.ult) : ""}</small>` : "";
@@ -461,22 +469,41 @@ function render(v) {
       : `<div class="choose"><h2>還沒有設定好的配裝</h2>
       <p>到控制面板的「配裝」頁替配裝填上開場技能（角色自帶和飾品給的），這裡就能選。<br>填好後回這頁按 F5 重新整理。</p>
       <button class="btn" id="randRun">先用隨機的開場技能</button></div>`;
+    $("opts").querySelector(".choose").insertAdjacentHTML("beforeend", realBox(s.real_left));
     $("opts").querySelectorAll(".lo").forEach(el => el.onclick = () => startRun(+el.dataset.slot));
     if ($("randRun")) $("randRun").onclick = () => startRun(null);
   } else if (r.done) {
     $("howto").hidden = true;
-    $("opts").innerHTML = `<div class="done"><h2>這場選完了</h2>
+    $("opts").innerHTML = r.real ? `<div class="done"><h2>這場實戰的題目答完了</h2>
+      <p>接著答另一場實戰，或回去模擬一場。</p>
+      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場模擬（N）</button>${realBox(s.real_left)}</div>`
+      : `<div class="done"><h2>這場選完了</h2>
       <p>最後的技能欄：${s.bar.map(b => esc(b.name)).join("、")}。<br>下一場會換 Boss，再選一組配裝。</p>
-      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場（N）</button></div>`;
+      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場（N）</button>${realBox(s.real_left)}</div>`;
     $("nextRun").onclick = newRun;
   } else {
     $("howto").hidden = false;
-    $("howto").innerHTML = HOWTO;
+    $("howto").innerHTML = r.real ? `實戰真的出過的卡，局面也是當時的。<b>點你會選的那張</b>（1／2／3），答完會告訴你實戰時選了哪張。` : HOWTO;
     $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已經沒有卡可以出，按「換一場」。</div>`;
     $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => pick(+el.dataset.i));
   }
+  if ($("realGo")) $("realGo").onclick = realRun;
   renderLearn(v.learn, s.last);
   fitCards();
+}
+
+/* 實戰題目：還有沒答的實戰場次時，選配裝／選完的畫面多一塊 */
+function realBox(L) {
+  if (!L || !L.runs) return "";
+  return `<div class="realbox"><b>用實戰出過的卡出題</b><span>還有 ${L.runs} 場、${L.qs} 題沒答${L.lost ? `（輸的 ${L.lost} 場）` : ""}</span>
+    <button class="btn" id="realGo">開始（R）</button></div>`;
+}
+async function realRun() {
+  if (busy) return;
+  busy = true;
+  prevFams = [];
+  try { render(await api("/api/newrun", { real: true })); } catch (e) { toast(e.message); }
+  busy = false;
 }
 
 function cardHtml(c, i) {
@@ -509,8 +536,9 @@ async function pick(i) {
     render(v);
     const l = v.sim.last;
     if (v.learn.training) setTimeout(refresh, 2000);
-    if (l && l.pred) toast(l.hit ? `選了「${name}」・程式也猜這張` : `選了「${name}」・程式猜的是「${l.pred}」`);
-    else toast(`選了「${name}」`);
+    const rt = l && l.real ? (l.real_same ? "・實戰也選這張" : `・實戰選了「${l.real}」`) : "";
+    if (l && l.pred) toast((l.hit ? `選了「${name}」・程式也猜這張` : `選了「${name}」・程式猜的是「${l.pred}」`) + rt);
+    else toast(`選了「${name}」${rt}`);
   } catch (e) { toast(e.message); }
   busy = false;
 }
@@ -548,7 +576,8 @@ function renderLearn(L, last) {
   if (last && last.pred) {
     lb.hidden = false;
     lb.className = "last " + (last.hit ? "hit" : "miss");
-    lb.innerHTML = last.hit ? `上一題：你選「${esc(last.chosen)}」，程式也猜這張 ✓` : `上一題：你選「${esc(last.chosen)}」，程式猜「${esc(last.pred)}」`;
+    lb.innerHTML = (last.hit ? `上一題：你選「${esc(last.chosen)}」，程式也猜這張 ✓` : `上一題：你選「${esc(last.chosen)}」，程式猜「${esc(last.pred)}」`)
+      + (last.real ? (last.real_same ? "；實戰也選這張" : `；實戰時選了「${esc(last.real)}」`) : "");
   } else lb.hidden = true;
 
   $("applyDot").className = "dot " + (L.training ? "busy" : L.applied ? "on" : "");
@@ -634,6 +663,7 @@ document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
   if (page !== "play" || !V) return;
   const n = parseInt(e.key);
+  if ((e.key === "r" || e.key === "R") && $("realGo")) { realRun(); return; }
   if (V.sim.run.choosing) { if (n >= 1 && n <= V.sim.loadouts.length) startRun(V.sim.loadouts[n - 1].slot); return; }
   if (n >= 1 && n <= V.sim.offer.length) pick(n - 1);
   else if (e.key === "z" || e.key === "Z") undo();

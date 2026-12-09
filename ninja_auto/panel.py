@@ -142,10 +142,18 @@ def load_cfg():
     return json.loads(CONFIG.read_text(encoding="utf-8"))
 
 
-def save_keys(values):
-    """只改指定的欄位；每次都重讀檔案，不會蓋掉選擇器寫進去的卡片分數"""
+# 不再用的設定：auto_advance／advance_any_clear 換成「打法」play_mode／latest_partial（開面板時先換算好才清），
+# adb／serial／device 是 2026-12-09 刪掉的雷電版，ult_slot 換成 ult_skills，其他是更早拿掉的功能
+OBSOLETE_KEYS = ("auto_advance", "advance_any_clear", "adb", "serial", "device", "ult_slot",
+                 "player_level", "card_taps", "card_tap_gap")
+
+
+def save_keys(values, drop=()):
+    """只改指定的欄位（drop 裡的刪掉）；每次都重讀檔案，不會蓋掉選擇器寫進去的卡片分數"""
     cfg = load_cfg()
     cfg.update(values)
+    for k in drop:
+        cfg.pop(k, None)
     tmp = CONFIG.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, CONFIG)  # 一次換掉，執行中的程式不會讀到寫一半的檔案
@@ -316,7 +324,16 @@ class Panel(tk.Tk):
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
+        try:  # 工作列用自己的圖示和分組（不然算成 pythonw，顯示 Python 的圖示）
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("NinjaMeow.AutoSkill")
+        except Exception:
+            pass
         super().__init__()
+        try:  # 標題列、工作列、彈出的小視窗都用 icon.ico（default = 之後開的 Toplevel 也套用）
+            self.iconbitmap(default=str(ROOT / "icon.ico"))
+        except tk.TclError:
+            pass
         # 量視窗大小時會把每頁輪流顯示一次（_fit_screen），量完前先透明，免得看到分頁一頁頁閃過
         self.attributes("-alpha", 0.0)
         global SCALE
@@ -350,6 +367,14 @@ class Panel(tk.Tk):
             try:
                 save_keys({"play_mode": mode, "latest_partial": part})
                 self.cfg.update(play_mode=mode, latest_partial=part)
+            except Exception:
+                pass
+        old = [k for k in OBSOLETE_KEYS if k in self.cfg]
+        if old and "play_mode" in self.cfg:  # 舊設定換算好了才清
+            try:
+                save_keys({}, drop=old)
+                for k in old:
+                    self.cfg.pop(k, None)
             except Exception:
                 pass
         style = ttk.Style(self)  # ttk 只拿來畫深色捲軸（Windows 原生捲軸改不了顏色）

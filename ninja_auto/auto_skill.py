@@ -61,6 +61,7 @@ LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）
 LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
+MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化時抓不到畫面，程式什麼都做不了）
 MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
@@ -130,6 +131,10 @@ def shutting_down():
         return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))  # SM_SHUTTINGDOWN
     except Exception:
         return False
+
+
+class Minimized(RuntimeError):
+    """遊戲視窗被最小化：抓不到畫面"""
 
 
 class GhostFilter:
@@ -405,7 +410,7 @@ class Window:
     def screencap(self):
         self._hwnd()
         if self.u.IsIconic(self.top):
-            raise RuntimeError("遊戲視窗被最小化了：最小化時抓不到畫面（被其他視窗蓋住沒關係）")
+            raise Minimized("遊戲視窗被最小化了：最小化時抓不到畫面（被其他視窗蓋住沒關係）")
         cw, ch = self._client()
         if cw < 100 or ch < 100:
             raise RuntimeError("遊戲視窗太小")
@@ -1134,6 +1139,7 @@ def run(cfg, adv_flag=False):
     # 通關後遊戲不會自己換到下一關（只有打最新一關才會），回大廳還是同一關就自己按「>」（2026-12-05 使用者要求）
     played_stage, next_tries = None, 0
     lost_t, lost_warned = 0.0, False  # 從什麼時候開始一直認不出畫面、通知過了沒
+    min_t, min_warned = 0.0, False    # 遊戲視窗從什麼時候開始最小化、通知過了沒
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
     leave_t, leave_n = 0.0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次
@@ -1169,6 +1175,26 @@ def run(cfg, adv_flag=False):
             print(f"[warn] 讀取設定失敗：{e}")
         try:
             screen = dev.screencap()
+        except Minimized as e:
+            now = time.time()
+            if not min_t:
+                min_t = now
+                print(f"[warn] {e}")
+            elif not min_warned and now - min_t >= MIN_WARN:
+                min_warned = True
+                notify("忍者喵喵：遊戲視窗被最小化了",
+                       "最小化時程式看不到遊戲、什麼都不能做。請把 Google Play 遊戲視窗還原（被其他視窗蓋住沒關係），程式會自動接著做")
+            time.sleep(1)
+            continue
+        except Exception as e:
+            print(f"[warn] {e}")
+            time.sleep(1)
+            continue
+        if min_t:
+            if min_warned:
+                print("[stat] 遊戲視窗還原了，繼續自動操作")
+            min_t, min_warned = 0.0, False
+        try:
             res = det.analyze(screen)
         except Exception as e:
             print(f"[warn] {e}")

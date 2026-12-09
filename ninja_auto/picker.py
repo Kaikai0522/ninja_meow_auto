@@ -1,6 +1,6 @@
 """
 模擬選卡：照技能樹規則模擬一場場戰鬥（開場技能、技能欄、這關的 Boss），每次升級跳出 3 張卡，
-你點你在遊戲裡會選的那張。每答 TRAIN_EVERY 題自動學一次（brain.train），結果寫進 config.json
+你點你在遊戲裡會選的那張。也可以拿實戰出過的卡出題（sim.Session.new_real，輸的贏的都有）。每答 TRAIN_EVERY 題自動學一次（brain.train），結果寫進 config.json
 （brain_weights、brain_taste），自動選技能就照你的選法挑卡（執行中的也會馬上換）。
 另外有「卡片」頁可以合併/刪除截圖存錯的技能卡。
 
@@ -199,6 +199,9 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         if path == "/":
             return self._send(200, (ROOT / "picker.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/favicon.png":
+            got = _file(ROOT / "icon.png", "image/png")
+            return self._send(*((200, *got) if got else (404, b"", "text/plain")))
         if path == "/api/ping":
             TABS.ping(q.get("tab", [""])[0])
             return self._send(200, {"ok": True})
@@ -268,8 +271,11 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/undo":
                 if not s.undo():
                     return self._send(400, {"error": "這場還沒選過，沒有上一題"})
-            elif u.path == "/api/newrun":  # 沒帶 slot = 換一場（先抽 Boss、等你選配裝）；帶 slot = 用那組開場
-                if "slot" not in b:
+            elif u.path == "/api/newrun":  # 沒帶 slot = 換一場（先抽 Boss、等你選配裝）；帶 slot = 用那組開場；real = 實戰題目
+                if b.get("real"):
+                    if not s.new_real():
+                        return self._send(400, {"error": "實戰出過的卡都答完了，打幾場再來"})
+                elif "slot" not in b:
                     s.wait()
                 elif b["slot"] is None and s.loadout_options():
                     return self._send(400, {"error": "請選一組配裝"})
