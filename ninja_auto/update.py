@@ -65,6 +65,7 @@ SKIPPED = "skipped.json"
 EXIT_LATEST = 3                   # 已經是最新版（面板看到 0 才重新開啟）
 MAIN_LOCK, PICKER_PORT = 8799, 8765   # auto_skill.py 綁的鎖、picker.py 的網頁
 NO_WINDOW = 0x08000000
+CHILD_ENV = "NINJA_UPDATE_CHILD"      # _resume_new 開的子程式：再看到 VERSION 比 tag 舊就報錯，不再重裝
 
 
 def say(msg):
@@ -149,6 +150,14 @@ def git_problem(tag):
         _git("merge-base", "--is-ancestor", "HEAD", tag)
     except RuntimeError:
         return "這個資料夾有自己的 commit，請自己用 git 更新"
+    # 新版要加的檔案這裡已經有（沒進版本庫、也沒被忽略）：git merge --ff-only 會失敗
+    added = {ln.strip('"') for ln in _git("diff", "--name-only", "--diff-filter=A", "HEAD", tag).splitlines() if ln}
+    if added:
+        clash = [p.strip('"') for p in _git("ls-files", "--others", "--exclude-standard").splitlines()
+                 if p.strip('"') in added]
+        if clash:
+            return "新版要加的檔案這裡已經有了（" + "、".join(clash[:3]) + (" 等" if len(clash) > 3 else "") + \
+                "），請先移走或自己用 git 更新"
     return None
 
 
@@ -168,25 +177,41 @@ def _installed_files():
     return {}
 
 
+_ZIPS = {}  # 同一個程序裡同一版只下載一次（遷移時三個資料夾都要讀上一版的 index.json）
+
+
 def download_zip(tag):
     """下載那個版本的 zip，回傳 {相對專案根目錄的路徑: 內容}（先下載完，失敗就什麼都還沒動）"""
-    say("下載新版…")
+    if tag in _ZIPS:
+        return _ZIPS[tag]
+    say(f"下載 {tag}…")
     raw = _get(f"https://codeload.github.com/{REPO}/zip/refs/tags/{tag}", timeout=300)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
         prefix = names[0].split("/", 1)[0] + "/"
-        return {n[len(prefix):]: z.read(n) for n in names if n.startswith(prefix)}
+        _ZIPS[tag] = {n[len(prefix):]: z.read(n) for n in names if n.startswith(prefix)}
+    return _ZIPS[tag]
+
+
+DATA_PREFIX = tuple(f"ninja_auto/{d}/" for d in DATA_DIRS)
 
 
 def zip_install(files, tag):
     """新版的檔案蓋過去；上一版有、新版刪掉、本機沒改過的刪掉；記下這一版的檔案清單。
     VERSION 最後才寫：resume 看 VERSION 比 update_pending.json 的版本舊才知道沒裝完，
-    先寫的話（zip 裡它排第一個）裝到一半斷掉，重開會以為裝好了，永遠補不回來"""
+    先寫的話（zip 裡它排第一個）裝到一半斷掉，重開會以為裝好了，永遠補不回來。
+    還沒遷移（本機的混在共用資料夾裡）：共用資料夾先不動、清單留上一版的，新程式遷移完再換（data_behind）"""
+    keep_data = not migrated()
+    if keep_data and not any(k.startswith(DATA_PREFIX) for k in _installed_files()):
+        try:  # 遷移要跟「現在這一版」的清單比：VERSION 還沒換之前先記下來
+            _release_files()
+        except Exception as e:
+            say(f"  [warn] 拿不到目前這一版的檔案清單：{type(e).__name__}: {e}")
     old = _installed_files()
     new = {}
     version = "ninja_auto/VERSION"
     for rel, data in files.items():
-        if rel.startswith("ninja_auto/local/"):
+        if rel.startswith("ninja_auto/local/") or keep_data and rel.startswith(DATA_PREFIX):
             continue
         new[rel] = blob_sha(data)
         if rel == version:
@@ -195,9 +220,12 @@ def zip_install(files, tag):
         if file_sha(p) != new[rel]:
             write_atomic(p, data)
     for rel, h in old.items():
-        if rel not in new and same_file(TOP / rel, h):
+        if keep_data and rel.startswith(DATA_PREFIX):
+            new[rel] = h
+        elif rel not in new and same_file(TOP / rel, h):
             (TOP / rel).unlink()
-    localdata.write_json(INSTALLED, {"tag": tag, "files": new}, indent=None)
+    localdata.write_json(INSTALLED, {"tag": tag, "files": new, **({"data_behind": True} if keep_data else {})},
+                         indent=None)
     if version in files and file_sha(TOP / version) != new[version]:
         write_atomic(TOP / version, files[version])
 
@@ -274,6 +302,8 @@ def skip():
         info = localdata.read_json(PENDING, {})
         if not MIGRATED.exists() and info.get("step") == "migrate":
             localdata.write_json(MIGRATED, {"skipped": time.strftime("%Y-%m-%d %H:%M:%S")})
+        if info.get("step") == "aliases":  # 記成套用過：不然下次開面板又失敗、又擋住「開始」
+            localdata.mark_aliases_applied()
         PENDING.unlink()
         say("略過上次沒做完的更新")
         n += 1
@@ -290,27 +320,48 @@ def _shipped(git):
             out[path[len("ninja_auto/"):]] = meta.split()[2]
         return out
     files = _installed_files()
-    if not files:
+    if not any(k.startswith(DATA_PREFIX) for k in files):  # 沒有清單，或清單裡沒有共用資料夾的
         files = _release_files()
     return {k[len("ninja_auto/"):]: v for k, v in files.items() if k.startswith("ninja_auto/")}
 
 
 def _release_files():
     """下載版又沒有檔案清單（舊版更新沒記、自己解壓縮的）：
-    共用的 index.json 沒有出現次數 = 剛下載、還沒用過，沒有本機的東西要搬，全部算共用的（回 {}，ok() 一律 True）；
-    有出現次數 = 舊的版面用過，下載 VERSION 那一版的 zip 拿檔案清單來比，不然本機新增的會被當成共用的留在原地"""
+    共用的 index.json 沒有出現次數 = 剛下載、還沒用過，沒有本機的東西要搬，共用資料夾現在的樣子就是版本庫的；
+    有出現次數 = 舊的版面用過，下載 VERSION 那一版的 zip 拿檔案清單來比，不然本機新增的會被當成共用的留在原地。
+    清單記進 local/installed.json：下次更新才知道新版刪掉了哪些檔案"""
     used = any(f in e for d in ("cards", "monsters", "characters")
                for e in localdata.read_json(ROOT / d / "index.json", {}).values() for f in localdata.STAT_FIELDS)
-    if not used:
-        return {}
     ver = current_version()
-    if not vkey(ver) or vkey(ver) == (0,):
-        raise RuntimeError("不知道這個資料夾是哪一版，分不出哪些卡片是本機記錄的。請按「回報問題」")
-    say(f"下載 v{ver} 的檔案清單來比對…")
-    return {rel: blob_sha(b) for rel, b in download_zip(f"v{ver}").items()}
+    if not used:
+        files = {p.relative_to(TOP).as_posix(): file_sha(p)
+                 for d in DATA_DIRS for p in (ROOT / d).rglob("*") if p.is_file()}
+    else:
+        if not vkey(ver) or vkey(ver) == (0,):
+            raise RuntimeError("不知道這個資料夾是哪一版，分不出哪些卡片是本機記錄的。請按「回報問題」")
+        say(f"下載 v{ver} 的檔案清單來比對…")
+        files = {rel: blob_sha(b) for rel, b in download_zip(f"v{ver}").items()}
+    if files and vkey(ver):
+        old = localdata.read_json(INSTALLED, {})
+        localdata.write_json(INSTALLED, {**old, "tag": old.get("tag") or f"v{ver}",
+                                         "files": {**files, **old.get("files", {})}}, indent=None)
+    return files
 
 
-def _pristine(folder, git, work, ok):
+def _shipped_index(folder, base):
+    """下載版：上一版真正的 index.json（VERSION 那一版的 zip 裡、hash 跟清單一樣才用）；拿不到回 None"""
+    h, ver = base.get(f"{folder}/index.json"), current_version()
+    if not h or not vkey(ver):
+        return None
+    try:
+        data = download_zip(f"v{ver}").get(f"ninja_auto/{folder}/index.json")
+        return json.loads(data) if data is not None and blob_sha(data) == h else None
+    except Exception as e:
+        say(f"  [warn] 拿不到 v{ver} 的 {folder}/index.json：{type(e).__name__}: {e}")
+        return None
+
+
+def _pristine(folder, git, work, ok, base):
     """版本庫裡的 index.json（還沒被本機改過的樣子）"""
     if git:
         try:
@@ -319,6 +370,9 @@ def _pristine(folder, git, work, ok):
             return {}
     if ok(f"{folder}/index.json"):
         return work
+    real = _shipped_index(folder, base)
+    if real is not None:
+        return real
     # 下載版、index.json 被改過：圖片跟版本庫一樣的那幾筆算共用的（拿掉出現次數）
     return {k: {f: v for f, v in e.items() if f not in localdata.STAT_FIELDS}
             for k, e in work.items() if ok(f"{folder}/{k}.png")}
@@ -360,7 +414,7 @@ def migrate():
     for folder, prefix in localdata.STORES:
         st = localdata.Store(folder)
         work = localdata.read_json(st.shared_index, {})
-        pristine = _pristine(folder, git, work, ok)
+        pristine = _pristine(folder, git, work, ok, base)
         over = localdata.read_json(st.local_index, {})
         taken = set(work) | set(over) | set(pristine) | set(mapping.values())
         for k in list(work) + list(over):  # 本機新增的流水號換成亂數編號（兩個人的 c0173 收進共用時才不會撞號）
@@ -387,6 +441,13 @@ def migrate():
             for k in pristine:
                 if k not in work:
                     over[k] = {localdata.REMOVED: True}
+        if not git:  # 下載版拿不到上一版的 index.json 時：清單裡有圖、本機 index 和圖都沒有的 = 本機刪掉的
+            for rel in base:
+                folder_, _, name = rel.partition("/")
+                if folder_ == st.folder and "/" not in name and name.endswith(".png"):
+                    k = _split(name)[0]
+                    if k not in work and k not in pristine and not (ROOT / rel).exists():
+                        over[k] = {localdata.REMOVED: True}
         localdata.write_json(st.local_index, over)
         for p in sorted(st.shared_dir.glob("*.png")):
             if not ok(f"{st.folder}/{p.name}"):
@@ -443,13 +504,20 @@ def resume():
     """上次沒做完的做完、遷移、套用作者的合併表。可以重跑。回傳 True = 換了程式（要用新的程式再跑一次）。
     update_pending.json 記的版本比 VERSION 新 = 換新版做到一半：會再下載一次（只有這種時候 launch.py 會連網）"""
     import update_legacy
+    who = busy()
+    if who:  # start.bat 開第二次：別跟正在跑的主迴圈、模擬選卡搶著改本機資料和紀錄檔
+        say(f"{who}還在執行，這次先不整理本機資料")
+        return False
     for snap in legacy_pending():  # 舊版更新做到一半：用舊的合併程式做完
         say(f"上次更新還沒把本機資料合併回去，接著做（{snap.relative_to(ROOT)}）…")
         for line in update_legacy.merge_data(snap).report:
             say("  " + line)
     if not migrated() and MIGRATED.exists():  # 上次遷移失敗、按了略過：再試一次，失敗也不擋「開始」
         try:
-            backup()
+            info = localdata.read_json(MIGRATED, {})
+            if not info.get("backup"):  # 只備份一次：不然每次開面板都多一份
+                info["backup"] = str(backup())
+                localdata.write_json(MIGRATED, info)
             migrate()
         except Exception as e:
             say(f"[warn] 本機資料還是沒搬到 local/：{type(e).__name__}: {e}")
@@ -457,27 +525,44 @@ def resume():
     try:
         if not MIGRATED.exists():
             _set_pending(step=step)
-            backup()
+            _backup_once()
             migrate()
+        inst = localdata.read_json(INSTALLED, {})
+        if inst.get("data_behind") and migrated() and not has_git():  # 沒遷移時更新的：共用資料夾現在才換
+            step = "install"
+            say("本機資料搬好了，換上新版的共用資料…")
+            install(inst["tag"])
         info = localdata.read_json(PENDING, {})
         tag = info.get("tag")
         if tag and vkey(current_version()) < vkey(tag):  # 換新版做到一半
             step = "install"
+            if os.environ.get(CHILD_ENV):  # 新程式還是看到舊的 VERSION：再裝也一樣，別一直開新程序
+                raise RuntimeError(f"換成 {tag} 了，但 VERSION 還是 {current_version()}，版本號對不上。請按「回報問題」")
             say(f"上次換成 {tag} 沒做完，接著做…")
             install(tag)
             return True
         step = "aliases"
         if localdata.pending_aliases():
             _set_pending(step=step)
-            backup()
+            _backup_once()
         localdata.apply_aliases(say)
-        localdata.tidy(say)
     except Exception as e:
         _set_pending(step=step, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc(),
                      error_time=time.strftime("%Y-%m-%d %H:%M:%S"))
         raise
+    try:  # 只是清掉重複的：失敗也不擋「開始」，下次開面板再試
+        localdata.tidy(say)
+    except Exception as e:
+        say(f"[warn] 整理本機資料失敗：{type(e).__name__}: {e}")
     PENDING.unlink(missing_ok=True)
+    prune_backups()
     return False
+
+
+def _backup_once():
+    """這次沒做完的更新已經備份過就不再備份（一直失敗時每次開面板都會跑到這裡）"""
+    if not localdata.read_json(PENDING, {}).get("backup"):
+        _set_pending(backup=str(backup()))
 
 
 def install(tag, files=None):
@@ -499,7 +584,8 @@ def _resume_new():
     sys.stdout.flush()
     # 要明確給 stdout：CREATE_NO_WINDOW 不會自動繼承輸出，面板就看不到新程式印的東西
     r = subprocess.call([sys.executable, str(ROOT / "update.py"), "--resume"], cwd=ROOT,
-                        creationflags=NO_WINDOW, stdout=sys.stdout, stderr=sys.stdout)
+                        creationflags=NO_WINDOW, stdout=sys.stdout, stderr=sys.stdout,
+                        env=dict(os.environ, **{CHILD_ENV: "1"}))
     if r:
         raise RuntimeError("換成新版了，但整理本機資料失敗（錯誤在上面）。可以重試或略過")
 
@@ -516,9 +602,8 @@ def check():
     newer = [r for r in rel if vkey(r["tag_name"]) > vkey(cur)]
     st = {"current": cur or "不知道", "latest": rel[0]["tag_name"], "tag": rel[0]["tag_name"],
           "available": bool(newer), "changes": [f"{r['tag_name']}：{ln}" for r in newer for ln in _notes(r)]}
-    if newer and not migrated():
-        st["problem"] = "本機的卡片等資料還沒搬到 local/（重新開啟面板會再試）。一直這樣的話請按「回報問題」"
-    elif newer and has_git():
+    # 還沒遷移也能更新（新版可能修好了遷移）：下載版先不動共用資料夾（zip_install），git 版改過的 index.json 會被 git_problem 擋下
+    if newer and has_git():
         try:
             st["problem"] = git_problem(st["tag"])
         except Exception as e:

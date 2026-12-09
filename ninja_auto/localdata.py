@@ -234,8 +234,8 @@ def _combine(a, b):
 def _remap(v, mapping):
     if isinstance(v, str):
         return mapping.get(v, v)
-    if isinstance(v, list):
-        return [_remap(x, mapping) for x in v]
+    if isinstance(v, list):  # 對到 None（作者刪掉的）就拿掉，不留 null
+        return [_remap(x, mapping) for x in v if not (isinstance(x, str) and x in mapping and mapping[x] is None)]
     if isinstance(v, dict):
         out = {}
         for k, x in v.items():
@@ -361,6 +361,15 @@ def apply_aliases(say=print):
     return mapping
 
 
+def mark_aliases_applied():
+    """略過合併表：現在的都記成套用過（update.py --skip）"""
+    done = read_json(APPLIED, {})
+    for folder, _ in STORES:
+        lst = done.setdefault(folder, [])
+        lst.extend(o for o in read_json(ROOT / folder / "aliases.json", {}) if o not in lst)
+    write_json(APPLIED, done)
+
+
 def remap_node_overrides(mapping):
     """local/node_overrides.json 的卡片編號（key）跟著換"""
     ov = read_json(NODE_OVERRIDES, None)
@@ -382,7 +391,9 @@ def tidy(say=print):
         for k in list(over):
             o = over[k]
             if k in shared:
-                if (st.local_dir / f"{k}.png").exists():  # 共用的編號、本機也有圖 = 本機新增的被收進去了
+                # 共用的編號、本機也有圖 = 本機新增的被收進去了。本機新增的都是亂數編號（遷移時換過）；
+                # 流水號的是共用卡、圖跟版本庫不同被遷移搬過來的，本機改的欄位要留著
+                if (st.local_dir / f"{k}.png").exists() and not is_legacy(k):
                     promoted.append(k)
                     o = {f: v for f, v in o.items() if f in STAT_FIELDS}
                 else:
