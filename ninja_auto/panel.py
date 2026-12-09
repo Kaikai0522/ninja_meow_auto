@@ -165,6 +165,30 @@ def python_exe():
     return str(exe.with_name("python" + exe.suffix)) if exe.stem.lower() == "pythonw" else str(exe)
 
 
+def win_icon(win, _done={}):
+    """工作列和標題列的圖示直接用 WM_SETICON 給剛好的大小（顯示縮放 225% 時大 72、小 36）。
+    Tk 的 iconbitmap 只設在視窗類別上，工作列拿小的去放大顯示，糊成一團（2026-12-10 使用者反映）。
+    視窗第一次顯示時 Tk 會換一個外框視窗（wm_frame 變了），之前設的跟著丟掉，所以每次 <Map> 都看一下"""
+    try:
+        frame = win.wm_frame()
+        if _done.get(str(win)) == frame:
+            return
+        _done[str(win)] = frame
+        import ctypes
+        u = ctypes.windll.user32
+        u.LoadImageW.restype = ctypes.c_void_p
+        u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        hwnd = int(frame, 16)
+        for which, metric in ((1, 11), (0, 49)):  # ICON_BIG = SM_CXICON、ICON_SMALL = SM_CXSMICON
+            n = u.GetSystemMetrics(metric)
+            h = u.LoadImageW(None, str(ROOT / "icon.ico"), 1, n, n, 0x10)  # IMAGE_ICON、LR_LOADFROMFILE
+            if h:
+                u.SendMessageW(hwnd, 0x80, which, h)  # WM_SETICON
+    except Exception:
+        pass
+
+
 def mono():
     fam = set(tkfont.families())
     return next((f for f in ("Cascadia Mono", "Consolas") if f in fam), UI)
@@ -330,10 +354,11 @@ class Panel(tk.Tk):
         except Exception:
             pass
         super().__init__()
-        try:  # 標題列、工作列、彈出的小視窗都用 icon.ico（default = 之後開的 Toplevel 也套用）
+        try:  # 標題列、彈出的小視窗都用 icon.ico（default = 之後開的 Toplevel 也套用）
             self.iconbitmap(default=str(ROOT / "icon.ico"))
         except tk.TclError:
             pass
+        self.bind("<Map>", lambda e: win_icon(self) if e.widget is self else None, add="+")
         # 量視窗大小時會把每頁輪流顯示一次（_fit_screen），量完前先透明，免得看到分頁一頁頁閃過
         self.attributes("-alpha", 0.0)
         global SCALE

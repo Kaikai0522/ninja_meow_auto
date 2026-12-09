@@ -28,7 +28,7 @@
 - 圓角卡片、開關、單選、膠囊形 − 數值 + 都是 Canvas 自畫。單選是分段按鈕（`_chips`）：一條 `muted` 底色軌道撐滿卡片寬，每格等寬（grid `uniform`），選到的那格 `seg_on` 底色，沒選到的只有文字；`Btn` 被拉寬時照實際大小畫。`rrect` 用四個圓＋兩個矩形畫（平滑多邊形畫出來是方的）；邊距用 `d()` 跟著顯示縮放放大。
 - 有開 Windows 顯示縮放，所以要 `SetProcessDpiAwareness`；說明文字的 `wraplength` 用英吋。tkinter 只在半形空格斷行，說明文字少放空格，要放就用不換行空格 ` `。
 - 彈出的小視窗用 `_center` 放在面板中間（預設會跑到螢幕左上角）。
-- **圖示**（2026-12-10 使用者從 4 個自畫的候選和網路素材裡選了「選卡貓爪」）：`icon.ico`（16~256 多尺寸）、`icon.png`（256，模擬選卡的 `/favicon.png`）。面板 `iconbitmap(default=...)` 讓之後開的小視窗也套用；`SetCurrentProcessExplicitAppUserModelID` 讓工作列用自己的圖示，不然算成 pythonw 的 Python 圖示。圖是用 Pillow 畫的（深灰圓角底、三張卡、中間淡藍卡上深藍貓爪、右下綠色勾），要改就照這個重畫成同樣兩個檔。
+- **圖示**（2026-12-10 使用者從 4 個自畫的候選和網路素材裡選了「選卡貓爪」）：`icon.ico`（16~256 多尺寸）、`icon.png`（256，模擬選卡的 `/favicon.png`）。面板 `iconbitmap(default=...)` 讓之後開的小視窗也套用；`SetCurrentProcessExplicitAppUserModelID` 讓工作列用自己的圖示，不然算成 pythonw 的 Python 圖示。**工作列會糊**（2026-12-10 使用者反映）：`iconbitmap` 只設在視窗類別上，工作列拿小的放大；所以 `win_icon` 再用 `WM_SETICON` 給剛好的大小（`SM_CXICON`／`SM_CXSMICON`，225% 時 72／36），而且要在 `<Map>` 之後設：視窗第一次顯示時 Tk 換了外框視窗（`wm_frame` 變了），之前設的會跟著丟掉。ico 裡要有各種縮放剛好的大小（16~256，含 36、54、72），沒有的話 Windows 拿相近的放大也會糊。圖用 `python make_icon.py`（Pillow）畫，改設計就改它再重產生。
 - **舊設定**：開面板時把 `OBSOLETE_KEYS`（`auto_advance`、`advance_any_clear`、雷電版的 `adb`/`serial`/`device`、`ult_slot` 等）從 `config.json` 刪掉，要先換算成 `play_mode` 才刪；`save_keys(values, drop=...)`。
 
 ### 各頁

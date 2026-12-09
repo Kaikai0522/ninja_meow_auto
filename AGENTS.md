@@ -48,7 +48,7 @@
 | `update.py` | 面板「更新」：比 `VERSION` 和 GitHub Release → 備份 `local/` 和紀錄 → 換成新版（git 或下載 zip）→ 套用作者的合併表；`--resume` 接著做沒做完的、第一次把舊版面搬進 `local/`（`update_legacy.py` 只接手舊版更新做到一半的），見 [ui.md](docs/dev/ui.md#更新updatepy) |
 | `release.py`、`collect.py` | 作者用：發佈新版（改 `VERSION`、tag、`gh release create`）；把問題回報 zip 裡別人的 `local/` 收進共用資料 |
 | `bugreport.py` | 問題回報：`logs/run.log`、`logs/recent_shots/`（主迴圈存的最近截圖）、打包 `logs/reports/*.zip`、GitHub issue 網址，見 [ui.md](docs/dev/ui.md#問題回報bugreportpy) |
-| `icon.ico`、`icon.png` | 面板和模擬選卡網頁的圖示（選卡貓爪），見 [ui.md](docs/dev/ui.md#外觀) |
+| `icon.ico`、`icon.png` | 面板和模擬選卡網頁的圖示（選卡貓爪，`make_icon.py` 產生），見 [ui.md](docs/dev/ui.md#外觀) |
 | `skills/*.png` | 技能**系列**圖示庫（檔名 = 系列名）；技能樹沒有的卡（緊急屏障修復）用標題當檔名；`skills/_ult/` 放角色大招圖示，這個資料夾就是大招清單；`skills/_bar/` 技能欄樣板。主迴圈新存的圖示都寫 `local/skills/` 同樣的位置；標題讀不出來、或系列不能確定的放 `local/skills/_unknown/` |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |
 | `logs/picks.csv` | 每次選卡紀錄 |
