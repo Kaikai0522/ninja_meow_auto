@@ -181,6 +181,12 @@ class GhostFilter:
                     if not mpo_disabled():
                         print("[win ] 這是 Windows 的 MPO（多平面疊加）造成的，Discord 直播也會閃。根治：雙擊程式資料夾裡 "
                               "「修正截圖閃爍\\修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
+                        notify("忍者喵喵：截圖會閃爍",
+                               "程式先濾掉舊畫面繼續跑。根治：雙擊程式資料夾「修正截圖閃爍」裡的"
+                               "「修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
+                    else:
+                        notify("忍者喵喵：截圖會閃爍",
+                               "擷取到的畫面一直夾著舊畫面，程式先濾掉繼續跑；如果選卡或結算判斷出錯，請按「回報問題」")
             elif self.dropped:
                 print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
                 self.dropped = 0

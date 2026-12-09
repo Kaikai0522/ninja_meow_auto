@@ -37,7 +37,7 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
          text="#E2E2E9", hint="#C4C6D0", ring="#A8C7FA", sel="#3E4759", sel_fg="#DCE2F9",
          go="#A8C7FA", go_hi="#BCD3FB", go_fg="#062E6F", stop="#FFB4AB", stop_hi="#FFC9C3", stop_fg="#690005",
          run="#8DD5A4", ok="#8DD5A4", err="#FFB4AB", warn="#F5D58A", idle="#8E9099",
-         log_bg="#0C0E13", track="#33353A", knob_on="#062E6F", knob_off="#8E9099")
+         log_bg="#0C0E13", track="#33353A", chip="#2A2D33", line="#4A4E57", knob_on="#062E6F", knob_off="#8E9099")
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
               "init": C["hint"], "win": C["hint"], "cfg": C["hint"], "run": "#8DD5A4", "state": C["hint"],
@@ -104,6 +104,36 @@ SCALE = 1.0  # 顯示縮放（Panel 啟動時量）
 def d(n):
     """把「100% 縮放時的像素」換成實際像素；Tk 的字會跟著縮放，但數字邊距不會"""
     return max(1, int(round(n * SCALE))) if n else 0
+
+
+# ---------- 字型（視窗拉大時跟著放大）----------
+# 全部字型都是具名字型：F(9) 拿到「基準 9 點」那個字型，ZOOM 改了就把每個字型重設大小，
+# 元件不用重建字就會變大；Btn、開關這種自己量字寬的，登記在 REDRAW 裡重新量
+FONTS = {}     # (基準大小, 粗細, 字族) → tkfont.Font
+ZOOM = 1.0     # 目前放大倍數（Panel._rezoom 依視窗大小算）
+REDRAW = []    # 字變大後要重新量大小的元件（已經刪掉的會自動移除）
+
+
+def F(size, weight="normal", fam=UI):
+    key = (size, weight, fam)
+    if key not in FONTS:
+        FONTS[key] = tkfont.Font(family=fam, size=round(size * ZOOM), weight=weight)
+    return FONTS[key]
+
+
+def set_zoom(z):
+    global ZOOM
+    ZOOM = z
+    for (size, _, _), f in FONTS.items():
+        f.configure(size=round(size * z))
+    alive = []
+    for fn in REDRAW:
+        try:
+            fn()
+            alive.append(fn)
+        except tk.TclError:  # 元件已經刪掉了
+            pass
+    REDRAW[:] = alive
 
 
 def load_cfg():
@@ -183,14 +213,15 @@ BTN_COLORS = {  # (底色, 滑過底色, 文字)；底色 None = 平常不畫底
     "go": (C["go"], C["go_hi"], C["go_fg"]),
     "stop": (C["stop"], C["stop_hi"], C["stop_fg"]),
     "ghost": (C["muted"], C["hover"], C["text"]),
-    "chip": (C["muted"], C["hover"], C["hint"]),
+    "chip": (C["chip"], C["hover"], C["text"]),   # 有外框（OUTLINED），一看就知道是按鈕
     "chip_on": (C["sel"], C["sel"], C["sel_fg"]),
     "seg": (None, C["hover"], C["hint"]),        # 分段單選：沒選到的只有文字
     "seg_on": (C["sel"], C["sel"], C["sel_fg"]),
     "nav": (None, C["hover"], C["hint"]),
     "nav_on": (C["sel"], C["sel"], C["sel_fg"]),
-    "link": (None, None, C["hint"]),
+    "tool": (C["chip"], C["hover"], C["text"]),   # 導覽列下方的工具按鈕（模擬選卡、回報問題、檢查更新）
 }
+OUTLINED = {"chip", "tool", "ghost"}
 
 
 class Tip:
@@ -212,7 +243,7 @@ class Tip:
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
         tw.attributes("-topmost", True)
-        tk.Label(tw, text=self.text, bg=C["muted"], fg=C["text"], font=(UI, 9), justify="left",
+        tk.Label(tw, text=self.text, bg=C["muted"], fg=C["text"], font=F(9), justify="left",
                  padx=d(8), pady=d(5)).pack()
 
     def _hide(self, _=None):
@@ -230,7 +261,7 @@ class Btn(tk.Canvas):
     def __init__(self, parent, text, kind, command, font=None, padx=16, pady=7, r=PILL, width=None, anchor="c"):
         super().__init__(parent, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2", takefocus=1)
         self.text, self.kind, self.cmd, self.anchor = text, kind, command, anchor
-        self.font = tkfont.Font(font=font or (UI, 10))
+        self.font = font if isinstance(font, tkfont.Font) else F(10)
         self.padx, self.pady, self.minw, self.r = d(padx), d(pady), width and d(width), d(r)
         self.hover = self.focus = False
         for ev, fn in (("<Enter>", lambda e: self._set(hover=True)), ("<Leave>", lambda e: self._set(hover=False)),
@@ -239,6 +270,7 @@ class Btn(tk.Canvas):
                        ("<FocusOut>", lambda e: self._set(focus=False)), ("<Configure>", lambda e: self.draw())):
             self.bind(ev, fn)
         self.set(text, kind)
+        REDRAW.append(self.set)  # 字放大時重新量按鈕大小
 
     def _click(self, e):
         if 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height():
@@ -264,10 +296,12 @@ class Btn(tk.Canvas):
         fill = hi if self.hover and hi else bg
         if self.focus:
             rrect(self, 1, 1, W - 2, H - 2, self.r + m, outline=C["ring"], width=d(1.5))
-        if fill:
+        if fill and self.kind in OUTLINED:  # 外框：先畫一層框色，再往內縮 1 像素畫底色
+            b = max(1, d(1))
+            rrect(self, x0, y0, x1, y1, self.r, fill=C["line"])
+            rrect(self, x0 + b, y0 + b, x1 - b, y1 - b, max(0, self.r - b), fill=fill)
+        elif fill:
             rrect(self, x0, y0, x1, y1, self.r, fill=fill)
-        if self.kind == "link" and self.hover:
-            fg = C["text"]
         x = (x0 + x1) / 2 if self.anchor == "c" else x0 + self.padx
         self.create_text(x, (y0 + y1) / 2, text=self.text, fill=fg, font=self.font,
                          anchor="center" if self.anchor == "c" else "w")
@@ -287,7 +321,7 @@ class Panel(tk.Tk):
         SCALE = self.winfo_fpixels("1i") / 96
         self.title("忍者喵喵 自動選技能")
         self.configure(bg=C["bg"])
-        self.option_add("*Font", (UI, 10))
+        self.option_add("*Font", F(10))
         self.mono = mono()
         self.proc = None            # 自動選技能
         self.stopping = False       # 是使用者按停止的（不算出錯）
@@ -334,9 +368,9 @@ class Panel(tk.Tk):
         g = d(GAP)
         self.rail = rail = tk.Frame(self, bg=C["rail"], padx=d(14), pady=d(18))
         rail.pack(side="left", fill="y")
-        tk.Label(rail, text="忍者喵喵", bg=C["rail"], fg=C["text"], font=(UI, 15, "bold")).pack(anchor="w", padx=d(6))
-        tk.Label(rail, text="自動選技能", bg=C["rail"], fg=C["hint"], font=(UI, 9)).pack(anchor="w", padx=d(6))
-        self.run_btn = Btn(rail, "▶  開始", "go", self._toggle_run, font=(UI, 12, "bold"), padx=22, pady=12,
+        tk.Label(rail, text="忍者喵喵", bg=C["rail"], fg=C["text"], font=F(15, "bold")).pack(anchor="w", padx=d(6))
+        tk.Label(rail, text="自動選技能", bg=C["rail"], fg=C["hint"], font=F(9)).pack(anchor="w", padx=d(6))
+        self.run_btn = Btn(rail, "▶  開始", "go", self._toggle_run, font=F(12, "bold"), padx=22, pady=12,
                            r=16, width=150)
         self.run_btn.pack(anchor="w", pady=(d(20), d(22)))
         self.main = main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
@@ -347,11 +381,20 @@ class Panel(tk.Tk):
                                  anchor="w")
             self.nav[name].pack(anchor="w", pady=(0, d(4)))
             self.page[name] = p = tk.Frame(main, bg=C["bg"])
-            tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=(UI, 18)).pack(anchor="w", pady=(0, g))
-        Btn(rail, "◇  模擬選卡", "ghost", self._open_picker, padx=16, pady=8, width=150).pack(side="bottom", anchor="w")
+            tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=F(18)).pack(anchor="w", pady=(0, g))
+        # 導覽列下方：每頁都用得到的工具，一樣大小、有外框的按鈕（回報問題以前藏在紀錄框角落，找不到）
+        tools = tk.Frame(rail, bg=C["rail"])
+        tools.pack(side="bottom", fill="x")
+        tk.Frame(tools, bg=C["muted"], height=d(1)).pack(fill="x", pady=(0, d(12)))
+        tk.Label(tools, text="工具", bg=C["rail"], fg=C["hint"], font=F(9, "bold")).pack(anchor="w", padx=d(6),
+                                                                                       pady=(0, d(6)))
         self.upd_info, self.upd_win, self.upd_proc = None, None, None
-        self.upd_btn = Btn(rail, "檢查更新", "link", self._update_dialog, font=(UI, 9), padx=16, pady=4, width=150)
-        self.upd_btn.pack(side="bottom", anchor="w", pady=(0, d(6)))
+        for text, cmd in (("◇  模擬選卡", self._open_picker), ("⚑  回報問題", self._report_dialog),
+                          ("⟳  檢查更新", self._update_dialog)):
+            b = Btn(tools, text, "tool", cmd, padx=16, pady=7, r=CHIP_R + 2, width=150, anchor="w")
+            b.pack(fill="x", pady=(0, d(6)))
+        self.upd_btn = b
+        Tip(self.upd_btn, "看有沒有新版本，有的話一鍵更新")
         if updater.pending_backups():
             self.upd_btn.set("⚠  更新沒做完", "stop")
 
@@ -375,7 +418,7 @@ class Panel(tk.Tk):
             for title, rows in part:
                 self._section(col, title, rows).pack(fill="x", pady=(0, g))
         self.saved = tk.Label(self.page["設定"], text="改了馬上存，執行中也會套用", bg=C["bg"], fg=C["hint"],
-                              font=(UI, 9))
+                              font=F(9))
         self.saved.pack(anchor="w")
 
         # 選技能：選技能方式 + 兩個要使用者按的工具
@@ -456,12 +499,37 @@ class Panel(tk.Tk):
         self.minsize(min(w, d(900)), min(h, d(560)))
         self.update_idletasks()  # 先畫好「狀態」頁、移到正中間，再顯示
         self.attributes("-alpha", 1.0)
+        self.base_size, self.zoom_job = (w, h), None  # 剛打開的大小 = 字放大 1 倍
+        self.bind("<Configure>", self._on_resize, add="+")
         self.after(300, self._refresh_bosses)  # 面板出現後再建 Boss 卡片，第一次點 Boss 頁才不會卡
+
+    ZOOM_MAX = 1.4   # 視窗拉大時字最多放大到幾倍（邊距不放大，所以不用跟視窗等比例）
+
+    def _on_resize(self, e):
+        if e.widget is self:  # 每個子元件也會收到 <Configure>，只看主視窗；拖拉時最後停下來才算
+            if self.zoom_job:
+                self.after_cancel(self.zoom_job)
+            self.zoom_job = self.after(150, self._rezoom)
+
+    def _rezoom(self):
+        """視窗比剛打開時大，字和按鈕就跟著放大（取寬、高放大比例較小的那個，每 0.05 一級）"""
+        self.zoom_job = None
+        w0, h0 = self.base_size
+        r = min(self.winfo_width() / w0, self.winfo_height() / h0)
+        z = round(max(1.0, min(self.ZOOM_MAX, 1 + (r - 1) * 0.8)) * 20) / 20
+        if z == ZOOM:
+            return
+        set_zoom(z)
+        if hasattr(self, "slot_cols"):  # 配裝列表的欄寬是照字寬量的：重量、重畫
+            del self.slot_cols
+            self._slot_grid(self.slot_head)
+            if self.page["配裝"].winfo_ismapped():
+                self._refresh_loadouts()
 
     # ---------- 區塊 ----------
     def _section(self, parent, title, rows):
         box = Box(parent)
-        tk.Label(box.inner, text=title, bg=C["card"], fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w", pady=(0, d(4)))
+        tk.Label(box.inner, text=title, bg=C["card"], fg=C["hint"], font=F(9, "bold")).pack(anchor="w", pady=(0, d(4)))
         for row in rows:
             self._row(box.inner, *row)
         for key in getattr(self, "stacks", {}):
@@ -506,12 +574,12 @@ class Panel(tk.Tk):
             line = tk.Frame(row, bg=bg)
             line.pack(fill="x")
             tk.Label(line, text=label, bg=bg, fg=C["text"]).pack(side="left")
-            shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=(UI, 10, "bold"), anchor="w",
+            shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=F(10, "bold"), anchor="w",
                              wraplength="3.2i", justify="left")
 
             def show(v):
                 shown.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(v)) or "（沒選，不自動放大招）")
-            Btn(line, "選技能", "chip", lambda: self._pick_order(key, label, show), font=(UI, 9), padx=10, pady=3,
+            Btn(line, "選技能", "chip", lambda: self._pick_order(key, label, show), font=F(9), padx=10, pady=3,
                 r=CHIP_R).pack(side="right")
             shown.pack(fill="x", pady=(d(2), 0))
             show(value if isinstance(value, list) else default)
@@ -519,11 +587,13 @@ class Panel(tk.Tk):
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(side="left")
             self._stepper(row, key, value, extra)
             if hint:
-                tk.Label(row, text=hint, bg=bg, fg=C["hint"], font=(UI, 9)).pack(side="right", padx=d(10))
+                tk.Label(row, text=hint, bg=bg, fg=C["hint"], font=F(9)).pack(side="right", padx=d(10))
                 hint = ""
         if hint:
-            tk.Label(row, text=hint, bg=bg, fg=C["hint"], font=(UI, 9), wraplength="3.2i",
-                     justify="left").pack(anchor="w", pady=(d(2), 0))
+            lab = tk.Label(row, text=hint, bg=bg, fg=C["hint"], font=F(9), wraplength="3.2i", justify="left",
+                           anchor="w")
+            lab.pack(fill="x", pady=(d(2), 0))
+            lab.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
 
     @staticmethod
     def _sub_visible(value, when):
@@ -541,7 +611,7 @@ class Panel(tk.Tk):
         self.stacks[key] = {"frame": stack, "pages": {}}
         self._sub_page(key, "")  # 沒有子選項、也沒有說明的值顯示空白頁
         for val, text in notes.items():
-            tk.Label(self._sub_page(key, val), text=text, bg=bg, fg=C["hint"], font=(UI, 9),
+            tk.Label(self._sub_page(key, val), text=text, bg=bg, fg=C["hint"], font=F(9),
                      anchor="w").pack(fill="x", pady=d(4))
 
     def _sub_page(self, parent, when):
@@ -563,16 +633,17 @@ class Panel(tk.Tk):
     def _switch(self, row, label, on, changed):
         """開關：點文字、點滑塊、Tab 選到後按空白鍵都能切換"""
         bg = row.cget("bg")
-        fh = tkfont.Font(font=(UI, 10)).metrics("linespace")
-        w, h, pad, ring = int(fh * 1.9), int(fh * 1.05), d(3), d(1.5)
-        cv = tk.Canvas(row, width=w + 2 * pad, height=h + 2 * pad, bg=bg, highlightthickness=0,
-                       cursor="hand2", takefocus=1)
+        pad, ring = d(3), d(1.5)
+        cv = tk.Canvas(row, bg=bg, highlightthickness=0, cursor="hand2", takefocus=1)
         lab = tk.Label(row, text=label, bg=bg, fg=C["text"], cursor="hand2")
         lab.pack(side="left")
         cv.pack(side="right")
         st = {"on": on, "focus": False, "hover": False}
 
         def draw():
+            fh = F(10).metrics("linespace")  # 大小跟著字（視窗放大時一起變大）
+            w, h = int(fh * 1.9), int(fh * 1.05)
+            cv.configure(width=w + 2 * pad, height=h + 2 * pad)
             cv.delete("all")
             if st["focus"]:
                 rrect(cv, ring / 2, ring / 2, w + 2 * pad - ring / 2, h + 2 * pad - ring / 2, PILL,
@@ -600,6 +671,7 @@ class Panel(tk.Tk):
         cv.bind("<FocusIn>", lambda e: setv("focus", True))
         cv.bind("<FocusOut>", lambda e: setv("focus", False))
         draw()
+        REDRAW.append(draw)
         return lambda on: setv("on", bool(on))  # 從外面改狀態（不觸發 changed）
 
     def _chips(self, row, opts, value, changed, wrap=None):
@@ -645,14 +717,14 @@ class Panel(tk.Tk):
             self._save_num(key, v, extra, is_int)
 
         def btn(text, dlt):
-            b = tk.Label(f, text=text, bg=C["muted"], fg=C["hint"], cursor="hand2", width=2, font=(UI, 11))
+            b = tk.Label(f, text=text, bg=C["muted"], fg=C["hint"], cursor="hand2", width=2, font=F(11))
             b.bind("<Button-1>", lambda e: step(dlt))
             b.bind("<Enter>", lambda e: b.configure(bg=C["hover"], fg=C["text"]))
             b.bind("<Leave>", lambda e: b.configure(bg=C["muted"], fg=C["hint"]))
             return b
         btn("−", -1).pack(side="left")
         ent = tk.Entry(f, textvariable=v, width=5, justify="center", relief="flat", bd=0, bg=C["muted"],
-                       fg=C["text"], insertbackground=C["text"], font=(self.mono, 10), highlightthickness=d(1),
+                       fg=C["text"], insertbackground=C["text"], font=F(10, fam=self.mono), highlightthickness=d(1),
                        highlightcolor=C["ring"], highlightbackground=C["muted"])
         ent.pack(side="left", fill="y", ipady=d(3))
         btn("+", 1).pack(side="left")
@@ -665,22 +737,22 @@ class Panel(tk.Tk):
         """一個要使用者按的工具：標題、現在的狀態（大字）、一句用途、步驟、按鈕、這次的結果"""
         box = Box(parent)
         f, bg = box.inner, C["card"]
-        tk.Label(f, text=title, bg=bg, fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w")
-        status = tk.Label(f, text="", bg=bg, fg=C["text"], font=(UI, 13, "bold"), anchor="w", justify="left")
+        tk.Label(f, text=title, bg=bg, fg=C["hint"], font=F(9, "bold")).pack(anchor="w")
+        status = tk.Label(f, text="", bg=bg, fg=C["text"], font=F(13, "bold"), anchor="w", justify="left")
         status.pack(fill="x", pady=(d(4), 0))
-        sub = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w", justify="left", wraplength=wrap)
+        sub = tk.Label(f, text="", bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left", wraplength=wrap)
         sub.pack(fill="x")
         about = tk.Label(f, text=desc, bg=bg, fg=C["text"], wraplength=wrap, justify="left", anchor="w")
         about.pack(fill="x", pady=(d(10), d(6)))
         for i, s in enumerate(steps, 1):
             row = tk.Frame(f, bg=bg)
             row.pack(fill="x", pady=(0, d(3)))
-            tk.Label(row, text=str(i), bg=C["muted"], fg=C["text"], font=(UI, 8, "bold"),
+            tk.Label(row, text=str(i), bg=C["muted"], fg=C["text"], font=F(8, "bold"),
                      width=2).pack(side="left", anchor="n", padx=(0, d(8)))
             tk.Label(row, text=s, bg=bg, fg=C["hint"], wraplength=wrap, justify="left").pack(side="left", anchor="w")
         btn = Btn(f, btn_text, "go", cmd, padx=18, pady=7)
         btn.pack(anchor="w", pady=(d(10), d(4)))
-        result = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w", justify="left", wraplength=wrap)
+        result = tk.Label(f, text="", bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left", wraplength=wrap)
         result.pack(fill="x")
         for lab in (sub, result, about):  # 換行寬度跟著卡片實際寬度（固定英吋寬會被切掉）
             lab.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
@@ -713,7 +785,7 @@ class Panel(tk.Tk):
         box = Box(parent)
         box.pack(fill="x")
         f, bg = box.inner, C["card"]
-        tk.Label(f, text="手動修正忍術等級", bg=bg, fg=C["hint"], font=(UI, 9, "bold")).pack(anchor="w")
+        tk.Label(f, text="手動修正忍術等級", bg=bg, fg=C["hint"], font=F(9, "bold")).pack(anchor="w")
         about = tk.Label(f, text="讀錯或沒讀到就改這裡。按Enter存，清空＝當作沒讀過", bg=bg,
                          fg=C["text"], wraplength="3.4i", justify="left", anchor="w")
         about.pack(fill="x", pady=(d(4), d(8)))
@@ -728,15 +800,15 @@ class Panel(tk.Tk):
             r, c = divmod(i, 4)
             v = tk.StringVar()
             self.lv_vars[cat] = v
-            tk.Label(grid, text=cat, bg=bg, fg=C["text"], font=(UI, 9)).grid(
+            tk.Label(grid, text=cat, bg=bg, fg=C["text"], font=F(9)).grid(
                 row=2 * r, column=c, pady=(d(6) if r else 0, d(1)))
             ent = tk.Entry(grid, textvariable=v, width=4, justify="center", relief="flat", bd=0, bg=C["muted"],
-                           fg=C["text"], insertbackground=C["text"], font=(self.mono, 10), highlightthickness=d(1),
+                           fg=C["text"], insertbackground=C["text"], font=F(10, fam=self.mono), highlightthickness=d(1),
                            highlightcolor=C["ring"], highlightbackground=C["muted"])
             ent.grid(row=2 * r + 1, column=c, ipady=d(2))
             for ev in ("<FocusOut>", "<Return>"):
                 ent.bind(ev, lambda e, k=cat: self._save_level(k))
-        self.lv_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w")
+        self.lv_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=F(9), anchor="w")
         self.lv_note.pack(fill="x", pady=(d(6), 0))
         self._fill_levels()
 
@@ -776,7 +848,7 @@ class Panel(tk.Tk):
         g = d(GAP)
         # 按「模擬選卡」但每組都還沒填技能時，切到這頁顯示這行（離開這頁就收起來）
         self.lo_warn = tk.Label(p, text="模擬選卡要用配裝開場：先替一組按「選技能」填好技能。",
-                                bg=C["bg"], fg=C["err"], font=(UI, 10, "bold"), wraplength="6.4i", justify="left")
+                                bg=C["bg"], fg=C["err"], font=F(10, "bold"), wraplength="6.4i", justify="left")
         # 最上面就是這頁功能的開關（跟「設定」頁同一個 read_stage_info，兩邊同步），一句話說做什麼
         top = Box(p)
         top.pack(fill="x", pady=(0, g))
@@ -785,36 +857,43 @@ class Panel(tk.Tk):
         line.pack(fill="x")
         self._sync_switch(line, "read_stage_info", "依Boss自動換配裝", True)
         tk.Label(top.inner, text="這關Boss會吸收你目前的技能時，進關前換成另一組", bg=C["card"], fg=C["hint"],
-                 font=(UI, 9)).pack(anchor="w", pady=(d(2), 0))
+                 font=F(9)).pack(anchor="w", pady=(d(2), 0))
         box = Box(p)
         box.pack(fill="both", expand=True)
         f, bg = box.inner, C["card"]
         # 標題列：每組配裝 ｜ 讀到幾組、什麼時候 ＋「讀取配裝名稱」
         head = tk.Frame(f, bg=bg)
         head.pack(fill="x")
-        tk.Label(head, text="每組配裝", bg=bg, fg=C["hint"], font=(UI, 9, "bold")).pack(side="left")
-        btn = Btn(head, "讀取配裝名稱", "go", lambda: self._run_tool("loadouts", "--loadouts"), font=(UI, 9),
+        tk.Label(head, text="每組配裝", bg=bg, fg=C["hint"], font=F(9, "bold")).pack(side="left")
+        btn = Btn(head, "讀取配裝名稱", "go", lambda: self._run_tool("loadouts", "--loadouts"), font=F(9),
                   padx=12, pady=4)
         btn.pack(side="right")
-        sub = tk.Label(head, text="", bg=bg, fg=C["hint"], font=(UI, 9))
+        sub = tk.Label(head, text="", bg=bg, fg=C["hint"], font=F(9))
         sub.pack(side="right", padx=(0, d(10)))
-        status = tk.Label(head, text="", bg=bg, fg=C["text"], font=(UI, 9, "bold"))
+        status = tk.Label(head, text="", bg=bg, fg=C["text"], font=F(9, "bold"))
         status.pack(side="right", padx=(0, d(6)))
-        Tip(btn, "遊戲停在任務大廳時按")
+        # 讀名稱要在特定畫面才讀得到：直接寫在按鈕旁邊（只放提示使用者看不到）
+        where = tk.Frame(f, bg=bg)
+        where.pack(fill="x", pady=(d(4), 0))
+        tk.Label(where, text="⚠ 按之前先讓遊戲停在任務大廳（看得到「進入關門」）",
+                 bg=bg, fg=C["warn"], font=F(9), anchor="e", justify="right").pack(side="right")
+        Tip(btn, "遊戲要停在任務大廳（看得到「進入關門」的畫面）。\n"
+                 "程式會自己打開配裝選單、從第1組捲到第10組讀名稱，讀完關掉。\n"
+                 "讀錯可以直接在下面的名稱欄改。")
         # 欄位標題（跟每一列同一套欄寬才對得齊）；詳細說明放滑鼠移上去的提示，不佔版面
-        cols = self._slot_grid(tk.Frame(f, bg=bg))
+        cols = self.slot_head = self._slot_grid(tk.Frame(f, bg=bg))
         cols.pack(fill="x", pady=(d(10), d(2)))
         for c, text, tip in ((2, "名稱", "可以直接改，按Enter存；清空＝用遊戲讀到的"),
                              (3, "帶的技能", "按「選技能」填，並標出哪些是角色自帶的"),
                              (4, "先用", "平常用1，1被Boss吸收就用2…\n點一下排入，再點一下取消"),
                              (5, "可換成這組", "關掉的組不會被自動換過去（例如還沒練好的角色）")):
-            lab = tk.Label(cols, text=text + " ⓘ", bg=bg, fg=C["hint"], font=(UI, 9))
+            lab = tk.Label(cols, text=text + " ⓘ", bg=bg, fg=C["hint"], font=F(9))
             lab.grid(row=0, column=c, sticky="w", padx=(d(10), 0) if c == 3 else 0)
             Tip(lab, tip)
         self.slot_rows = tk.Frame(f, bg=bg)
         self.slot_rows.pack(fill="x")
         # 存檔訊息、讀取配裝名稱的結果都顯示在列表下面這行
-        self.slot_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=(UI, 9), anchor="w", justify="left")
+        self.slot_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left")
         self.tools["loadouts"] = {"status": status, "sub": sub, "btn": btn, "text": "讀取配裝名稱",
                                   "result": self.slot_note}
         self.slot_note.pack(fill="x", pady=(d(6), 0))
@@ -823,7 +902,7 @@ class Panel(tk.Tk):
     def _slot_grid(self, fr):
         """配裝列表的欄寬（標題列和每一列共用才對得齊）：第N組｜頭像｜名稱｜技能｜先用｜可換成這組｜選技能"""
         if not hasattr(self, "slot_cols"):
-            f9, f10b = tkfont.Font(font=(UI, 9)), tkfont.Font(font=(UI, 10, "bold"))
+            f9, f10b = F(9), F(10, "bold")
             probe = tk.Entry(self, width=12)
             ent = probe.winfo_reqwidth()
             probe.destroy()
@@ -895,7 +974,7 @@ class Panel(tk.Tk):
             # 一組一行：第N組｜頭像｜名稱｜技能（太長會換行）｜按鈕
             row = self._slot_grid(tk.Frame(self.slot_rows, bg=bg))
             row.pack(fill="x", pady=d(3))
-            tk.Label(row, text=f"第 {i} 組", bg=bg, fg=C["text"], font=(UI, 10, "bold"), width=6,
+            tk.Label(row, text=f"第 {i} 組", bg=bg, fg=C["text"], font=F(10, "bold"), width=6,
                      anchor="w").grid(row=0, column=0, sticky="w")
             # 這組的角色（用這組打過的場次的大廳主角頭像；沒打過就看技能一樣的另一組）
             hold = tk.Frame(row, bg=bg, width=av, height=av)
@@ -929,7 +1008,7 @@ class Panel(tk.Tk):
             # 先用：1、2…（沒排是「–」），點一下排到最後、再點取消
             rk = pri.index(i) + 1 if i in pri else 0
             pb = Btn(row, str(rk) if rk else "–", "chip_on" if rk else "chip",
-                     lambda n=i: self._flip_order(n), font=(UI, 9, "bold"), padx=10, pady=3, r=CHIP_R)
+                     lambda n=i: self._flip_order(n), font=F(9, "bold"), padx=10, pady=3, r=CHIP_R)
             pb.minw = pb.font.measure("10") + 2 * pb.padx
             pb.set()
             pb.grid(row=0, column=4, sticky="w")
@@ -937,9 +1016,9 @@ class Panel(tk.Tk):
             sw = tk.Frame(row, bg=bg)
             sw.grid(row=0, column=5, sticky="w")
             self._switch(sw, "", i in allow, lambda on, n=i: self._flip_auto(n))
-            Btn(row, "選技能", "chip", lambda n=i: self._pick_skills(n), font=(UI, 9), padx=10, pady=3,
+            Btn(row, "選技能", "chip", lambda n=i: self._pick_skills(n), font=F(9), padx=10, pady=3,
                 r=CHIP_R).grid(row=0, column=6, sticky="e")
-            sk_lab = tk.Label(row, text=txt, bg=bg, fg=fg, font=(UI, 9), anchor="w", justify="left",
+            sk_lab = tk.Label(row, text=txt, bg=bg, fg=fg, font=F(9), anchor="w", justify="left",
                               wraplength="3i")
             sk_lab.grid(row=0, column=3, sticky="ew", padx=(d(10), 0))
             sk_lab.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
@@ -1047,10 +1126,10 @@ class Panel(tk.Tk):
         win.title(title)
         win.transient(self)
         win.resizable(False, False)
-        tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=(UI, 12, "bold")).pack(anchor="w")
+        tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
         tk.Label(win, text="依序點，1 最優先，再點一次取消。這場有哪個就看哪個，都沒有就不放大招。",
-                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.6i", justify="left").pack(anchor="w")
-        msg = tk.Label(win, text="", bg=C["bg"], fg=C["text"], font=(UI, 10, "bold"), wraplength="4.6i", justify="left")
+                 bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i", justify="left").pack(anchor="w")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["text"], font=F(10, "bold"), wraplength="4.6i", justify="left")
         msg.pack(anchor="w", pady=(d(6), d(8)))
         grid = tk.Frame(win, bg=C["bg"])
         grid.pack(fill="x")
@@ -1065,7 +1144,7 @@ class Panel(tk.Tk):
             cur.remove(c) if c in cur else cur.append(c)
             paint()
         for i, c in enumerate(self._categories()):
-            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=F(9), padx=10, pady=4, r=CHIP_R)
             b.minw = b.font.measure("9. " + c) + 2 * b.padx
             b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
             chips[c] = b
@@ -1095,16 +1174,16 @@ class Panel(tk.Tk):
         win.transient(self)
         win.resizable(False, False)
         tk.Label(win, text=f"第 {slot} 組帶了哪些技能？（最多 {MAX_SKILLS} 個）", bg=C["bg"], fg=C["text"],
-                 font=(UI, 12, "bold")).pack(anchor="w")
-        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9))
+                 font=F(12, "bold")).pack(anchor="w")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=F(9))
         msg.pack(anchor="w", pady=(d(2), d(8)))
         grid = tk.Frame(win, bg=C["bg"])
         grid.pack(fill="x")
         chips = {}
         tk.Label(win, text=f"哪些是角色自帶的？（最多 {MAX_OWN} 個）",
-                 bg=C["bg"], fg=C["text"], font=(UI, 10, "bold")).pack(anchor="w", pady=(d(12), 0))
+                 bg=C["bg"], fg=C["text"], font=F(10, "bold")).pack(anchor="w", pady=(d(12), 0))
         tk.Label(win, text="點一下切換：飾品→角色主→角色副。副＝角色自帶但沒有專屬強化的那個。",
-                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.6i",
+                 bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i",
                  justify="left").pack(anchor="w", pady=(0, d(4)))
         own_row = tk.Frame(win, bg=C["bg"])
         own_row.pack(fill="x")
@@ -1122,7 +1201,7 @@ class Panel(tk.Tk):
                 on = c in own
                 tag = ("角色副 " if c in sub else "角色主 ") if on else "飾品 "
                 b = Btn(own_row, tag + c, "chip_on" if on else "chip",
-                        lambda c=c: flip_own(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+                        lambda c=c: flip_own(c), font=F(9), padx=10, pady=4, r=CHIP_R)
                 b.minw = b.font.measure("角色副 " + c) + 2 * b.padx
                 b.set()
                 b.pack(side="left", padx=(0, d(4)))
@@ -1155,7 +1234,7 @@ class Panel(tk.Tk):
                 cur.append(c)
             paint()
         for i, c in enumerate(self._categories()):
-            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=(UI, 9), padx=10, pady=4, r=CHIP_R)
+            b = Btn(grid, c, "chip", lambda c=c: flip(c), font=F(9), padx=10, pady=4, r=CHIP_R)
             b.minw = b.font.measure("✓ " + c) + 2 * b.padx
             b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
             chips[c] = b
@@ -1252,13 +1331,13 @@ class Panel(tk.Tk):
         head = tk.Frame(info, bg=bg)
         head.pack(fill="x")
         tk.Label(head, text=e.get("name") or "（名字還沒讀）", bg=bg, fg=C["text"],
-                 font=(UI, 12, "bold")).pack(side="left")
+                 font=F(12, "bold")).pack(side="left")
         tk.Label(head, text=f"  {key}・見過{e.get('seen', 0)}次", bg=bg, fg=C["hint"],
-                 font=(UI, 9)).pack(side="left")
+                 font=F(9)).pack(side="left")
         tr = e.get("traits")
         if tr is None:
             tk.Label(info, text="還沒讀特性，下次打開「?」時會讀", bg=bg, fg=C["warn"]).pack(anchor="w", pady=(d(6), 0))
-            Btn(info, "手動填寫", "chip", lambda: self._edit_boss(key), font=(UI, 9), padx=10, pady=3,
+            Btn(info, "手動填寫", "chip", lambda: self._edit_boss(key), font=F(9), padx=10, pady=3,
                 r=CHIP_R).pack(anchor="w", pady=(d(6), 0))
             return box
         grid = tk.Frame(info, bg=bg)
@@ -1267,15 +1346,15 @@ class Panel(tk.Tk):
         if not rows:
             rows = [("", "沒有讀到免疫或弱點", C["hint"])]
         for i, (name, text, color) in enumerate(rows):
-            tk.Label(grid, text=name, bg=bg, fg=C["hint"], font=(UI, 9)).grid(row=i, column=0, sticky="nw",
+            tk.Label(grid, text=name, bg=bg, fg=C["hint"], font=F(9)).grid(row=i, column=0, sticky="nw",
                                                                              padx=(0, d(12)), pady=d(1))
             tk.Label(grid, text=text, bg=bg, fg=color, anchor="w", justify="left",
                      wraplength="4.6i").grid(row=i, column=1, sticky="w", pady=d(1))
         acts = tk.Frame(info, bg=bg)
         acts.pack(fill="x", pady=(d(6), 0))
         raw = tk.Label(info, text="\n".join(e.get("traits_raw") or []) or "（沒有原文）", bg=C["muted"],
-                       fg=C["hint"], font=(UI, 9), anchor="w", justify="left", wraplength="5.2i", padx=d(10), pady=d(6))
-        note = tk.Label(acts, text="", bg=bg, fg=C["ok"], font=(UI, 9))
+                       fg=C["hint"], font=F(9), anchor="w", justify="left", wraplength="5.2i", padx=d(10), pady=d(6))
+        note = tk.Label(acts, text="", bg=bg, fg=C["ok"], font=F(9))
 
         def toggle_raw():
             if raw.winfo_ismapped():
@@ -1284,14 +1363,14 @@ class Panel(tk.Tk):
             else:
                 raw.pack(fill="x", pady=(d(6), 0))
                 show.set("收起原文")
-        show = Btn(acts, "看原文", "chip", toggle_raw, font=(UI, 9), padx=10, pady=3, r=CHIP_R)
+        show = Btn(acts, "看原文", "chip", toggle_raw, font=F(9), padx=10, pady=3, r=CHIP_R)
         show.pack(side="left")
-        Btn(acts, "手動修改", "chip", lambda: self._edit_boss(key), font=(UI, 9), padx=10, pady=3,
+        Btn(acts, "手動修改", "chip", lambda: self._edit_boss(key), font=F(9), padx=10, pady=3,
             r=CHIP_R).pack(side="left", padx=(d(6), 0))
-        Btn(acts, "讀錯了，重讀", "chip", lambda: self._reread_boss(key, note), font=(UI, 9), padx=10, pady=3,
+        Btn(acts, "讀錯了，重讀", "chip", lambda: self._reread_boss(key, note), font=F(9), padx=10, pady=3,
             r=CHIP_R).pack(side="left", padx=(d(6), 0))
         if e.get("traits_manual"):
-            tk.Label(acts, text="（手動改過）", bg=bg, fg=C["hint"], font=(UI, 9)).pack(side="left", padx=(d(8), 0))
+            tk.Label(acts, text="（手動改過）", bg=bg, fg=C["hint"], font=F(9)).pack(side="left", padx=(d(8), 0))
         note.pack(side="left", padx=(d(10), 0))
         return box
 
@@ -1334,7 +1413,7 @@ class Panel(tk.Tk):
         """一列：標題 + 一排可多選的小方塊（chosen 是 list，直接改它）"""
         row = tk.Frame(parent, bg=C["bg"])
         row.pack(fill="x", pady=(d(6), 0))
-        tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="nw").pack(side="left", anchor="n")
+        tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=F(9), width=8, anchor="nw").pack(side="left", anchor="n")
         box = tk.Frame(row, bg=C["bg"])
         box.pack(side="left", fill="x", expand=True)
         chips = {}
@@ -1347,7 +1426,7 @@ class Panel(tk.Tk):
             chosen.remove(o) if o in chosen else chosen.append(o)
             paint()
         for i, o in enumerate(opts):
-            b = Btn(box, o, "chip", lambda o=o: flip(o), font=(UI, 9), padx=8, pady=2, r=CHIP_R)
+            b = Btn(box, o, "chip", lambda o=o: flip(o), font=F(9), padx=8, pady=2, r=CHIP_R)
             b.minw = b.font.measure("✓ " + o) + 2 * b.padx
             b.grid(row=i // 7, column=i % 7, sticky="w", padx=(0, d(3)), pady=d(1))
             chips[o] = b
@@ -1372,12 +1451,12 @@ class Panel(tk.Tk):
         win.resizable(False, False)
         top = tk.Frame(win, bg=C["bg"])
         top.pack(fill="x")
-        tk.Label(top, text="名稱", bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="w").pack(side="left")
+        tk.Label(top, text="名稱", bg=C["bg"], fg=C["hint"], font=F(9), width=8, anchor="w").pack(side="left")
         name = tk.StringVar(value=e.get("name", ""))
         ent_style = dict(relief="flat", bd=0, bg=C["muted"], fg=C["text"], insertbackground=C["text"],
                          highlightthickness=d(1), highlightcolor=C["ring"], highlightbackground=C["muted"])
         tk.Entry(top, textvariable=name, width=16, **ent_style).pack(side="left", ipady=d(3))
-        tk.Label(top, text=f"  {key}", bg=C["bg"], fg=C["hint"], font=(UI, 9)).pack(side="left")
+        tk.Label(top, text=f"  {key}", bg=C["bg"], fg=C["hint"], font=F(9)).pack(side="left")
         self._multi(win, els, imm_el, "免疫屬性")
         self._multi(win, sts, imm_st, "免疫狀態")
         self._multi(win, els, ab_el, "吸收屬性")
@@ -1386,12 +1465,12 @@ class Panel(tk.Tk):
         for k, label in (("weak", "弱點"), ("resist", "耐性")):
             row = tk.Frame(win, bg=C["bg"])
             row.pack(fill="x", pady=(d(6), 0))
-            tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=(UI, 9), width=8, anchor="w").pack(side="left")
+            tk.Label(row, text=label, bg=C["bg"], fg=C["hint"], font=F(9), width=8, anchor="w").pack(side="left")
             texts[k] = tk.StringVar(value=fmt(tr.get(k)))
             tk.Entry(row, textvariable=texts[k], width=30, **ent_style).pack(side="left", ipady=d(3))
-            tk.Label(row, text="  例：風100 月光線50", bg=C["bg"], fg=C["hint"], font=(UI, 9)).pack(side="left")
+            tk.Label(row, text="  例：風100 月光線50", bg=C["bg"], fg=C["hint"], font=F(9)).pack(side="left")
         self._multi(win, ["所有狀態異常", "投射體遮斷", "會飛（土遁打不到）"], flags, "其他")
-        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9), anchor="w")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=F(9), anchor="w")
         msg.pack(fill="x", pady=(d(8), 0))
 
         def parse(txt):
@@ -1488,11 +1567,11 @@ class Panel(tk.Tk):
             self.check_box.pack_forget()
             return
         bg = C["card"]
-        tk.Label(f, text="開始前檢查", bg=bg, fg=C["warn"], font=(UI, 10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(f, text="開始前檢查", bg=bg, fg=C["warn"], font=F(10, "bold"), anchor="w").pack(fill="x")
         for text, btn, cmd in items:
             row = tk.Frame(f, bg=bg)
             row.pack(fill="x", pady=(d(6), 0))
-            Btn(row, btn, "chip", cmd, font=(UI, 9), padx=10, pady=3, r=CHIP_R).pack(side="right", anchor="n")
+            Btn(row, btn, "chip", cmd, font=F(9), padx=10, pady=3, r=CHIP_R).pack(side="right", anchor="n")
             tk.Label(row, text="•", bg=bg, fg=C["text"]).pack(side="left", anchor="n", padx=(0, d(6)))
             # 半形空格換成不換行空格：tkinter 只在半形空格斷行，「566 題（32」會被切在數字中間
             tk.Label(row, text=text.replace(" ", " "), bg=bg, fg=C["text"], anchor="w", justify="left",
@@ -1618,9 +1697,9 @@ class Panel(tk.Tk):
         line.pack(fill="x")
         self.dot = tk.Canvas(line, width=d(10), height=d(10), bg=C["card"], highlightthickness=0)
         self.dot.pack(side="left")
-        self.state = tk.Label(line, text="已停止", bg=C["card"], fg=C["text"], font=(UI, 13, "bold"))
+        self.state = tk.Label(line, text="已停止", bg=C["card"], fg=C["text"], font=F(13, "bold"))
         self.state.pack(side="left", padx=(d(8), 0))
-        self.clock = tk.Label(line, text="", bg=C["card"], fg=C["hint"], font=(self.mono, 10))
+        self.clock = tk.Label(line, text="", bg=C["card"], fg=C["hint"], font=F(10, fam=self.mono))
         self.clock.pack(side="right")
         self.now = tk.Label(f, text="按「開始」啟動", bg=C["card"], fg=C["hint"], anchor="w")
         self.now.pack(fill="x", pady=(d(6), 0))
@@ -1633,9 +1712,9 @@ class Panel(tk.Tk):
             frame.columnconfigure(i, weight=1, uniform="stat")
             t = Box(frame, fill=C["muted"], pad=(12, 6), r=10)
             t.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else d(8), 0))
-            n = tk.Label(t.inner, text="0", bg=C["muted"], fg=C["text"], font=(UI, 18, "bold"), anchor="w")
+            n = tk.Label(t.inner, text="0", bg=C["muted"], fg=C["text"], font=F(18, "bold"), anchor="w")
             n.pack(fill="x")
-            tk.Label(t.inner, text=name, bg=C["muted"], fg=C["hint"], font=(UI, 9), anchor="w").pack(fill="x")
+            tk.Label(t.inner, text=name, bg=C["muted"], fg=C["hint"], font=F(9), anchor="w").pack(fill="x")
             self.stat_labels[key] = n
         return frame
 
@@ -1644,12 +1723,10 @@ class Panel(tk.Tk):
         f = box.inner
         head = tk.Frame(f, bg=C["log_bg"])
         head.pack(fill="x", pady=(0, d(6)))
-        tk.Label(head, text="紀錄", bg=C["log_bg"], fg=C["hint"], font=(UI, 9, "bold")).pack(side="left")
-        Btn(head, "清除", "link", self._clear_log, font=(UI, 9), padx=4, pady=0).pack(side="right")
-        Btn(head, "回報問題", "link", self._report_dialog, font=(UI, 9), padx=4, pady=0).pack(side="right",
-                                                                                          padx=(0, d(8)))
+        tk.Label(head, text="紀錄", bg=C["log_bg"], fg=C["hint"], font=F(9, "bold")).pack(side="left")
+        Btn(head, "清除", "chip", self._clear_log, font=F(9), padx=10, pady=2, r=CHIP_R).pack(side="right")
         self.log = tk.Text(f, bg=C["log_bg"], fg=C["text"], insertbackground=C["text"], relief="flat", bd=0,
-                           wrap="char", font=(UI, 9), width=56, height=14, state="disabled", spacing1=d(2),
+                           wrap="char", font=F(9), width=56, height=14, state="disabled", spacing1=d(2),
                            selectbackground=C["hover"], cursor="arrow")
         sb = ttk.Scrollbar(f, command=self.log.yview, style="Log.Vertical.TScrollbar")
         self.log.configure(yscrollcommand=sb.set)
@@ -1907,19 +1984,19 @@ class Panel(tk.Tk):
         win.resizable(False, False)
         head = f"{source}出錯了，要回報嗎？" if source else "回報問題"
         tk.Label(win, text=head, bg=C["bg"], fg=C["err"] if source else C["text"],
-                 font=(UI, 12, "bold")).pack(anchor="w")
+                 font=F(12, "bold")).pack(anchor="w")
         tk.Label(win, text="發生了什麼事？你原本預期會怎樣？（可以不寫）", bg=C["bg"], fg=C["hint"],
-                 font=(UI, 9)).pack(anchor="w", pady=(d(6), d(4)))
+                 font=F(9)).pack(anchor="w", pady=(d(6), d(4)))
         box = tk.Text(win, bg=C["card"], fg=C["text"], insertbackground=C["text"], relief="flat", bd=0,
-                      wrap="char", font=(UI, 10), width=48, height=7, padx=d(8), pady=d(6),
+                      wrap="char", font=F(10), width=48, height=7, padx=d(8), pady=d(6),
                       highlightthickness=1, highlightbackground=C["muted"], highlightcolor=C["ring"])
         box.pack(fill="x")
         box.focus_set()
         tk.Label(win, text="會打包最近的紀錄、最近約 3 分鐘的遊戲截圖、設定和電腦環境。"
                            "上傳到 GitHub 的內容是公開的，請先打開資料夾確認截圖裡沒有不想公開的東西（例如暱稱）。",
-                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.6i", justify="left").pack(
+                 bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i", justify="left").pack(
             anchor="w", pady=(d(8), 0))
-        msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=(UI, 9), wraplength="4.6i", justify="left")
+        msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=F(9), wraplength="4.6i", justify="left")
         msg.pack(anchor="w")
 
         busy = []
@@ -2026,17 +2103,17 @@ class Panel(tk.Tk):
         win.title("更新")
         win.transient(self)
         win.resizable(False, False)
-        tk.Label(win, text="更新", bg=C["bg"], fg=C["text"], font=(UI, 12, "bold")).pack(anchor="w")
-        self.upd_ver = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=(UI, 9), justify="left")
+        tk.Label(win, text="更新", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
+        self.upd_ver = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=F(9), justify="left")
         self.upd_ver.pack(anchor="w", pady=(d(6), d(4)))
-        self.upd_text = tk.Text(win, bg=C["card"], fg=C["text"], relief="flat", bd=0, wrap="char", font=(UI, 9),
+        self.upd_text = tk.Text(win, bg=C["card"], fg=C["text"], relief="flat", bd=0, wrap="char", font=F(9),
                                 width=60, height=9, padx=d(8), pady=d(6), highlightthickness=0)
         self.upd_text.pack(fill="x")
         tk.Label(win, text="你記錄到的卡片、Boss、角色頭像、技能圖示（local 資料夾），還有設定、模擬選卡的回答和紀錄都會保留，"
                            "更新前也會先備份。執行中的自動選技能和模擬選卡會先停止，更新完自動重新開啟。",
-                 bg=C["bg"], fg=C["hint"], font=(UI, 9), wraplength="4.8i", justify="left").pack(anchor="w",
+                 bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.8i", justify="left").pack(anchor="w",
                                                                                                 pady=(d(8), 0))
-        self.upd_msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=(UI, 9), wraplength="4.8i",
+        self.upd_msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=F(9), wraplength="4.8i",
                                 justify="left")
         self.upd_msg.pack(anchor="w")
         acts = tk.Frame(win, bg=C["bg"])
@@ -2129,7 +2206,7 @@ class Panel(tk.Tk):
         except (OSError, subprocess.SubprocessError) as e:
             self.upd_msg.configure(text=f"略過失敗：{e}", fg=C["err"])
             return
-        self.upd_btn.set("檢查更新", "link")
+        self.upd_btn.set("⟳  檢查更新", "tool")
         self.upd_win.destroy()
         self._flash("已略過，可以按「開始」了")
 
