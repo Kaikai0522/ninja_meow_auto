@@ -165,28 +165,65 @@ def python_exe():
     return str(exe.with_name("python" + exe.suffix)) if exe.stem.lower() == "pythonw" else str(exe)
 
 
-def win_icon(win, _done={}):
+_ICONS = {}    # 視窗路徑 → (wm_frame, 自己載入的 HICON)：換外框或關視窗時 DestroyIcon
+_USER32 = []
+
+
+def _user32():
+    """自己的 user32 實例：設 argtypes 不會改到 ctypes.windll.user32 那份全程式共用的"""
+    if not _USER32:
+        import ctypes
+        u = ctypes.WinDLL("user32")
+        p = ctypes.c_void_p
+        u.LoadImageW.restype = p
+        u.LoadImageW.argtypes = [p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.SendMessageW.restype = p
+        u.SendMessageW.argtypes = [p, ctypes.c_uint, p, p]
+        u.DestroyIcon.argtypes = [p]
+        _USER32.append(u)
+    return _USER32[0]
+
+
+def _free_icons(key):
+    for h in (_ICONS.pop(key, None) or (None, []))[1]:
+        _user32().DestroyIcon(h)
+
+
+def win_icon(win):
     """工作列和標題列的圖示直接用 WM_SETICON 給剛好的大小（顯示縮放 225% 時大 72、小 36）。
     Tk 的 iconbitmap 只設在視窗類別上，工作列拿小的去放大顯示，糊成一團（2026-12-10 使用者反映）。
     視窗第一次顯示時 Tk 會換一個外框視窗（wm_frame 變了），之前設的跟著丟掉，所以每次 <Map> 都看一下"""
     try:
         frame = win.wm_frame()
-        if _done.get(str(win)) == frame:
+        if (_ICONS.get(str(win)) or (None,))[0] == frame:
             return
-        _done[str(win)] = frame
-        import ctypes
-        u = ctypes.windll.user32
-        u.LoadImageW.restype = ctypes.c_void_p
-        u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-        u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-        hwnd = int(frame, 16)
-        for which, metric in ((1, 11), (0, 49)):  # ICON_BIG = SM_CXICON、ICON_SMALL = SM_CXSMICON
+        u = _user32()
+        hs = []
+        for metric in (11, 49):  # SM_CXICON（ICON_BIG）、SM_CXSMICON（ICON_SMALL）
             n = u.GetSystemMetrics(metric)
             h = u.LoadImageW(None, str(ROOT / "icon.ico"), 1, n, n, 0x10)  # IMAGE_ICON、LR_LOADFROMFILE
-            if h:
-                u.SendMessageW(hwnd, 0x80, which, h)  # WM_SETICON
+            if not h:  # 讀不到（例如更新正在換檔）：不記下來，下次 <Map> 再試
+                for h in hs:
+                    u.DestroyIcon(h)
+                return
+            hs.append(h)
+        hwnd = int(frame, 16)
+        for which, h in zip((1, 0), hs):
+            u.SendMessageW(hwnd, 0x80, which, h)  # WM_SETICON
+        _free_icons(str(win))  # 舊外框已經被 Tk 換掉，它的圖示沒人用了
+        _ICONS[str(win)] = (frame, hs)
     except Exception:
         pass
+
+
+def bind_icon(win):
+    """win（Tk 或 Toplevel）每次顯示都用 win_icon 設圖示，關掉時釋放。
+    <Map>/<Destroy> 綁在視窗上時子元件的事件也會觸發，所以只看 widget 是 win 本身的"""
+    key = str(win)
+    win.bind("<Map>", lambda e: win_icon(win) if e.widget is win else None, add="+")
+    win.bind("<Destroy>", lambda e: _free_icons(key) if e.widget is win else None, add="+")
+    if win.winfo_ismapped():
+        win_icon(win)
 
 
 def mono():
@@ -358,7 +395,7 @@ class Panel(tk.Tk):
             self.iconbitmap(default=str(ROOT / "icon.ico"))
         except tk.TclError:
             pass
-        self.bind("<Map>", lambda e: win_icon(self) if e.widget is self else None, add="+")
+        bind_icon(self)
         # 量視窗大小時會把每頁輪流顯示一次（_fit_screen），量完前先透明，免得看到分頁一頁頁閃過
         self.attributes("-alpha", 0.0)
         global SCALE
@@ -1202,7 +1239,8 @@ class Panel(tk.Tk):
         self.after(10, self._refresh_loadouts)
 
     def _center(self, win):
-        """小視窗放在面板正中間（不然 Windows 會丟在螢幕左上角）"""
+        """小視窗放在面板正中間（不然 Windows 會丟在螢幕左上角），圖示也跟面板一樣給剛好的大小"""
+        bind_icon(win)  # 要在 update_idletasks 之前綁：視窗在那裡第一次顯示
         win.update_idletasks()
         x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
         y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 3

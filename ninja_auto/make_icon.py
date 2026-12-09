@@ -1,4 +1,5 @@
-"""作者用：畫面板和模擬選卡網頁的圖示「選卡貓爪」→ icon.ico、icon.png（要 Pillow，.venv 裡有）。
+"""作者用：畫面板和模擬選卡網頁的圖示「選卡貓爪」→ icon.ico、icon.png。
+要 Pillow：requirements.txt 沒列（面板用不到），是 rapidocr 順便裝進 .venv 的；沒有就 pip install pillow。
 
 設計稿是 100×100 的座標，先放大畫成 1024px，每個尺寸各自用 LANCZOS 縮下來。
 ico 要放進 Windows 各種顯示縮放會要的大小：Tk 照 SM_CXSMICON／SM_CXICON 跟 ico 拿圖
@@ -8,7 +9,10 @@ ico 要放進 Windows 各種顯示縮放會要的大小：Tk 照 SM_CXSMICON／S
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+try:
+    from PIL import Image, ImageDraw
+except ImportError:
+    raise SystemExit("make_icon.py 要 Pillow：先執行 pip install pillow")
 
 HERE = Path(__file__).resolve().parent
 N = 1024
