@@ -174,11 +174,11 @@ def _write_atomic(path, text, encoding="utf-8", newline=None):
     tmp.replace(path)
 
 
-def rewrite_refs(mapping):
+def rewrite_refs(mapping, picks="picks.csv"):
     """卡片合併/刪除後，同步改寫 picks.csv 裡的舊 id。mapping = {舊id: 新id 或 None(刪除)}"""
     if not mapping:
         return
-    p = LOG_DIR / "picks.csv"
+    p = LOG_DIR / picks
     if p.exists():
         import csv
         import io
@@ -199,11 +199,17 @@ def _cached(fn):
     return lambda: box[0] if box else (box.append(fn()) or box[0])
 
 
-class CardDB:
-    """共用的 cards/ 疊上本機的 local/cards/（見 localdata.py）。data 是合起來的樣子，存檔只寫本機那份"""
+MIRROR = "mirror_cards"   # 陰陽之鏡的卡先分開存（2026-12-11 使用者要求：確認跟任務的卡比得起來再合併）
 
-    def __init__(self):
-        self.store = localdata.Store("cards")
+
+class CardDB:
+    """共用的 cards/ 疊上本機的 local/cards/（見 localdata.py）。data 是合起來的樣子，存檔只寫本機那份
+    folder = MIRROR 是陰陽之鏡的卡（local/mirror_cards/，選卡紀錄 logs/mirror_picks.csv）"""
+
+    def __init__(self, folder="cards"):
+        self.folder = folder
+        self.picks = "picks.csv" if folder == "cards" else f"{folder.split('_')[0]}_picks.csv"
+        self.store = localdata.Store(folder)
         self.data = self.store.load()
         self._mask_cache = {}
         self._mtime = self.store.stamp()
@@ -314,7 +320,7 @@ class CardDB:
             self.store.remove_local_files(old)  # 共用的圖不動：本機記成「拿掉了」（localdata.REMOVED）
             self._mask_cache.pop(old, None)
         self.save()
-        rewrite_refs(mapping)
+        rewrite_refs(mapping, self.picks)
 
     def reload_if_changed(self):
         """別的程式（選擇器手動合併/刪除）改了資料庫就重讀，免得下次存檔把它蓋回去"""

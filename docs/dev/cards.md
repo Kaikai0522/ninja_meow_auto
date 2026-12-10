@@ -49,3 +49,10 @@
 - 系列別名 `冰霜監獄` → `冰雪監獄`。
 - 對不到的當「技能樹沒有」，只看學到的系列偏好：角色招式（天照、封閉花園，另有 `ult` 特徵）、緊急屏障修復、網站沒收的殘留的火種/反彈火球/貫穿火球。
 - 手動修正寫 `local/node_overrides.json`（以前在 `data/`，遷移時搬過去）；`python tree.py --check` 看卡片對應。
+
+## 陰陽之鏡的卡
+
+- **先分開存**（2026-12-11 使用者要求：確認跟任務的卡比得起來再合併）：`CardDB(cards.MIRROR)` = `localdata.Store("mirror_cards")`，只有本機那層 `local/mirror_cards/`（還沒有共用的 `mirror_cards/`，`collect.py` 也還不收）；選卡紀錄 `logs/mirror_picks.csv`，合併/刪除改寫的是這個檔（`CardDB.picks`）。模擬選卡網頁的「卡片」頁只看任務的資料庫。
+- 鏡的卡比任務的小約 17%、版面一樣：裁切時照任務的比例裁、縮成 430×985 再存（`mirror.crop_cards`），所以 `_masks`、`judge` 的門檻照用；系列圖示庫 `skills/` 共用（圖示也縮成任務的大小）。
+- 卡片 → 技能樹節點一樣用 `tree.card_node`（`RunState.node_of` 查的是任務的資料庫，鏡的卡在 `MirrorPicker` 裡自己對），學到的偏好掛在節點／系列上，兩邊共用。
+- 之後要合併：拿 `local/mirror_cards/` 的卡跟 `cards/` 同系列的卡跑 `cards.card_similarity` / `judge`，看同一張卡（例：冰矛連發＋）的標題、效果 IoU 有沒有過 `TITLE_TH`／`DESC_TH`。

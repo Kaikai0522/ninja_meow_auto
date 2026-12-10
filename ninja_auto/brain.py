@@ -349,6 +349,21 @@ class Brain:
         i = max(range(len(cards)), key=lambda j: out[j][0])
         return i, out
 
+    def choose_many(self, cards, s, n, start=None, stage=None, own=None, sub=None):
+        """一次要選 n 張（陰陽之鏡 4 選 2）：選分數最高的一張，當作已經拿到再替剩下的重新打分選下一張。
+        回傳 ([第幾張, ...], [每一輪的 (剩下的第幾張, out)])"""
+        s = s.copy()
+        left, picked, rounds = list(range(len(cards))), [], []
+        while left and len(picked) < n:
+            i, out = self.choose([cards[j] for j in left], s, start, stage, own, sub)
+            rounds.append((list(left), out))
+            j = left.pop(i)
+            picked.append(j)
+            nid = cards[j].get("node")
+            if nid in self.tree.nodes:
+                s.take(nid)
+        return picked, rounds
+
 
 def card_label(tree, card):
     """日誌上的卡名：技能樹的卡名（同系列不同卡分數不一樣），對不到就用系列名"""
