@@ -22,8 +22,14 @@ INDEX = CARD_DIR / "index.json"
 W, H = 430, 986          # 比對用的卡片尺寸
 TITLE_Y = (0, 120)       # 標題區
 DESC_Y = (520, 986)      # 效果說明區（等級不比對：名稱和效果一樣就算同一張卡）
-SHIFT = 16               # 允許位移的像素
-DESC_TH = 0.80           # 效果文字 IoU 門檻（同卡 ≥0.88，不同卡 ≤0.68）
+SHIFT = 4                # 文字裁到外框、縮成一樣大後還允許位移的像素（以前沒裁外框時是 16）
+EDGE = 30                # 碰到左右這麼多像素內的筆畫是卡框，不算文字
+ASPECT_TOL = 0.12        # 兩邊文字外框的長寬比差在這個（log 比）內才拉成一樣大比；超過改成等比縮放、整塊找最佳對齊再比
+SPECK_R = 7              # 離其他筆畫超過這麼多像素的一小團（大招卡的閃光）…
+SPECK_PX = 60            # …筆畫少於這個像素就不算文字，免得把文字外框撐大
+SCALE_RANGE = (0.8, 1.25)  # 等比縮放比對只試這個倍率內的（_norm_iou）
+BOUND_MIN = 0.6          # 兩邊筆畫數量比（IoU 的上限）低於這個就不滑動比了：比所有門檻（最低 0.75）都低
+DESC_TH = 0.80           # 效果文字 IoU 門檻（同卡 ≥0.88，鏡↔任務的同卡 0.81~0.85；不同卡 ≤0.69，效果像的衝擊強化/爆炸強化 0.82 靠標題分開）
 TITLE_TH = 0.84          # 標題 IoU 門檻；低於這個再用 OCR 標題確認（同卡 0.84~0.88 也有：解析度/雷電↔電腦版不同時；不同卡且效果像的最高 0.72）
 DESC_OCR_TH = 0.75       # 效果 IoU 差一點（0.75~0.80）時，OCR 的標題和效果文字都完全一樣也算同一張（1440 寬舊截圖 vs 1080 放大後的筆畫粗細不同，同卡曾只有 0.796）
 TITLE_OCR_TH = 0.80      # OCR 標題相似度門檻
@@ -33,7 +39,8 @@ NEW_TH = 0.01            # 等級區黃色比例 ≥ 這個 = New（New 卡 ≥0
 OCC_TH = 0.08           # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
 
 _lock = threading.Lock()
-_EMPTY_MASKS = (np.zeros((TITLE_Y[1] - TITLE_Y[0], W), np.uint8), np.zeros((DESC_Y[1] - DESC_Y[0], W), np.uint8), False)
+_NO_TEXT = np.zeros((1, 1), np.uint8)
+_EMPTY_MASKS = (_NO_TEXT, _NO_TEXT, False)
 
 
 def _imread(p):
@@ -45,32 +52,146 @@ def _imwrite(p, img):
 
 
 def _masks(card):
-    """白色文字筆畫的二值遮罩：(標題, 效果, 是不是「獲得X」的 New 卡)"""
+    """白色文字筆畫的二值遮罩，各自裁到文字外框：(標題, 效果, 是不是「獲得X」的 New 卡)。
+    裁到外框再比（card_similarity 縮成一樣大）就不受卡片裁切的大小、位置影響：
+    陰陽之鏡的卡比任務的小約 17%，照比例裁還差 1.5%，同卡的標題/效果 IoU 就只剩 0.73/0.70"""
     c = cv2.resize(card, (W, H), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV)
     m = ((hsv[..., 2] >= 170) & (hsv[..., 1] <= 70)).astype(np.uint8)
     lv = hsv[LEVEL_Y[0]:LEVEL_Y[1]]
     new = ((lv[..., 0] >= 20) & (lv[..., 0] <= 35) & (lv[..., 1] >= 150) & (lv[..., 2] >= 180)).mean() >= NEW_TH
-    return m[TITLE_Y[0]:TITLE_Y[1]], m[DESC_Y[0]:DESC_Y[1]], bool(new)
+    return (_crop_text(_drop_specks(_title_line(m[TITLE_Y[0]:TITLE_Y[1]]))),
+            _crop_text(_drop_specks(_desc_text(m[LEVEL_Y[0]:DESC_Y[1]]))), bool(new))
 
 
-def _iou(a, b, d=SHIFT):
-    """先在 ±d 像素內找最佳對齊，再算筆畫的 交集/聯集"""
+def _text_only(m, top=6, center_from=None):
+    """去掉卡框：碰到區域上緣（y ≤ top）、左右 EDGE 像素內，或很高的元件（卡框的直線、圓角）；太小的雜點也去掉。
+    center_from = 只留中心在這一列以下的元件（整個留，不會被區域邊界切一半）"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        keep[i] = (a >= 12 and y > top and x >= EDGE and x + w <= m.shape[1] - EDGE and h <= 80
+                   and (center_from is None or y + h / 2 >= center_from))
+    return keep[lab].astype(np.uint8)
+
+
+def _desc_text(m):
+    """效果文字。m 從等級區上緣（LEVEL_Y[0]）切到卡片底，元件中心在 DESC_Y[0] 以下的才算效果：
+    裁切上下偏了幾十像素，第一行字也不會被切一半或整行丟掉，等級區的字（1»2、大招名）也不會被算進來
+    （實測等級字中心約 y 470、效果第一行中心 ≥ 578，兩邊離 520 都有 50 像素）"""
+    return _text_only(m, top=-1, center_from=DESC_Y[0] - LEVEL_Y[0])
+
+
+def _drop_specks(m):
+    """去掉離其他筆畫很遠的一小團（大招卡會閃的光點、特效殘影）：只要多一個點，文字外框就被撐大、整塊縮放跑掉"""
+    k = 2 * SPECK_R + 1
+    n, lab = cv2.connectedComponents(cv2.dilate(m, np.ones((k, k), np.uint8)))
+    if n <= 2:
+        return m
+    px = np.bincount(lab[m > 0], minlength=n)
+    keep = px >= SPECK_PX
+    keep[0] = False
+    if not keep.any():
+        return m
+    return (keep[lab] & (m > 0)).astype(np.uint8)
+
+
+def _title_line(m):
+    """標題只有一行：用夠高的元件（字）的上下緣中位數找出文字列，只留整個落在這一列的元件，
+    卡框的橫線（合成卡標題下緣）、跨進來的直線才去得乾淨"""
+    m = _text_only(m)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    tall = [i for i in range(1, n) if st[i][3] >= 15]
+    if not tall:
+        return m
+    top = np.median([st[i][1] for i in tall])
+    bot = np.median([st[i][1] + st[i][3] for i in tall])
+    pad = 0.25 * (bot - top)
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        keep[i] = st[i][1] >= top - pad and st[i][1] + st[i][3] <= bot + pad
+    return keep[lab].astype(np.uint8)
+
+
+def _crop_text(m):
+    ys, xs = np.nonzero(m)
+    if len(xs) < 30:
+        return _NO_TEXT
+    return m[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def _norm_iou(a, b):
+    """兩塊裁到外框的文字比 IoU，取下面幾種比法最高的：
+    - 長寬比差在 ASPECT_TOL 內：縮成一樣大（兩邊的平均），±SHIFT 像素內對齊
+    - 照寬、照高等比縮放，整塊滑動找最佳對齊：外框只有一邊被撐大（字旁邊的閃光點、多一行字、一邊有字被切掉）時，
+      拉成一樣大會讓整塊字變形、分數掉很多；等比縮放只扣多出來的那些筆畫。
+      長寬比差很多也不直接當 0，手動合併的候選排序（similar）才排得出來
+    不可能是同一段字的不比（省時間，查卡在點擊前）：等比縮放倍率超出 SCALE_RANGE（卡片都先縮成 430 寬了，
+    同卡的字大小差不到這麼多），或兩邊筆畫數量差太多、IoU 上限（少的/多的）< BOUND_MIN"""
     sa, sb = int(a.sum()), int(b.sum())
     if sa < 30 and sb < 30:
         return 1.0
     if sa < 30 or sb < 30:
         return 0.0
-    pa = cv2.copyMakeBorder(a, d, d, d, d, cv2.BORDER_CONSTANT, 0)
-    r = cv2.matchTemplate(pa.astype(np.float32), b.astype(np.float32), cv2.TM_CCORR_NORMED)
-    _, _, _, (x, y) = cv2.minMaxLoc(r)
-    aa = pa[y:y + b.shape[0], x:x + b.shape[1]]
-    return float((aa & b).sum() / max(1, (aa | b).sum()))
+    (ha, wa), (hb, wb) = a.shape, b.shape
+    best = 0.0
+    if abs(np.log((wa / ha) / (wb / hb))) <= ASPECT_TOL:
+        size = ((wa + wb) // 2, (ha + hb) // 2)
+        best = _iou(_fit(a, size), _fit(b, size))
+    for s in sorted({wa / wb, ha / hb}, key=lambda s: abs(np.log(s))):
+        if not SCALE_RANGE[0] <= s <= SCALE_RANGE[1]:
+            continue
+        bs = _fit(b, (max(1, round(wb * s)), max(1, round(hb * s))))
+        n = int(bs.sum())
+        bound = min(sa, n) / max(sa, n, 1)
+        if bound >= BOUND_MIN and bound > best:
+            best = max(best, _iou(a, bs, d=None))
+    return best
+
+
+def _fit(m, size):
+    """二值遮罩縮放成 size (寬, 高)"""
+    return (cv2.resize(m * 255, size, interpolation=cv2.INTER_AREA) >= 128).astype(np.uint8)
+
+
+def _iou(a, b, d=SHIFT):
+    """先找最佳對齊（交集最大），再算筆畫的 交集/聯集。d = 允許位移的像素；None = 大小不同時整塊滑動"""
+    sa, sb = int(a.sum()), int(b.sum())
+    if sa < 30 and sb < 30:
+        return 1.0
+    if sa < 30 or sb < 30:
+        return 0.0
+    if d is None:
+        d = max(SHIFT, abs(a.shape[0] - b.shape[0]), abs(a.shape[1] - b.shape[1]))
+    pa = _pad(a, b.shape, d).astype(np.float32)
+    bf = b.astype(np.float32)
+    if d > 2 * SHIFT:  # 滑動範圍大：先在 1/4 解析度找大概的位置，再到原解析度在附近細找
+        f = 4
+        small = lambda m: cv2.resize(m.astype(np.float32), (max(1, m.shape[1] // f), max(1, m.shape[0] // f)),
+                                     interpolation=cv2.INTER_AREA)
+        b4 = small(b)
+        d4 = d // f + 1
+        _, _, _, (x4, y4) = cv2.minMaxLoc(cv2.matchTemplate(_pad(small(a), b4.shape, d4), b4, cv2.TM_CCORR))
+        r = f + SHIFT
+        x, y = (x4 - d4) * f + d, (y4 - d4) * f + d
+        x0, x1 = np.clip((x - r, x + r), 0, pa.shape[1] - b.shape[1])
+        y0, y1 = np.clip((y - r, y + r), 0, pa.shape[0] - b.shape[0])
+        pa = pa[y0:y1 + b.shape[0], x0:x1 + b.shape[1]]
+    inter = int(round(cv2.minMaxLoc(cv2.matchTemplate(pa, bf, cv2.TM_CCORR))[1]))
+    return inter / max(1, sa + sb - inter)
+
+
+def _pad(a, shape, d):
+    """a 放在一塊夠 shape 大小的東西在 ±d（大小不同時再加上差距）內滑動的空白畫布上"""
+    pa = np.zeros((max(a.shape[0], shape[0]) + 2 * d, max(a.shape[1], shape[1]) + 2 * d), a.dtype)
+    pa[d:d + a.shape[0], d:d + a.shape[1]] = a
+    return pa
 
 
 def card_similarity(ma, mb):
     """回傳 (標題 IoU, 效果 IoU)"""
-    return _iou(ma[0], mb[0]), _iou(ma[1], mb[1])
+    return _norm_iou(ma[0], mb[0]), _norm_iou(ma[1], mb[1])
 
 
 def _title_ok(title, stored, t):
@@ -213,6 +334,7 @@ class CardDB:
         self.data = self.store.load()
         self._mask_cache = {}
         self._mtime = self.store.stamp()
+        self.backup_dir = None  # 上次 merge_duplicates 合併前的備份資料夾
 
     def save(self):
         with _lock:
@@ -294,8 +416,23 @@ class CardDB:
             keep = min(g, key=lambda i: (-self.data[i].get("seen", 0), i not in self.store.shared, i))
             mapping.update({i: keep for i in g if i != keep})
         if mapping:
+            self.backup_dir = self._backup(mapping, "merge")
             self._apply(mapping)
         return mapping
+
+    def _backup(self, mapping, why):
+        """自動合併前先備份（會刪圖、改寫紀錄檔，比法改了誤併也救得回來）：本機 index.json、要拿掉的卡圖、選卡紀錄，
+        放 logs/<why>_backup_時間/。回傳備份資料夾"""
+        import shutil
+        dst = LOG_DIR / f"{why}_backup_{time.strftime('%Y%m%d_%H%M%S')}"
+        dst.mkdir(parents=True, exist_ok=True)
+        files = [self.store.local_index, LOG_DIR / self.picks]
+        files += [self.store.local_dir / f"{old}{suffix}" for old in mapping for suffix in (".png", "_icon.png")]
+        for p in files:
+            if p.exists():
+                shutil.copy2(p, dst / p.name)
+        localdata.write_json(dst / "mapping.json", mapping)
+        return dst
 
     def merge(self, old, keep):
         """手動合併：old 其實就是 keep"""
