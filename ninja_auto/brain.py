@@ -59,7 +59,7 @@ FEATURES = [
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)
 DEFAULT_W = {"pref": 1.0, "new_family": -0.2, "crowd": -0.8, "depth": 0.3, "start": 1.5, "start_sub": 0.7, "stone": 0.2, "big": 1.5, "unlock": 0.25,
-             "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 0.3, "unknown": 0.0,
+             "big_unlock": 0.5, "merge": 0.8, "conflict": -0.4, "synergy": 0.3, "repeat": 0.0, "ult": 1.5, "unknown": 0.0,
              "boss_immune": -2.5, "boss_weak": 0.4, "boss_status": -0.4}
 class _UltFamilies:
     """角色大招卡的系列 = skills/_ult/（和本機的 local/skills/_ult/）裡的圖示檔名（天照.png、封閉花園_2.png → 天照、封閉花園），資料夾就是清單。
