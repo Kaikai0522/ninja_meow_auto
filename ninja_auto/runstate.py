@@ -147,6 +147,7 @@ class RunState:
         self.outcome = None
         rec = {"run": self.run_id, "t0": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.t0)),
                "t1": time.strftime("%Y-%m-%d %H:%M:%S"), "partial": self.partial, "start": self.start,
+               "start_from": self.start_from,  # bar/offer = 這場看到的；history = 用這個角色以前的補（面板比對配裝時不算）
                "families": self.state.families, "picks": self.picks, "outcome": kind, "stars": stars,
                "stage": self.stage}
         try:
