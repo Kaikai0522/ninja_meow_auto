@@ -697,7 +697,7 @@ MIRROR_HEADER = "time,run,element,card1,card2,card3,card4,chosen1,chosen2,id1,id
 
 
 def log_mirror_pick(run_id, element, cards, chosen, scores=None):
-    """陰陽之鏡的選卡紀錄（跟任務的 picks.csv 分開：卡片 id 是另一個資料庫的）。
+    """陰陽之鏡的選卡紀錄（跟任務的 picks.csv 分開：一次 4 選 2，欄位不一樣；卡片 id 是同一個資料庫的）。
     scores = 每張卡的分數（第一輪、還沒選任何一張時打的；沒有技能樹資料時空白）"""
     MIRROR_LOG.parent.mkdir(exist_ok=True)
     new = not MIRROR_LOG.exists()
@@ -712,7 +712,7 @@ def log_mirror_pick(run_id, element, cards, chosen, scores=None):
 
 
 class MirrorPicker:
-    """陰陽之鏡 4 選 2：卡片停住 → 認卡（存進 local/mirror_cards/）→ 打分挑兩張 → 一次點一張（點了有綠框）→ 兩張都選好按確認。
+    """陰陽之鏡 4 選 2：卡片停住 → 認卡（跟任務同一個卡片資料庫）→ 打分挑兩張 → 一次點一張（點了有綠框）→ 兩張都選好按確認。
     一組卡只決定一次；點擊沒作用（綠框一直不對）點太多次就停手通知"""
     SETTLE = 0.25   # 比較至少隔這麼久的兩張截圖，卡片幾乎一樣才算停住
     TAP_GAP = 0.5   # 兩次點擊至少隔這麼久（Google Play 版 0.15 秒內連點兩下會吃不到）
@@ -770,11 +770,9 @@ class MirrorPicker:
         self._tap_next(dev, s, cfg)
 
     def _read(self, s, det, rs):
-        if det.mdb is None:
-            import cards as cardsmod
-            det.mdb = cardsmod.CardDB(cardsmod.MIRROR)
-            det.mdb.refresh_families(identify, det.lib, det.cfg["icon_threshold"])
-        det.mdb.reload_if_changed()
+        db = det.db
+        if db is not None:
+            db.reload_if_changed()
         tree = rs.tree if rs is not None else None
         out = []
         for c in mirror.crop_cards(s, ICON_R):
@@ -789,7 +787,7 @@ class MirrorPicker:
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
             try:
-                cid, new = det.mdb.observe(c["card"], c["name"], c["icon"])
+                cid, new = db.observe(c["card"], c["name"], c["icon"], tree=tree) if db is not None else (None, False)
             except Exception as e:
                 cid, new = None, False
                 print(f"[warn] 陰陽之鏡卡片存檔失敗：{e}")
@@ -797,8 +795,8 @@ class MirrorPicker:
             c["node"] = None
             if cid and tree is not None:
                 import tree as treemod
-                c["node"] = treemod.card_node(tree, cid, det.mdb.data[cid])
-            c["label"] = brainmod_label(tree, c, det.mdb)
+                c["node"] = treemod.card_node(tree, cid, db.data[cid])
+            c["label"] = brainmod_label(tree, c, db)
             if new:
                 print(f"[card] 陰陽之鏡新卡片 {cid}：{c['label']}")
             out.append(c)
@@ -1122,7 +1120,6 @@ class Detector:
         self.clear = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
         _, m = cv2.threshold(self.clear, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         self.clear_mask = cv2.dilate(m, np.ones((5, 5), np.uint8))
-        self.mdb = None  # 陰陽之鏡的卡片資料庫（第一次看到 4 選 2 才載入）
         try:
             import stageinfo
             self.stage = stageinfo.StageReader()
@@ -1133,6 +1130,7 @@ class Detector:
         self.bar_lib = load_bar_library() + self.lib  # 技能欄：先放自己學的欄樣板
         try:
             import cards as cardmod
+            cardmod.merge_mirror()  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做）
             self.db = cardmod.CardDB()
             self.db.refresh_families(identify, self.lib, cfg["icon_threshold"])
             merged = self.db.merge_duplicates()  # 同一張卡被存成好幾筆的，開始前先合併
@@ -2004,7 +2002,8 @@ def run(cfg, adv_flag=False):
                     return
                 for c, f in zip(cards, found):
                     try:
-                        cid, is_new = det.db.observe(c["card"], c["name"], c["icon"], found=f)
+                        cid, is_new = det.db.observe(c["card"], c["name"], c["icon"], found=f,
+                                                       tree=rs.tree if rs is not None else None)
                         c["id"] = cid or ""
                         if cid is None:
                             print(f"[card] {c['name']} 的卡片被東西蓋住，不存成新卡")

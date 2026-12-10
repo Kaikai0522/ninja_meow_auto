@@ -59,7 +59,9 @@
 
 ## 陰陽之鏡的卡
 
-- **先分開存**（2026-12-11 使用者要求：確認跟任務的卡比得起來再合併）：`CardDB(cards.MIRROR)` = `localdata.Store("mirror_cards")`，只有本機那層 `local/mirror_cards/`（還沒有共用的 `mirror_cards/`，`collect.py` 也還不收）；選卡紀錄 `logs/mirror_picks.csv`，合併/刪除改寫的是這個檔（`CardDB.picks`）。模擬選卡網頁的「卡片」頁只看任務的資料庫。
+- **跟任務同一個資料庫**（2026-12-11 使用者要求：確認比得起來後合併）：`MirrorPicker` 用主迴圈的 `det.db`（`CardDB()`），認卡、存新卡、`collect.py` 收卡、模擬選卡網頁的「卡片」頁都跟任務的卡一起。選卡紀錄還是分開寫 `logs/mirror_picks.csv`（4 選 2，欄位跟 `picks.csv` 不一樣）；合併/刪除卡片時兩份一起改（`CardDB.picks`、`rewrite_refs` 認 `id1~id4`、`chosen_id`）。
+- **以前分開存的卡**（`local/mirror_cards/`，`cards.MIRROR`）：主迴圈啟動時 `cards.merge_mirror()` 併進來一次，併完資料夾就拿掉。每張鏡的卡跟「系列一樣，或對到同一個技能樹節點」的任務卡比（`same_card`），同一張就併過去（出現次數加總），都不是就整張搬進 `local/cards/`（編號不變、撞號才換）；被併掉的編號用 `localdata.rewrite_ids` 改 `logs/` 全部的紀錄檔（`mirror_picks.csv`、`decisions.jsonl`、`runs.jsonl`）。動手前先備份到 `logs/mirror_merge_backup_時間/`（整個 `mirror_cards/`、本機的 `cards` index、`localdata.LOG_GLOBS` 的檔）。
+  - 實測（這台電腦，資料庫複本）：19 張鏡的卡，14 張是任務已經有的（三角冰矛 c-b936e18d → c0158 系列不同，靠節點挑到；冰矛連髮+ 的 OCR 錯字也併到 c0111 冰矛連發+），5 張是新的（增幅冰塊傷害、滲冷、冰矛齊射、兇霜、衝擊閃襲，任務資料庫沒有同節點的卡）；改了 3 個紀錄檔，`mirror_picks.csv` 79 筆的編號都對得到。
+- **系列不同的同一張卡**：合成卡的圖示 2026-12-08 起用節點名存（`family_by_title`），之前存的卡系列還是舊的（任務的三角冰矛 c0158 是 `冰矛`，現在圖示認出來是 `三角冰矛`）。`find` 只比同系列，所以存新卡前（`observe` 的 `tree=`，任務和鏡都有給）同系列找不到時，再跟對到同一個節點、系列不同的卡比（`_find_by_node`，節點快取在 `_node_cache`）。點擊前的 `lookup` 不做（要讀 OCR 標題才知道節點）。
 - 鏡的卡比任務的小約 17%、版面一樣：裁切時照任務的比例裁、縮成 430×985 再存（`mirror.crop_cards`）。比例差一點沒關係（文字先裁到外框才比），`_masks`、`judge` 的門檻照用；系列圖示庫 `skills/` 共用（圖示也縮成任務的大小）。
-- 卡片 → 技能樹節點一樣用 `tree.card_node`（`RunState.node_of` 查的是任務的資料庫，鏡的卡在 `MirrorPicker` 裡自己對），學到的偏好掛在節點／系列上，兩邊共用。
-- 之後要合併：`judge` 已經比得起來（上面的實測：鏡↔任務同卡 14 對都認得）。要注意合成卡的系列名可能不一樣：任務的三角冰矛 c0158 是 `冰矛`、鏡存成 `三角冰矛`（合成卡用節點名當系列），所以候選要用技能樹節點（`tree.card_node`）挑，不能只比系列。
+- 卡片 → 技能樹節點一樣用 `tree.card_node`，學到的偏好掛在節點／系列上，兩邊共用。
