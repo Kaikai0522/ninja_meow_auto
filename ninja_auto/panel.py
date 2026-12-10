@@ -41,11 +41,14 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
               "init": C["hint"], "win": C["hint"], "cfg": C["hint"], "run": "#8DD5A4", "state": C["hint"],
-              "rec": "#7FD3E6", "stage": "#F5D58A", "lvl": "#8DD5A4", "train": "#C9B6F2"}
+              "rec": "#7FD3E6", "stage": "#F5D58A", "lvl": "#8DD5A4", "train": "#C9B6F2", "鏡": "#F5D58A"}
 CARD_R, CHIP_R, PILL = 16, 8, 999   # 圓角：卡片、單選小方塊、膠囊形（按鈕/開關/數字）
 PAD, GAP = (20, 16), 12             # 卡片內距、卡片間距
 
+MIRROR_ELEMENTS = ["秘遁", "火遁", "風遁", "雷遁", "水遁", "土遁"]  # 陰陽之鏡的屬性（遊戲畫面：中間秘遁，外圈 12 點起順時針）
+
 # 每一列：(種類, config 欄位, 顯示文字, 預設值, 其他參數, 說明)
+#   order：有順序的清單（opts 沒給 = 技能樹的技能；btn/empty/ask = 按鈕文字、沒選時、小視窗說明）
 #   check：開關；choice：單選（opts = [(值, 文字), ...]）；num：數字（lo, hi, step）
 SECTIONS = [
     ("自動操作", [
@@ -63,10 +66,13 @@ SECTIONS = [
     # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
     # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；
     # 上層的 "notes" = 沒有子選項的值要顯示的一行短說明（子選項區高度固定，換選項時版面不跳）
+    # 2026-12-11 使用者要求：先選「任務／陰陽之鏡」，再顯示各自的設定（子選項可以再有子選項）
     ("打法", [
+        ("choice", "play_target", "打什麼", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡")]}, ""),
         ("choice", "play_mode", "進關", "once",
          {"opts": [("manual", "不自動進關"), ("once", "只打一場"), ("latest", "一直打最新一關"), ("repeat", "重複打同一關")],
-          "wrap": 2, "notes": {"manual": "自己進關，只幫忙選卡、轉盤、大招", "once": "打大廳現在這關，打完就停"}}, ""),
+          "wrap": 2, "notes": {"manual": "自己進關，只幫忙選卡、轉盤、大招", "once": "打大廳現在這關，打完就停"},
+          "parent": "play_target", "when": "task"}, ""),
         ("choice", "latest_partial", "沒3星但通關時", "stop",
          {"opts": [("next", "打下一關"), ("retry", "重打這關"), ("stop", "停下來")],
           "parent": "play_mode", "when": "latest"}, ""),
@@ -76,6 +82,11 @@ SECTIONS = [
         ("num", "repeat_stage", "第幾關", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
         ("num", "repeat_times", "打幾場（輸了也算）", 10,
          {"lo": 1, "hi": 999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
+        ("order", "mirror_elements", "要打的屬性", [],
+         {"opts": MIRROR_ELEMENTS, "btn": "選屬性", "empty": "屬性選擇（沒選不能開始）",
+          "ask": "依序點，1 先打。今天沒開放的會跳過。", "parent": "play_target", "when": "mirror"}, ""),
+        ("num", "mirror_retry", "同一層連輸幾次換下個屬性", 3,
+         {"lo": 1, "hi": 99, "step": 1, "parent": "play_target", "when": "mirror"}, ""),
     ]),
 ]
 PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了，config 的 fallback 預設 left 照舊）
@@ -506,8 +517,11 @@ class Panel(tk.Tk):
         self._refresh_checks()
 
         # 設定：兩欄
+        self.set_warn = tk.Label(self.page["設定"], text="陰陽之鏡還沒選要打的屬性：在「打法」按「選屬性」。",
+                                 bg=C["bg"], fg=C["err"], font=F(10, "bold"))
         cols = tk.Frame(self.page["設定"], bg=C["bg"])
         cols.pack(fill="x")
+        self.set_top = cols
         for i, part in enumerate((SECTIONS[:2], SECTIONS[2:])):
             col = tk.Frame(cols, bg=C["bg"])
             col.pack(side="left", fill="both", expand=True, padx=(0 if i == 0 else g, 0), anchor="n")
@@ -554,8 +568,9 @@ class Panel(tk.Tk):
         self.show_page("狀態")
 
     def show_page(self, name):
-        if hasattr(self, "lo_warn"):
-            self.lo_warn.pack_forget()
+        for w in ("lo_warn", "set_warn"):
+            if hasattr(self, w):
+                getattr(self, w).pack_forget()
         if name == "狀態" and hasattr(self, "check_box"):
             self._refresh_checks()
         if name in ("選技能", "配裝") and hasattr(self, "tools"):
@@ -659,10 +674,18 @@ class Panel(tk.Tk):
         tk.Label(box.inner, text=title, bg=C["card"], fg=C["hint"], font=F(9, "bold")).pack(anchor="w", pady=(0, d(4)))
         for row in rows:
             self._row(box.inner, *row)
-        for key in getattr(self, "stacks", {}):
-            if key in self.rows and self.rows[key].master is box.inner:
+        for key in getattr(self, "stacks", {}):  # 子選項裡的子選項也要套目前的值
+            if key in self.rows and self._inside(self.rows[key], box.inner):
                 self._show_subs(key, self.cfg.get(key, next(r[3] for r in rows if r[1] == key)))
         return box
+
+    @staticmethod
+    def _inside(w, top):
+        while w is not None:
+            if w is top:
+                return True
+            w = w.master
+        return False
 
     def _row(self, box, kind, key, label, default, extra, hint):
         value, extra = self.cfg.get(key, default), extra or {}
@@ -704,9 +727,12 @@ class Panel(tk.Tk):
             shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=F(10, "bold"), anchor="w",
                              wraplength="3.2i", justify="left")
 
+            empty = extra.get("empty", "（沒選，不自動放大招）")
+
             def show(v):
-                shown.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(v)) or "（沒選，不自動放大招）")
-            Btn(line, "選技能", "chip", lambda: self._pick_order(key, label, show), font=F(9), padx=10, pady=3,
+                shown.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(v)) or empty)
+            Btn(line, extra.get("btn", "選技能"), "chip",
+                lambda: self._pick_order(key, label, show, default, extra), font=F(9), padx=10, pady=3,
                 r=CHIP_R).pack(side="right")
             shown.pack(fill="x", pady=(d(2), 0))
             show(value if isinstance(value, list) else default)
@@ -1246,16 +1272,18 @@ class Panel(tk.Tk):
         y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 3
         win.geometry(f"+{max(0, x)}+{max(0, y)}")
 
-    def _pick_order(self, key, title, shown):
-        """小視窗：依序點技能排順序（再點一次取消、後面的往前補），按儲存存成 config 的 key（list）"""
+    def _pick_order(self, key, title, shown, default, extra):
+        """小視窗：依序點選項排順序（再點一次取消、後面的往前補），按儲存存成 config 的 key（list）。
+        選項是 extra["opts"]，沒給就是技能樹的技能"""
         v = load_cfg().get(key)
-        cur = list(v) if isinstance(v, list) else ["月光線"]
+        cur = list(v) if isinstance(v, list) else list(default)
+        empty = extra.get("empty", "（沒選，不自動放大招）")
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
         win.title(title)
         win.transient(self)
         win.resizable(False, False)
         tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
-        tk.Label(win, text="依序點，1 最優先，再點一次取消。這場有哪個就看哪個，都沒有就不放大招。",
+        tk.Label(win, text=extra.get("ask", "依序點，1 最優先，再點一次取消。這場有哪個就看哪個，都沒有就不放大招。"),
                  bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i", justify="left").pack(anchor="w")
         msg = tk.Label(win, text="", bg=C["bg"], fg=C["text"], font=F(10, "bold"), wraplength="4.6i", justify="left")
         msg.pack(anchor="w", pady=(d(6), d(8)))
@@ -1266,12 +1294,12 @@ class Panel(tk.Tk):
         def paint():
             for c, b in chips.items():
                 b.set(f"{cur.index(c) + 1}. {c}" if c in cur else c, "chip_on" if c in cur else "chip")
-            msg.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(cur)) or "（沒選，不自動放大招）")
+            msg.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(cur)) or empty)
 
         def flip(c):
             cur.remove(c) if c in cur else cur.append(c)
             paint()
-        for i, c in enumerate(self._categories()):
+        for i, c in enumerate(extra.get("opts") or self._categories()):
             b = Btn(grid, c, "chip", lambda c=c: flip(c), font=F(9), padx=10, pady=4, r=CHIP_R)
             b.minw = b.font.measure("9. " + c) + 2 * b.padx
             b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
@@ -1907,6 +1935,14 @@ class Panel(tk.Tk):
             return
         if self._update_unfinished():
             return
+        try:
+            cfg = load_cfg()
+        except (OSError, ValueError):
+            cfg = {}
+        if cfg.get("play_target") == "mirror" and not cfg.get("mirror_elements"):  # 陰陽之鏡一定要選屬性
+            self.show_page("設定")
+            self.set_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.set_top)
+            return
         self.counts = dict.fromkeys(self.counts, 0)
         self._refresh_counts()
         self.stopping = False
@@ -2028,7 +2064,20 @@ class Panel(tk.Tk):
         if tag == "auto" and "3 星通關" in msg:
             self.counts["clear"] += 1
         self._refresh_counts()
-        if tag == "pick":  # 原始紀錄很長（含圖示相似度和卡片 id），只留三張卡、分數和選了哪張
+        if tag == "pick" and msg.startswith("陰陽之鏡") and "→ 選 " in msg:
+            # 4 選 2：列出每張卡的分數（第一輪、4 張都還在時打的）和選了哪兩張，加上第一張的前兩個理由；
+            # 第二輪（當作拿了第一張再重算）只在原始紀錄裡
+            body, chosen = msg.rsplit("→ 選 ", 1)
+            first = body.split(" ／ ")[0]
+            opts = re.findall(r"(?:(\S+) )?([+-][\d.]+)(?:\(([^)]*)\))?(?:, |$)",
+                              first.split("依局面 ", 1)[1].strip()) if "依局面 " in first else []
+            if opts:
+                best = max(opts, key=lambda o: float(o[1]))
+                line = (f"[pick] 陰陽之鏡 {' / '.join(f'{n} {float(v):+.2f}' for n, v, _ in opts)}  →  {chosen.strip()}"
+                        + (f"（{best[0]}：{best[2]}）" if best[2] else ""))
+            else:  # 沒有技能樹資料：照優先順序，沒有分數
+                line = "[pick] " + msg.replace("沒有技能樹資料，照優先順序：", "").replace("→ 選 ", " →  ")
+        elif tag == "pick":  # 原始紀錄很長（含圖示相似度和卡片 id），只留三張卡、分數和選了哪張
             names = re.findall(r"'([^'(]+)\([\d.]+\)", msg)
             chosen = re.search(r"→ 選 ([^\[\s]+)", msg)
             if names and chosen:
@@ -2042,7 +2091,7 @@ class Panel(tk.Tk):
                     line = f"[pick] {' / '.join(cards)}  →  {best[0] or chosen.group(1)}" + (f"（{best[2]}）" if best[2] else "")
         now = {"pick": "選了技能卡 → " + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
                "spin": "跳過了Boss轉盤", "ult": "放了角色大招"}.get(tag, msg)
-        if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn") and now:
+        if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn", "鏡") and now:
             fg = C["err"] if tag == "通知" else C["warn"] if tag == "warn" else C["hint"]
             self.now.configure(text=("⚠ " if fg != C["hint"] else "") + now, fg=fg)
         self._append(line, tag)

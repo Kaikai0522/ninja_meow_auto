@@ -33,6 +33,8 @@ import tree as treemod
 ROOT = Path(__file__).resolve().parent
 LOGS = ROOT / "logs"
 DECISIONS = LOGS / "decisions.jsonl"
+STAGE_KEYS = ("stage", "buff_element", "char", "loadout", "monsters")  # 選卡紀錄 state.stage 記的關卡資訊
+MIRROR_KEYS = ("mode", "element")  # 陰陽之鏡的場次才有：mode = "mirror"、element = 哪個遁（sim.py 用 mode 跳過）
 RUNS = LOGS / "runs.jsonl"
 CHARS = LOGS / "characters.json"
 
@@ -172,7 +174,7 @@ class RunState:
                 tmp.replace(CHARS)
         except Exception as e:
             print(f"[warn] 寫對局紀錄失敗：{e}")
-        res = {"result": f"結算 {stars} 星", "fail": "任務失敗"}.get(kind, "沒看到結果")
+        res = {"result": f"結算 {stars} 星", "fail": "任務失敗", "clear": "任務成功"}.get(kind, "沒看到結果")
         print(f"[run ] 這場結束：{res}，選了 {len(self.picks)} 張；系列 {'、'.join(self.state.families) or '?'}")
 
     # ---------- 技能欄 ----------
@@ -478,7 +480,7 @@ class RunState:
         own, sub = self.own_sub()
         return {"start": self.start, "own": own, "sub": sub, "families": list(self.state.families), "taken": dict(self.state.taken),
                 "picks": len(self.picks), "partial": self.partial,
-                "stage": {k: st.get(k) for k in ("stage", "buff_element", "char", "loadout", "monsters")} if st else None}
+                "stage": {k: st.get(k) for k in STAGE_KEYS + tuple(k for k in MIRROR_KEYS if k in st)} if st else None}
 
     # ---------- 關卡資訊（大廳、「?」畫面）----------
     def set_lobby(self, info):

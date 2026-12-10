@@ -11,7 +11,7 @@
 | 要動的地方 | 先讀 |
 |---|---|
 | 控制面板 `panel.py`、模擬選卡網頁 `picker.py` / `picker.html`、啟動（`start.bat`、`launch.py`、套件）、問題回報、更新 | [docs/dev/ui.md](docs/dev/ui.md) |
-| 畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、打法/進關方式、切關、任務失敗、座標 | [docs/dev/screens.md](docs/dev/screens.md) |
+| 畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、打法/進關方式、切關、任務失敗、陰陽之鏡、座標 | [docs/dev/screens.md](docs/dev/screens.md) |
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點、本機/共用資料兩層 | [docs/dev/cards.md](docs/dev/cards.md) |
 | 選卡打分 `brain.py`、學習、這場狀態 `runstate.py`、技能樹規則、模擬出卡 `sim.py` | [docs/dev/brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | [docs/dev/stage.md](docs/dev/stage.md) |
@@ -44,6 +44,7 @@
 | `stageinfo.py` | 大廳（關卡號碼、屬性加成、配裝名稱、主角頭像）與關卡「?」（妖魔頭像、Boss 特性）；頭像在 `monsters/`、`characters/` |
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `navigate.py` | 走到要打的關卡：主畫面分頁 → 大廳「任務」、選關視窗 |
+| `mirror.py` | 陰陽之鏡：試煉 → 屬性選擇（開放的屬性）→ 屬性頁（挑隊伍、入場）、4 選 2 畫面、要打的屬性和連輸次數 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
 | `update.py` | 面板「更新」：比 `VERSION` 和 GitHub Release、備份、換新版、`--resume`；`update_legacy.py` 只接手舊版更新做到一半的 |
