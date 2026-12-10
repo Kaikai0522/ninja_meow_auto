@@ -166,7 +166,7 @@ def real_questions(tree):
             except ValueError:
                 continue
             run, opts, state = d.get("run"), d.get("options") or [], d.get("state") or {}
-            if (state.get("stage") or {}).get("mode") == "mirror":  # 陰陽之鏡 4 選 2：卡在另一個資料庫，模擬選卡出不了
+            if (state.get("stage") or {}).get("mode") == "mirror":  # 陰陽之鏡 4 選 2：模擬選卡只出 3 選 1 的題目
                 continue
             if not run or len(opts) < 2 or not isinstance(d.get("chosen"), int) or not 0 <= d["chosen"] < len(opts):
                 continue

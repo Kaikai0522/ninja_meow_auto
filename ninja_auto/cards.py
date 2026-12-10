@@ -296,7 +296,7 @@ def _write_atomic(path, text, encoding="utf-8", newline=None):
 
 
 def rewrite_refs(mapping, picks="picks.csv"):
-    """卡片合併/刪除後，同步改寫 picks.csv 裡的舊 id。mapping = {舊id: 新id 或 None(刪除)}"""
+    """卡片合併/刪除後，同步改寫選卡紀錄（picks.csv、mirror_picks.csv）裡的舊 id。mapping = {舊id: 新id 或 None(刪除)}"""
     if not mapping:
         return
     p = LOG_DIR / picks
@@ -305,7 +305,7 @@ def rewrite_refs(mapping, picks="picks.csv"):
         import io
         rows = list(csv.reader(io.StringIO(p.read_text(encoding="utf-8-sig"))))
         if rows:
-            cols = [i for i, h in enumerate(rows[0]) if h in ("id1", "id2", "id3", "chosen_id")]
+            cols = [i for i, h in enumerate(rows[0]) if h in ("id1", "id2", "id3", "id4", "chosen_id")]
             for r in rows[1:]:
                 for i in cols:
                     if i < len(r) and r[i] in mapping:
@@ -320,19 +320,22 @@ def _cached(fn):
     return lambda: box[0] if box else (box.append(fn()) or box[0])
 
 
-MIRROR = "mirror_cards"   # 陰陽之鏡的卡先分開存（2026-12-11 使用者要求：確認跟任務的卡比得起來再合併）
+MIRROR = "mirror_cards"   # 以前陰陽之鏡的卡分開存在 local/mirror_cards/，啟動時 merge_mirror() 併進任務的資料庫
 
 
 class CardDB:
-    """共用的 cards/ 疊上本機的 local/cards/（見 localdata.py）。data 是合起來的樣子，存檔只寫本機那份
-    folder = MIRROR 是陰陽之鏡的卡（local/mirror_cards/，選卡紀錄 logs/mirror_picks.csv）"""
+    """共用的 cards/ 疊上本機的 local/cards/（見 localdata.py）。data 是合起來的樣子，存檔只寫本機那份。
+    任務和陰陽之鏡的卡都在這裡；合併/刪除時兩邊的選卡紀錄（picks.csv、mirror_picks.csv）一起改。
+    folder = MIRROR 只有 merge_mirror() 讀舊的 local/mirror_cards/ 用"""
 
     def __init__(self, folder="cards"):
         self.folder = folder
-        self.picks = "picks.csv" if folder == "cards" else f"{folder.split('_')[0]}_picks.csv"
+        self.picks = ("picks.csv", "mirror_picks.csv") if folder == "cards" else ("mirror_picks.csv",)
         self.store = localdata.Store(folder)
         self.data = self.store.load()
         self._mask_cache = {}
+        self._node_cache = {}  # 卡片 → 技能樹節點（_find_by_node）
+        self._node_stamp = None  # 算 _node_cache 時 node_overrides.json 的 mtime（模擬選卡網頁改了就重算）
         self._mtime = self.store.stamp()
         self.backup_dir = None  # 上次 merge_duplicates 合併前的備份資料夾
 
@@ -377,12 +380,14 @@ class CardDB:
         read = (lambda: card_or_text) if isinstance(card_or_text, dict) else _cached(lambda: ocr_label(card_or_text))
         return judge(t, d, read, self.data[cid], new=masks[2] and self._mask(cid)[2]), t + d
 
-    def find(self, card, family, masks=None, loose=False, read=None):
+    def find(self, card, family, masks=None, loose=False, read=None, ids=None):
+        """同系列裡最像的同一張卡（ids = 改成只比這些卡，不看系列）"""
         masks = masks or _masks(card)
         read = read or _cached(lambda: ocr_label(card))  # OCR 只在需要時讀一次
         best, best_v = None, 0.0
-        for cid, e in self.data.items():
-            if e["family"] != family:
+        for cid in (self.data if ids is None else ids):
+            e = self.data.get(cid)
+            if e is None or (ids is None and e["family"] != family):
                 continue
             m = self._mask(cid)
             t, d = card_similarity(masks, m)
@@ -426,7 +431,7 @@ class CardDB:
         import shutil
         dst = LOG_DIR / f"{why}_backup_{time.strftime('%Y%m%d_%H%M%S')}"
         dst.mkdir(parents=True, exist_ok=True)
-        files = [self.store.local_index, LOG_DIR / self.picks]
+        files = [self.store.local_index, *(LOG_DIR / p for p in self.picks)]
         files += [self.store.local_dir / f"{old}{suffix}" for old in mapping for suffix in (".png", "_icon.png")]
         for p in files:
             if p.exists():
@@ -457,7 +462,8 @@ class CardDB:
             self.store.remove_local_files(old)  # 共用的圖不動：本機記成「拿掉了」（localdata.REMOVED）
             self._mask_cache.pop(old, None)
         self.save()
-        rewrite_refs(mapping, self.picks)
+        for p in self.picks:
+            rewrite_refs(mapping, p)
 
     def reload_if_changed(self):
         """別的程式（選擇器手動合併/刪除）改了資料庫就重讀，免得下次存檔把它蓋回去"""
@@ -466,6 +472,7 @@ class CardDB:
             return False
         self.data = self.store.load()
         self._mask_cache = {k: v for k, v in self._mask_cache.items() if k in self.data}
+        self._node_cache = {}  # 系列、標題可能被改過
         self._mtime = m
         return True
 
@@ -474,10 +481,12 @@ class CardDB:
         masks = _masks(card)
         return self.find(card, family, masks), masks
 
-    def observe(self, card, family, icon=None, found=None):
+    def observe(self, card, family, icon=None, found=None, tree=None):
         """看到一張卡：認得就回傳舊 id，沒看過就新增。回傳 (id, 是否新卡)；
         被東西蓋住又認不出來的卡不存，回傳 (None, False)
-        found = lookup() 的結果，給了就不再重查（點擊後才存檔用）"""
+        found = lookup() 的結果，給了就不再重查（點擊後才存檔用）
+        tree = 技能樹：同系列找不到時，再跟對到同一個節點、系列不一樣的卡比（合成卡：2026-12-08 以前存的三角冰矛
+        c0158 系列是「冰矛」，之後圖示改用節點名存，認出來是「三角冰矛」）"""
         cid, masks = found if found is not None else self.lookup(card, family)
         if cid and cid not in self.data:  # 查完到現在被手動合併/刪除了
             cid = None
@@ -485,6 +494,8 @@ class CardDB:
         label = _cached(lambda: ocr_label(card))
         if not cid:  # 存新卡前再用 OCR 文字寬鬆比一次（點擊前為了快沒做）
             cid = self.find(card, family, masks, loose=True, read=label)
+        if not cid and tree is not None:
+            cid = self._find_by_node(card, family, masks, label, tree)
         if cid:
             self.data[cid]["seen"] = self.data[cid].get("seen", 0) + 1
             self.data[cid]["last"] = now
@@ -500,6 +511,26 @@ class CardDB:
         self.data[cid] = {"family": family, **label(), "seen": 1, "first": now, "last": now}
         self.save()
         return cid, True
+
+    def _find_by_node(self, card, family, masks, label, tree):
+        """系列不一樣、但對到同一個技能樹節點的卡裡找同一張。找到就把那張卡的系列改成這次圖示認出來的
+        （只寫本機那層），下次點擊前的 lookup 只比同系列也找得到，不用每次都等一張、讀 OCR"""
+        import tree as treemod
+        stamp = localdata._mtime(treemod.OVERRIDES)
+        if stamp != self._node_stamp:
+            self._node_cache, self._node_stamp = {}, stamp
+        ov = treemod.overrides()
+        node = treemod.card_node(tree, None, {"family": family, **label()}, ov)
+        if not node:
+            return None
+        for cid, e in self.data.items():
+            if cid not in self._node_cache:
+                self._node_cache[cid] = treemod.card_node(tree, cid, e, ov)
+        ids = [c for c, n in self._node_cache.items() if n == node and c in self.data and self.data[c]["family"] != family]
+        cid = self.find(card, family, masks, loose=True, read=label, ids=ids) if ids else None
+        if cid and not family.startswith("?"):
+            self.data[cid]["family"] = family  # observe 接著存檔
+        return cid
 
     def similar(self, cid, n=6):
         """手動合併用：同系列裡最像 cid 的幾張 [(id, 分數 0~1, 會不會自動合併)]"""
@@ -523,9 +554,90 @@ class CardDB:
                     e["family"] = name
                     changed = True
         if changed:
+            self._node_cache = {}
             self.save()
 
     def label(self, cid):
         e = self.data.get(cid, {})
         t = e.get("title") or e.get("family", "?")
         return t
+
+
+def merge_mirror(tree=None, say=print):
+    """把以前分開存的陰陽之鏡卡（local/mirror_cards/）併進任務的資料庫，做一次就好（主迴圈 run() 啟動時呼叫）。
+    - 候選：系列一樣，或對到同一個技能樹節點的任務卡（合成卡兩邊的系列可能不一樣：任務的三角冰矛 c0158 是「冰矛」、
+      鏡存成「三角冰矛」）。同一張（same_card）就併過去（出現次數加總），都不是就整張搬進 local/cards/（編號不變，撞號才換）
+    - 沒有技能樹資料就先不併（只比系列會把三角冰矛這類卡搬成新卡），等有技能樹的那次再做
+    - 紀錄檔裡的舊編號（mirror_picks.csv、decisions.jsonl、runs.jsonl…）照 localdata.rewrite_ids 一起改
+    - 動手前先備份到 logs/mirror_merge_backup_時間/；local/mirror_cards/ 整個搬進備份資料夾（= 做過的標記），
+      搬不動（檔案被鎖）就什麼都不改，下次再試；存檔前出錯會搬回去，不會重併兩次
+    回傳 {鏡的編號: 任務資料庫的編號}（編號沒變、直接搬過去的不列）；沒有鏡的卡或先不併回傳 None"""
+    import shutil
+    src_store = localdata.Store(MIRROR)
+    if not src_store.local_dir.exists():
+        return None
+    import tree as treemod
+    if tree is None:
+        tree = treemod.load()
+    if tree is None:
+        say("[card] 沒有技能樹資料，陰陽之鏡的卡等下次有技能樹再併進任務的資料庫")
+        return None
+    src = CardDB(MIRROR)
+    dst = CardDB()
+    ov = treemod.overrides()
+    node_of = lambda cid, e: treemod.card_node(tree, cid, e, ov)
+    dst_node = {cid: node_of(cid, e) for cid, e in dst.data.items()}
+
+    backup = LOG_DIR / f"mirror_merge_backup_{time.strftime('%Y%m%d_%H%M%S')}"
+    backup.mkdir(parents=True, exist_ok=True)
+    if dst.store.local_index.exists():
+        shutil.copy2(dst.store.local_index, backup / "cards_index.json")
+    for g in localdata.LOG_GLOBS:  # rewrite_ids 會改的檔
+        for p in localdata.ROOT.glob(g):
+            (backup / p.parent.relative_to(localdata.ROOT)).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, backup / p.relative_to(localdata.ROOT))
+    moved_dir = backup / MIRROR
+    try:
+        shutil.move(str(src_store.local_dir), str(moved_dir))
+    except OSError:
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    src.store.local_dir, src.store.local_index = moved_dir, moved_dir / "index.json"  # 圖片從搬過去的地方讀
+
+    mapping, moved = {}, 0
+    try:
+        for sid in sorted(src.data):
+            e = src.data[sid]
+            masks = src._mask(sid)
+            node = node_of(sid, e)
+            best, best_v = None, 0.0
+            for cid, d in dst.data.items():
+                if d["family"] != e["family"] and not (node and dst_node.get(cid) == node):
+                    continue
+                same, v = dst.same_card(e, masks, cid)
+                if same and v > best_v:
+                    best, best_v = cid, v
+            if best:
+                localdata.add_stats(dst.data[best], e)
+                mapping[sid] = best
+                say(f"[card] 陰陽之鏡的卡 {sid}（{e.get('title') or e['family']}）= 任務的 {best}（{dst.label(best)}）")
+                continue
+            nid = sid if sid not in dst.data else localdata.new_id("c", dst.data)
+            for suffix in (".png", "_icon.png"):
+                p = moved_dir / f"{sid}{suffix}"
+                if p.exists():
+                    shutil.copy2(p, dst.store.local_path(nid, suffix))
+            dst.remember(nid, dict(e), masks)  # 後面的鏡卡也要能對到它
+            dst_node[nid] = node
+            if nid != sid:
+                mapping[sid] = nid
+            moved += 1
+        dst.save()
+    except Exception:
+        shutil.move(str(moved_dir), str(src_store.local_dir))  # 還沒存檔：搬回去，下次重來
+        raise
+    n = localdata.rewrite_ids(mapping)
+    localdata.remap_node_overrides(mapping)
+    say(f"[card] 陰陽之鏡的卡併進任務的資料庫：{len(src.data)} 張，{len(src.data) - moved} 張是任務已經有的、"
+        f"{moved} 張是新的；改了 {n} 個紀錄檔（併之前的備份：{backup}）")
+    return mapping
