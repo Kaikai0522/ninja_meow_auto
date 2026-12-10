@@ -22,8 +22,10 @@ INDEX = CARD_DIR / "index.json"
 W, H = 430, 986          # 比對用的卡片尺寸
 TITLE_Y = (0, 120)       # 標題區
 DESC_Y = (520, 986)      # 效果說明區（等級不比對：名稱和效果一樣就算同一張卡）
-SHIFT = 16               # 允許位移的像素
-DESC_TH = 0.80           # 效果文字 IoU 門檻（同卡 ≥0.88，不同卡 ≤0.68）
+SHIFT = 4                # 文字裁到外框、縮成一樣大後還允許位移的像素（以前沒裁外框時是 16）
+EDGE = 30                # 碰到左右這麼多像素內的筆畫是卡框，不算文字
+ASPECT_TOL = 0.12        # 兩邊文字外框的長寬比差超過這個（log 比）= 不同的字，不用比
+DESC_TH = 0.80           # 效果文字 IoU 門檻（同卡 ≥0.88，鏡↔任務的同卡 0.80~0.85；不同卡 ≤0.68，效果像的衝擊強化/爆炸強化 0.79）
 TITLE_TH = 0.84          # 標題 IoU 門檻；低於這個再用 OCR 標題確認（同卡 0.84~0.88 也有：解析度/雷電↔電腦版不同時；不同卡且效果像的最高 0.72）
 DESC_OCR_TH = 0.75       # 效果 IoU 差一點（0.75~0.80）時，OCR 的標題和效果文字都完全一樣也算同一張（1440 寬舊截圖 vs 1080 放大後的筆畫粗細不同，同卡曾只有 0.796）
 TITLE_OCR_TH = 0.80      # OCR 標題相似度門檻
@@ -33,7 +35,8 @@ NEW_TH = 0.01            # 等級區黃色比例 ≥ 這個 = New（New 卡 ≥0
 OCC_TH = 0.08           # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
 
 _lock = threading.Lock()
-_EMPTY_MASKS = (np.zeros((TITLE_Y[1] - TITLE_Y[0], W), np.uint8), np.zeros((DESC_Y[1] - DESC_Y[0], W), np.uint8), False)
+_NO_TEXT = np.zeros((1, 1), np.uint8)
+_EMPTY_MASKS = (_NO_TEXT, _NO_TEXT, False)
 
 
 def _imread(p):
@@ -45,13 +48,65 @@ def _imwrite(p, img):
 
 
 def _masks(card):
-    """白色文字筆畫的二值遮罩：(標題, 效果, 是不是「獲得X」的 New 卡)"""
+    """白色文字筆畫的二值遮罩，各自裁到文字外框：(標題, 效果, 是不是「獲得X」的 New 卡)。
+    裁到外框再比（card_similarity 縮成一樣大）就不受卡片裁切的大小、位置影響：
+    陰陽之鏡的卡比任務的小約 17%，照比例裁還差 1.5%，同卡的標題/效果 IoU 就只剩 0.73/0.70"""
     c = cv2.resize(card, (W, H), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV)
     m = ((hsv[..., 2] >= 170) & (hsv[..., 1] <= 70)).astype(np.uint8)
     lv = hsv[LEVEL_Y[0]:LEVEL_Y[1]]
     new = ((lv[..., 0] >= 20) & (lv[..., 0] <= 35) & (lv[..., 1] >= 150) & (lv[..., 2] >= 180)).mean() >= NEW_TH
-    return m[TITLE_Y[0]:TITLE_Y[1]], m[DESC_Y[0]:DESC_Y[1]], bool(new)
+    return (_crop_text(_title_line(m[TITLE_Y[0]:TITLE_Y[1]])), _crop_text(_text_only(m[DESC_Y[0]:DESC_Y[1]])),
+            bool(new))
+
+
+def _text_only(m):
+    """去掉卡框：碰到區域上緣、左右 EDGE 像素內，或很高的元件（卡框的直線、圓角）；太小的雜點也去掉"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        keep[i] = a >= 12 and y > 6 and x >= EDGE and x + w <= m.shape[1] - EDGE and h <= 80
+    return keep[lab].astype(np.uint8)
+
+
+def _title_line(m):
+    """標題只有一行：用夠高的元件（字）的上下緣中位數找出文字列，只留整個落在這一列的元件，
+    卡框的橫線（合成卡標題下緣）、跨進來的直線才去得乾淨"""
+    m = _text_only(m)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    tall = [i for i in range(1, n) if st[i][3] >= 15]
+    if not tall:
+        return m
+    top = np.median([st[i][1] for i in tall])
+    bot = np.median([st[i][1] + st[i][3] for i in tall])
+    pad = 0.25 * (bot - top)
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        keep[i] = st[i][1] >= top - pad and st[i][1] + st[i][3] <= bot + pad
+    return keep[lab].astype(np.uint8)
+
+
+def _crop_text(m):
+    ys, xs = np.nonzero(m)
+    if len(xs) < 30:
+        return _NO_TEXT
+    return m[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def _norm_iou(a, b):
+    """兩塊裁到外框的文字縮成一樣大（兩邊的平均）再比 IoU；長寬比差太多直接當不同的字"""
+    sa, sb = int(a.sum()), int(b.sum())
+    if sa < 30 and sb < 30:
+        return 1.0
+    if sa < 30 or sb < 30:
+        return 0.0
+    (ha, wa), (hb, wb) = a.shape, b.shape
+    if abs(np.log((wa / ha) / (wb / hb))) > ASPECT_TOL:
+        return 0.0
+    size = ((wa + wb) // 2, (ha + hb) // 2)
+    fit = lambda x: (cv2.resize(x * 255, size, interpolation=cv2.INTER_AREA) >= 128).astype(np.uint8)
+    return _iou(fit(a), fit(b))
 
 
 def _iou(a, b, d=SHIFT):
@@ -70,7 +125,7 @@ def _iou(a, b, d=SHIFT):
 
 def card_similarity(ma, mb):
     """回傳 (標題 IoU, 效果 IoU)"""
-    return _iou(ma[0], mb[0]), _iou(ma[1], mb[1])
+    return _norm_iou(ma[0], mb[0]), _norm_iou(ma[1], mb[1])
 
 
 def _title_ok(title, stored, t):
