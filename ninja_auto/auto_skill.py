@@ -700,10 +700,6 @@ def log_mirror_pick(run_id, element, cards, chosen, scores=None):
     """陰陽之鏡的選卡紀錄（跟任務的 picks.csv 分開：卡片 id 是另一個資料庫的）。
     scores = 每張卡的分數（第一輪、還沒選任何一張時打的；沒有技能樹資料時空白）"""
     MIRROR_LOG.parent.mkdir(exist_ok=True)
-    if MIRROR_LOG.exists():  # 舊版的檔頭沒有分數欄：換成新的檔頭，舊的資料列照留
-        lines = MIRROR_LOG.read_text(encoding="utf-8-sig").splitlines()
-        if lines and lines[0] != MIRROR_HEADER:
-            MIRROR_LOG.write_text(chr(10).join([MIRROR_HEADER] + lines[1:]) + chr(10), encoding="utf-8-sig")
     new = not MIRROR_LOG.exists()
     with open(MIRROR_LOG, "a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
         if new:

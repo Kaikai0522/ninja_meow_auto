@@ -85,7 +85,7 @@ SECTIONS = [
         ("order", "mirror_elements", "要打的屬性", [],
          {"opts": MIRROR_ELEMENTS, "btn": "選屬性", "empty": "屬性選擇（沒選不能開始）",
           "ask": "依序點，1 先打。今天沒開放的會跳過。", "parent": "play_target", "when": "mirror"}, ""),
-        ("num", "mirror_retry", "同一關連輸幾次換下個屬性", 3,
+        ("num", "mirror_retry", "同一層連輸幾次換下個屬性", 3,
          {"lo": 1, "hi": 99, "step": 1, "parent": "play_target", "when": "mirror"}, ""),
     ]),
 ]
@@ -1389,7 +1389,7 @@ class Panel(tk.Tk):
             else:
                 cur.append(c)
             paint()
-        for i, c in enumerate(extra.get("opts") or self._categories()):
+        for i, c in enumerate(self._categories()):
             b = Btn(grid, c, "chip", lambda c=c: flip(c), font=F(9), padx=10, pady=4, r=CHIP_R)
             b.minw = b.font.measure("✓ " + c) + 2 * b.padx
             b.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, d(4)), pady=d(2))
