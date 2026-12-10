@@ -1137,7 +1137,8 @@ class Detector:
             self.db.refresh_families(identify, self.lib, cfg["icon_threshold"])
             merged = self.db.merge_duplicates()  # 同一張卡被存成好幾筆的，開始前先合併
             if merged:
-                print(f"[card] 合併重複卡片：{', '.join(f'{o}→{k}' for o, k in merged.items())}")
+                print(f"[card] 合併重複卡片：{', '.join(f'{o}→{k}' for o, k in merged.items())}"
+                      f"（合併前的備份：{self.db.backup_dir}）")
         except Exception as e:
             print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序：{e}")
             self.db = None
