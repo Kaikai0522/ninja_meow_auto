@@ -441,7 +441,8 @@ class RunState:
 
     def on_offer(self, cards):
         """出卡：升級卡 → 那個系列已經有了（跨系列的卡 → 要求的系列也有了）。
-        資料庫認得的卡（有 id）才當證據，拿來修正開場技能（_fix_start）；第一次出現的卡是讀字對節點的，可能對錯"""
+        資料庫認得的卡（有 id）才當證據，拿來修正開場技能（_fix_start）；第一次出現的卡是讀字對節點的，可能對錯
+        （陰陽之鏡先存卡再出卡，新卡有 id，用 c["new"] 排除）"""
         if not self.active:
             return
         for c in cards:
@@ -452,7 +453,7 @@ class RunState:
                     if cat not in self.state.families:
                         self.state.add_family(cat)
                         print(f"[state] 出了 {n.name}（{n.category}）→ 已有 {cat}")
-                    if c.get("id") and not self.unknown_pick and cat not in self.offer_proof:
+                    if c.get("id") and not c.get("new") and not self.unknown_pick and cat not in self.offer_proof:
                         self.offer_proof.append(cat)
         self._fix_start()
 

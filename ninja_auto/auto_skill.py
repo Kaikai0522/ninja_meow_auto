@@ -792,6 +792,7 @@ class MirrorPicker:
                 cid, new = None, False
                 print(f"[warn] 陰陽之鏡卡片存檔失敗：{e}")
             c["id"] = cid or ""
+            c["new"] = new  # 第一次出現：節點是讀字對的，on_offer 不拿來修正開場技能（任務那邊點完才存，出卡時本來就沒 id）
             c["node"] = None
             if cid and tree is not None:
                 import tree as treemod
@@ -1130,7 +1131,6 @@ class Detector:
         self.bar_lib = load_bar_library() + self.lib  # 技能欄：先放自己學的欄樣板
         try:
             import cards as cardmod
-            cardmod.merge_mirror()  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做）
             self.db = cardmod.CardDB()
             self.db.refresh_families(identify, self.lib, cfg["icon_threshold"])
             merged = self.db.merge_duplicates()  # 同一張卡被存成好幾筆的，開始前先合併
@@ -1308,6 +1308,11 @@ def run(cfg, adv_flag=False):
              "mirror": f"：{' → '.join(mirror.wanted(cfg)) or '（沒選屬性）'}，同一層連輸 {cfg.get('mirror_retry', 3)} 次換下一個"
              }.get(mode0, "")
     print(f"[init] 打法：{MODE_NAMES[mode0]}{extra}")
+    try:  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做；只在主迴圈做，--test 之類的不動資料）
+        import cards as cardmod
+        cardmod.merge_mirror()
+    except Exception as e:
+        print(f"[warn] 陰陽之鏡的卡併進任務的資料庫失敗，下次啟動再試：{e}")
     det = Detector(cfg)
     auto_pick = cfg.get("auto_pick", True)
     run_id = time.strftime("%m%d-%H%M%S")
