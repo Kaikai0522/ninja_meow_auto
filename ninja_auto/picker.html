@@ -53,7 +53,7 @@
   .prog { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; margin: 8px 0 0; }
   .prog i { display: block; height: 100%; background: var(--primary); border-radius: 3px; transition: width .3s var(--ease); }
   .howto { margin: 10px 0 0; padding: 10px 16px; border-radius: var(--r-md); background: #A8C7FA14; color: var(--on-sel);
-           font-size: 14px; display: flex; align-items: center; gap: 10px; }
+           font-size: 14px; line-height: 1.9; }
   .howto b { color: var(--primary); }
   .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 18px; border-radius: 20px; cursor: pointer;
          border: 1px solid var(--line); background: none; color: var(--primary); font-size: 14px; font-weight: 700;
@@ -64,7 +64,15 @@
   .btn.fill:hover { background: var(--primary-hi); }
   .btn.danger { background: var(--err); color: var(--on-err); border: 0; }
   .btn svg.i { width: 18px; height: 18px; }
-  .kbd { color: var(--dim); font-size: 12px; text-align: center; margin-top: 6px; }
+  /* 鍵帽：數字鍵、Enter 的提示都用這個，一眼看得出是按鍵 */
+  kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; vertical-align: middle;
+        border-radius: 7px; border: 1px solid #5A5E68; border-bottom-width: 3px; background: var(--muted); color: var(--text);
+        font-family: inherit; font-weight: 800; font-size: 14px; line-height: 1; }
+  .btn.fill kbd { background: #062E6F26; border-color: #062E6F55; color: var(--on-primary); height: 22px; min-width: 22px; font-size: 12px; }
+  .btn kbd { height: 22px; min-width: 22px; font-size: 12px; }
+  .kbd { color: var(--hint); font-size: 14px; text-align: center; margin-top: 8px; display: flex; justify-content: center;
+         align-items: center; flex-wrap: wrap; gap: 6px 4px; }
+  .kbd .sep { width: 1px; height: 16px; background: var(--line); margin: 0 12px; }
   .empty { color: var(--hint); text-align: center; margin: auto; line-height: 1.8; }
 
   /* 這場的狀況 */
@@ -101,6 +109,7 @@
   /* 視窗太矮、直的放不下時：說明放卡面右邊（fitCards 切換） */
   .opts.side .opt { flex-direction: row; align-items: flex-start; gap: 10px; }
   .opts.side .meta { flex: 1; width: auto; }
+  .opts.side .opt .k { align-self: flex-start; }
   /* 卡面固定比例（截圖 430×985 只留上面 760，下面是空的）；寬度跟著剩下的高度縮放 */
   .opt { position: relative; cursor: pointer; border: 0; padding: 0; background: none; text-align: left; min-width: 0;
          flex: 0 0 auto; width: clamp(110px, calc((100vh - 600px) * .566), 250px);  /* 實際寬度由 fitCards() 依剩下的高度算 */
@@ -113,8 +122,12 @@
   .opt .lvband { position: absolute; left: 0; right: 0; top: 61.7%; transform: translateY(-50%); text-align: center;
                  font-weight: 900; font-size: 14px; color: #fff; background: #23262E; padding: 3px 0; }
   .opt .lvband.new { color: var(--gold); }
-  .opt .k { position: absolute; top: 8px; left: 8px; width: 30px; height: 30px; border-radius: 50%; z-index: 2;
-            background: var(--primary); color: var(--on-primary); font-weight: 900; display: grid; place-items: center; }
+  /* 卡片正上方的按鍵：低調的小鍵帽（最下面那行已經寫了怎麼按）；放卡面外面，不蓋到卡名 */
+  .opt .k { align-self: center; flex: none; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 6px;
+            background: var(--muted); color: var(--hint); font-weight: 800; font-size: 13px; line-height: 1;
+            display: grid; place-items: center; border: 1px solid var(--line); border-bottom-width: 3px;
+            transition: color .18s var(--ease), border-color .18s var(--ease); }
+  .opt:hover .k, .opt:focus-visible .k { color: var(--primary); border-color: var(--primary); }
   /* 沒有截圖時的文字卡 */
   .tcard { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 14px;
            background: linear-gradient(#3A3F4E 0 34%, #23262E 34%); text-align: center; }
@@ -147,8 +160,8 @@
         text-align: left; transition: background .15s var(--ease), border-color .15s var(--ease); }
   .lo:hover, .lo:focus-visible { background: var(--muted); border-color: var(--primary); }
   .lo .hd { display: flex; align-items: center; gap: 8px; font-weight: 700; }
-  .lo .hd .k { width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 13px;
-               font-weight: 900; display: grid; place-items: center; flex: none; }
+  .lo .hd .k { width: 34px; height: 34px; border-radius: 9px; background: var(--primary); color: var(--on-primary); font-size: 18px;
+               font-weight: 900; display: grid; place-items: center; flex: none; border: 2px solid #fff; border-bottom-width: 4px; }
   .lo .hd small { color: var(--dim); font-weight: 400; }
   .lo .sk { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .lo .sk span { display: flex; align-items: center; gap: 4px; font-size: 13px; }
@@ -266,7 +279,7 @@
         </div>
       </div>
       <div class="prog" aria-hidden="true"><i id="prog" style="width:0"></i></div>
-      <div class="howto" id="howto">當作你正在打這一場：看過技能欄和 Boss，<b>點你在遊戲裡會選的那張</b>（鍵盤 1／2／3）。</div>
+      <div class="howto" id="howto">當作你正在打這一場：看過技能欄和 Boss，<b>點你在遊戲裡會選的那張</b>。</div>
       <div class="board">
         <div class="panel">
           <h2>技能欄<small id="barNote"></small></h2>
@@ -282,7 +295,7 @@
         <div class="trail" id="trail"></div>
       </div>
       <div class="opts" id="opts"></div>
-      <div class="kbd">鍵盤：1／2／3 選卡・Z 上一題重選・一場選完按 N 開下一場</div>
+      <div class="kbd" id="kbd"></div>
     </section>
 
     <section class="page" id="page-cards">
@@ -335,8 +348,8 @@
   <p class="lead2">你在這裡選的卡，會拿來教「自動選技能」照你的想法選。不用開遊戲。</p>
   <div class="step"><span class="n">1</span><div><b>先選這場帶哪一組配裝</b><span>跟進關前一樣，先看這關的 Boss，再挑一組你在控制面板「配裝」頁填好技能的配裝。那組的技能就是這場的開場技能。</span></div></div>
   <div class="step"><span class="n">2</span><div><b>看這場的狀況</b><span>上面是你的技能欄（開場技能＋這場學到的，最多 5 格）和這關的 Boss（紅字＝會吸收、黃字＝免疫、綠字＝弱點）。</span></div></div>
-  <div class="step"><span class="n">3</span><div><b>點你會選的那張</b><span>跟遊戲一樣，每次升級跳出 3 張卡。點你真的會選的那張，或按 1／2／3。選完技能欄會更新，下一輪的卡也跟著變。</span></div></div>
-  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>一場選完會換 Boss，再挑一組配裝開下一場。點錯了按「上一題重選」（Z）。</span></div></div>
+  <div class="step"><span class="n">3</span><div><b>點你會選的那張</b><span>跟遊戲一樣，每次升級跳出 3 張卡。點你真的會選的那張，或按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>。選完技能欄會更新，下一輪的卡也跟著變。</span></div></div>
+  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>一場選完按 <kbd>Enter</kbd> 開下一場：換 Boss，再挑一組配裝（也是按數字）。不用碰滑鼠就能一直選下去。點錯了按「上一題重選」（<kbd>Z</kbd>）。</span></div></div>
   <div class="step"><span class="n">5</span><div><b>程式會自己學</b><span>每答 10 題，程式學一次你的選法；學得比預設準就套用到「自動選技能」，執行中的也會馬上換。右邊看得到它猜中你幾成。</span></div></div>
   <div class="tip">卡片下面的小標籤只寫事實（例如「Boss 會吸收」「選了會封鎖某張卡」），不是建議。照你自己的判斷選，拿不定就選你平常習慣的。</div>
   <button class="btn fill" id="gOk">開始選卡</button>
@@ -401,6 +414,9 @@ $("guide").onclick = e => { if (e.target === $("guide")) hideGuide(); };
 /* ---------- 模擬戰鬥 ---------- */
 // 角色沒取名字（控制面板沒填）就用大招稱呼，再不知道就用頭像編號
 const charName = c => c.name || (c.ult ? `（大招 ${c.ult}）` : c.id);
+// 數字鍵提示：1～3 個就一顆顆列出來，多了寫 1～n（數字鍵只到 9）
+const KEYS = n => (n = Math.min(9, Math.max(1, n))) <= 3
+  ? Array.from({ length: n }, (_, i) => `<kbd>${i + 1}</kbd>`).join(" ") : `<kbd>1</kbd>～<kbd>${n}</kbd>`;
 const HOWTO = $("howto").innerHTML;
 function render(v) {
   V = v;
@@ -455,7 +471,7 @@ function render(v) {
   // 開場前：選配裝
   if (r.choosing) {
     $("howto").hidden = false;
-    $("howto").innerHTML = `新的一場：先看下面這關的 Boss，再<b>選這場要帶哪一組配裝</b>（鍵盤 1～${Math.max(1, s.loadouts.length)}）。`;
+    $("howto").innerHTML = `新的一場：先看上面這關的 Boss，再<b>選這場要帶哪一組配裝</b>。`;
     $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
       <p>這些是你在控制面板「配裝」頁填好技能的組，選的那組技能就是這場的開場技能。標「角色」的是角色自帶（「角色副」是比較弱的副技能），其他是飾品給的。紅字＝打這關 Boss 沒用（會被吸收或打不到），黃字＝Boss 免疫。</p>
       <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
@@ -474,20 +490,32 @@ function render(v) {
     if ($("randRun")) $("randRun").onclick = () => startRun(null);
   } else if (r.done) {
     $("howto").hidden = true;
-    $("opts").innerHTML = r.real ? `<div class="done"><h2>這場實戰的題目答完了</h2>
-      <p>接著答另一場實戰，或回去模擬一場。</p>
-      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場模擬（N）</button>${realBox(s.real_left)}</div>`
+    const L = s.real_left, moreReal = r.real && L && L.runs;
+    $("opts").innerHTML = moreReal ? `<div class="done"><h2>這場實戰的題目答完了</h2>
+      <p>還有 ${L.runs} 場、${L.qs} 題實戰沒答。</p>
+      <button class="btn fill" id="realGo"><svg class="i"><use href="#i-next"/></svg>下一場實戰 <kbd>Enter</kbd></button>
+      <button class="btn" id="nextRun">改回模擬 <kbd>N</kbd></button></div>`
+      : r.real ? `<div class="done"><h2>實戰的題目都答完了</h2>
+      <p>打幾場再來，先回去模擬一場。</p>
+      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場模擬 <kbd>Enter</kbd></button></div>`
       : `<div class="done"><h2>這場選完了</h2>
       <p>最後的技能欄：${s.bar.map(b => esc(b.name)).join("、")}。<br>下一場會換 Boss，再選一組配裝。</p>
-      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場（N）</button>${realBox(s.real_left)}</div>`;
+      <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場 <kbd>Enter</kbd></button>${realBox(L)}</div>`;
     $("nextRun").onclick = newRun;
   } else {
     $("howto").hidden = false;
-    $("howto").innerHTML = r.real ? `實戰真的出過的卡，局面也是當時的。<b>點你會選的那張</b>（1／2／3），答完會告訴你實戰時選了哪張。` : HOWTO;
-    $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已經沒有卡可以出，按「換一場」。</div>`;
+    $("howto").innerHTML = r.real ? `實戰真的出過的卡，局面也是當時的。<b>點你會選的那張</b>，答完會告訴你實戰時選了哪張。` : HOWTO;
+    $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已經沒有卡可以出，按 <kbd>Enter</kbd> 換一場。</div>`;
     $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => pick(+el.dataset.i));
   }
   if ($("realGo")) $("realGo").onclick = realRun;
+  // 最下面的鍵盤說明：只列這個畫面按得到的鍵
+  const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選配裝`]
+    : r.done ? [`<kbd>Enter</kbd> ${r.real && s.real_left && s.real_left.runs ? "下一場實戰" : "下一場"}`]
+    : s.offer.length ? [`${KEYS(s.offer.length)} 選卡`] : [`<kbd>Enter</kbd> 換一場`];
+  if (s.can_undo) ks.push(`<kbd>Z</kbd> 上一題重選`);
+  if ($("realGo") && !(r.done && r.real)) ks.push(`<kbd>R</kbd> 實戰題目`);
+  $("kbd").innerHTML = ks.join(`<span class="sep"></span>`);
   renderLearn(v.learn, s.last);
   fitCards();
 }
@@ -513,13 +541,14 @@ function cardHtml(c, i) {
       <img src="${skillImg(c.icon)}" alt="" onerror="this.style.visibility='hidden'">${band}
       <div class="dd">${esc(c.desc)}</div></div>`;
   const face = c.img
-    ? `<img class="shot" src="/card/${c.img}.png" alt="" onerror="this.parentNode.innerHTML='<span class=k>${i + 1}</span>'+this.parentNode.dataset.text">${band}`
+    ? `<img class="shot" src="/card/${c.img}.png" alt="" onerror="this.parentNode.innerHTML=this.parentNode.dataset.text">${band}`
     : text;
   const lines = [];
   if (c.unlock.length) lines.push(`<div class="ln" title="${esc(c.unlock.join("、"))}"><b>選了會開放：</b>${esc(c.unlock.join("、"))}</div>`);
   if (c.block.length) lines.push(`<div class="ln" title="${esc(c.block.join("、"))}" style="color:var(--warn)"><b>選了會封鎖：</b>${esc(c.block.join("、"))}</div>`);
   return `<button class="opt" data-i="${i}" aria-label="選第 ${i + 1} 張：${esc(c.name)}">
-    <div class="face" data-text="${esc(text)}"><span class="k">${i + 1}</span>${face}</div>
+    <span class="k" aria-hidden="true">${i + 1}</span>
+    <div class="face" data-text="${esc(text)}">${face}</div>
     <div class="meta">
       <div class="nm">${esc(c.name)}<small>${esc(c.family)}${c.el ? "・" + esc(c.el) + "遁" : ""}</small></div>
       <div class="chips">${c.tags.map(t => `<span class="chip ${t.k}">${esc(t.t)}</span>`).join("")}</div>
@@ -657,11 +686,23 @@ async function cardOp(path, body, msg) {
 $("mClose").onclick = closeModal;
 $("modal").onclick = e => { if (e.target === $("modal")) closeModal(); };
 
+/* Enter：做畫面上的主要動作（實心按鈕），配合 1／2／3 不用滑鼠一直選下去。
+   實戰題目答完、還有沒答的實戰就接著答實戰 */
+function primary() {
+  const s = V.sim, r = s.run;
+  if (r.choosing) return;  // 配裝用數字選
+  if (r.done) (r.real && s.real_left && s.real_left.runs) ? realRun() : newRun();
+  else if (!s.offer.length) newRun();
+}
 document.addEventListener("keydown", e => {
-  if (guideOn()) { if (e.key === "Escape" || e.key === "Enter") hideGuide(); return; }
+  if (guideOn()) { if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); hideGuide(); } return; }
   if (modalOn()) { if (e.key === "Escape") closeModal(); return; }
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
   if (page !== "play" || !V) return;
+  // 按住不放會連續送 keydown，一次跳過好幾題；只認第一下
+  if (e.repeat) return;
+  // Enter 一律自己處理：不然滑鼠點過的按鈕（例如「上一題重選」）還留著焦點，Enter 會再按它一次
+  if (e.key === "Enter") { e.preventDefault(); primary(); return; }
   const n = parseInt(e.key);
   if ((e.key === "r" || e.key === "R") && $("realGo")) { realRun(); return; }
   if (V.sim.run.choosing) { if (n >= 1 && n <= V.sim.loadouts.length) startRun(V.sim.loadouts[n - 1].slot); return; }
@@ -685,7 +726,9 @@ function fitCards() {
   const H = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 6;
   const W = (box.clientWidth - 20 * (opts.length - 1)) / opts.length;
   // 直的還是橫的只看視窗大小（說明先留 META 高度），不看這題標籤長短，不然每題排法會跳來跳去
-  const META = 200, fit = m => Math.min(250, W, (H - m - 6) * 430 / 760);
+  // 卡面上方還有一顆按鍵（鍵帽＋間距），卡面高度要扣掉它
+  const KEY = opts[0].querySelector(".k").offsetHeight + 6;
+  const META = 200, fit = m => Math.min(250, W, (H - m - 6 - KEY) * 430 / 760);
   if (fit(META) >= 150 || W < 220) {  // 1. 直的：卡面在上、說明在下
     let w = Math.max(110, fit(META));
     for (let k = 0; k < 3; k++) {  // 這題說明特別長才再縮小
