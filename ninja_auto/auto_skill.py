@@ -149,6 +149,9 @@ class GhostFilter:
     遊戲正常畫面幾乎都有動畫，不會一模一樣地反覆回來；兩張都在反覆回來（例如靜止畫面 + 殘影）分不出誰是殘影，就都不擋。
     """
     WINDOW, RETURNS = 3.0, 3
+    # 一次認定裡濾掉這麼多張才通知：真的殘影每 0.1 秒夾一次，1～2 秒就到；
+    # 2026-12-10 關了 MPO 的電腦在選卡畫面誤判一次（同一張剛好回來 3 次，只濾掉 1 張），不該跳通知
+    NOTIFY_DROPS = 10
     hinted = False  # 這個程序已經提示過怎麼根治
 
     def __init__(self):
@@ -180,26 +183,32 @@ class GhostFilter:
         if ghost != self.ghost:
             if ghost is not None:
                 print("[win ] 擷取到的畫面一直夾著同一張舊畫面，先把它濾掉")
-                if not GhostFilter.hinted:
-                    GhostFilter.hinted = True
-                    from bugreport import mpo_disabled
-                    if not mpo_disabled():
-                        print("[win ] 這是 Windows 的 MPO（多平面疊加）造成的，Discord 直播也會閃。根治：雙擊程式資料夾裡 "
-                              "「修正截圖閃爍\\修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
-                        notify("忍者喵喵：截圖會閃爍",
-                               "程式先濾掉舊畫面繼續跑。根治：雙擊程式資料夾「修正截圖閃爍」裡的"
-                               "「修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
-                    else:
-                        notify("忍者喵喵：截圖會閃爍",
-                               "擷取到的畫面一直夾著舊畫面，程式先濾掉繼續跑；如果選卡或結算判斷出錯，請按「回報問題」")
             elif self.dropped:
                 print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
                 self.dropped = 0
             self.ghost = ghost
         if key == self.ghost:
             self.dropped += 1
+            if self.dropped == self.NOTIFY_DROPS:
+                self._hint()
             return False
         return True
+
+    @staticmethod
+    def _hint():
+        if GhostFilter.hinted:
+            return
+        GhostFilter.hinted = True
+        from bugreport import mpo_disabled
+        if not mpo_disabled():
+            print("[win ] 這是 Windows 的 MPO（多平面疊加）造成的，Discord 直播也會閃。根治：雙擊程式資料夾裡 "
+                  "「修正截圖閃爍\\修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
+            notify("忍者喵喵：截圖會閃爍",
+                   "程式先濾掉舊畫面繼續跑。根治：雙擊程式資料夾「修正截圖閃爍」裡的"
+                   "「修正閃爍（關閉MPO）.reg」→ 按「是」→ 重新開機")
+        else:
+            notify("忍者喵喵：截圖會閃爍",
+                   "擷取到的畫面一直夾著舊畫面，程式先濾掉繼續跑；如果選卡或結算判斷出錯，請按「回報問題」")
 
 
 class Window:
