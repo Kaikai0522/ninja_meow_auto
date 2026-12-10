@@ -1,0 +1,11 @@
+# 版本庫裡一律存 LF，checkout 時依各自電腦的設定轉換：兩個人 core.autocrlf 不同也不會整份檔案變成「有改動」
+* text=auto
+
+# cmd 讀 LF 的 .bat 偶爾會跳錯行；GitHub 下載的 zip 也照這裡給 CRLF
+*.bat text eol=crlf
+
+# 二進位：不轉換、不 diff
+*.png binary
+*.ico binary
+# UTF-16 的登錄檔
+*.reg binary
