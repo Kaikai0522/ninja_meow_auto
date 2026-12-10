@@ -67,6 +67,7 @@ MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
 LEAVE_MAX = 5                 # 連續按幾次還認不出畫面就不按了（交給「找不到關卡」通知）
+RESET_LOAD = 90               # 換日「通知」按確認後遊戲重新載入（實機 32 秒到標題畫面），這段時間認不出畫面不通知、不按返回
 LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
 
@@ -1345,6 +1346,7 @@ def run(cfg, adv_flag=False):
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
     leave_t, leave_n = 0.0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次
+    reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
     retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
@@ -1440,10 +1442,35 @@ def run(cfg, adv_flag=False):
                     print(f"[nav ] 主畫面：{act}")
             except Exception as e:
                 print(f"[warn] 主畫面點擊失敗：{e}")
+        # 凌晨 4 點換日：遊戲跳「通知：已改變日期。」（只有確認，沒有叉叉/返回鍵）→ 按確認後重新載入 → 標題畫面
+        # 「TAP TO START」→ 主畫面（2026-12-11 使用者回報卡在這裡）。打法是什麼都按（不按就什麼都不能做），算認得的畫面
+        reset = None
+        if not kind and not battle and not on_main and nav is not None:
+            reset = nav.reset_screen(navigate.scaled(screen))
+        if reset:
+            # 只有到了標題畫面才算載入完：按了通知的確認後，下一張常常還看得到通知（關閉動畫、點擊沒吃到），
+            # 在這裡歸零的話載入期間的保護就沒了（2026-12-11 審查抓到）
+            if reset[0] == "標題":
+                reset_t = 0.0
+            # 換日這一串（載入約 30 秒、之後的彈窗）不算自動通關卡住：逾時從最後一張換日畫面重算，
+            # 不然 3 星確認後的「回大廳」、戰鬥中換日的「不在戰鬥畫面」都可能超過 advance_timeout 被停掉
+            phase_t = last_battle_t = time.time()
+            if time.time() - reset_tap_t > 2.5:  # 等一下再補按（標題字淡入淡出、點擊偶爾會掉）
+                reset_tap_t = time.time()
+                try:
+                    act = nav.pass_reset(dev, screen, reset)
+                except Exception as e:
+                    act = None
+                    print(f"[warn] 換日畫面點擊失敗：{e}")
+                if act:
+                    print(f"[nav ] {act}")
+                    if reset[0] == "通知":
+                        reset_t = time.time()
+        loading = bool(reset_t) and time.time() - reset_t < RESET_LOAD
         # 陰陽之鏡的頁面（試煉、屬性選擇、屬性頁）主迴圈的分類認不出來，交給 mirror.Controller：
         # 認得就算「認得的畫面」，不會被當成迷路去按返回鍵
         mirror_page = False
-        if mode == "mirror" and mctl is not None and not kind and not battle and not on_main:
+        if mode == "mirror" and mctl is not None and not kind and not battle and not on_main and not reset:
             try:
                 mirror_page, act = mctl.step(dev, screen, mirror.scaled(screen), rs)
             except Exception as e:
@@ -1463,20 +1490,20 @@ def run(cfg, adv_flag=False):
                 return
         # 認不出來的畫面（設定、活動視窗…）停了 LOST_WARN 秒：通知使用者開到要打的關卡；
         # 回到認得的畫面再說一聲，面板狀態列的紅字才會換掉
-        if kind or battle or on_main or mirror_page:
+        if kind or battle or on_main or mirror_page or reset:
             if lost_warned:
-                print(f"[stat] 找到了（{res.get('battle_info') or '戰鬥畫面'}），繼續自動操作")
+                print(f"[stat] 找到了（{res.get('battle_info') or ('換日的' + reset[0] + '畫面' if reset else '戰鬥畫面')}），繼續自動操作")
             lost_t, lost_warned, known_t, leave_n = 0.0, False, time.time(), 0
         elif not lost_t:
             lost_t = time.time()
-        elif not lost_warned and time.time() - lost_t > LOST_WARN and time.time() - dev.tapped_at > LOST_AFTER_TAP \
-                and (not known_t or time.time() - known_t > LOST_RECENT):
+        elif not lost_warned and not loading and time.time() - lost_t > LOST_WARN \
+                and time.time() - dev.tapped_at > LOST_AFTER_TAP and (not known_t or time.time() - known_t > LOST_RECENT):
             lost_warned = True
             notify("忍者喵喵：找不到關卡", "請在遊戲裡開到要打的關卡（大廳的關卡大門），程式會自動接著做")
-        # 停在認不出來的畫面（通行證、禮包推銷、郵箱…）：有叉叉按叉叉、有返回鍵按返回鍵，回主畫面再走去大廳
+        # 停在認不出來的畫面（通行證、禮包推銷、郵箱、換日後的簽到頁…）：有叉叉按叉叉、有返回鍵按返回鍵、有家🏠按家，回主畫面再走去大廳
         # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；按了 LEAVE_MAX 次還出不去就交給上面的通知。
         # 跟通知分開判斷：畫面上沒有叉叉/返回鍵時通知照樣會發（按過的話 tapped_at 會讓通知晚 LOST_AFTER_TAP 秒）
-        if (lost_t and mode != "manual" and nav is not None and time.time() - lost_t >= LEAVE_AFTER
+        if (lost_t and mode != "manual" and nav is not None and not loading and time.time() - lost_t >= LEAVE_AFTER
                 and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP and leave_n < LEAVE_MAX):
             try:
                 act = nav.leave(dev, screen)

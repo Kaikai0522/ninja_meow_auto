@@ -40,6 +40,22 @@ SEL_PIN, SEL_OK, SEL_CLOSE = (248, 1812), (720, 1812), (1304, 592)
 CLOSE_AREA = (0, 1400, 700, 1440)    # (y0, y1, x0, x1) 找叉叉的範圍：右上半邊（視窗大小不一，叉叉不一定在最角落）
 BACK_AREA = (-360, None, 0, 420)     # 找返回鍵的範圍：左下角（y 從畫面底部算）
 CLOSE_TH = BACK_TH = 0.85
+# 紅色返回鍵（換日後跳的「簽到退還禮包」頁）對灰色樣板只有 0.57，另存 back_btn2.png：該頁 1.00、沒有返回鍵的 132 張截圖 ≤ 0.72（被「獲得獎勵」蓋暗的返回鍵），灰色返回鍵 0.87（一樣是返回鍵）。
+# 都沒有再找左下角的「家」（🏠，回主畫面）：換日後遊戲自己開的活動簽到頁（Xmas Login）只有這顆（2026-12-11 使用者要求加進來，
+# 簽到格子不點）。簽到頁 1.00、其他 183 張截圖 ≤ 0.60；找的範圍跟返回鍵一樣
+HOME_TH = 0.85
+# 「通知」視窗（凌晨 4 點換日跳「已改變日期。」，按確認後遊戲重新載入）：深藍框、標題「通知」、正中間一顆淡紫色「確認」。
+# 沒有叉叉/返回鍵，以前卡在這裡發「找不到關卡」。灰階樣板量自 Google Play 版實機（2026-12-11）：
+# 通知視窗 標題 ≥ 0.99、按鈕 ≥ 0.98；其他 250 張截圖 標題 ≤ 0.64、按鈕 ≤ 0.78。
+# 按鈕要在正中間（x ≈ 720）才按：兩顆按鈕的確認視窗（購買…）確認鈕不在中間，不能亂按
+NOTICE_TITLE_AREA = (500, 1500, 300, 1140)   # (y0, y1, x0, x1)
+NOTICE_OK_AREA = (900, 2300, 0, 1440)
+NOTICE_TH = 0.85
+NOTICE_CENTER_TOL = 60
+# 按確認後遊戲重新載入（黑畫面 → Nyan Nyan Shinobi 載入約 30 秒）→ 標題畫面下方「TAP TO START」（字會淡入淡出）。
+# 灰階樣板：標題畫面 0.83~1.00（淡到最暗那張 0.44，等下一張），其他 76 張截圖 ≤ 0.34
+TITLE_AREA = (1700, 2500, 100, 1340)
+TITLE_TH = 0.7
 
 
 def _imread(p):
@@ -86,6 +102,11 @@ class Navigator:
         self.task_tpl = _imread(TPL / "home_task.png")
         self.close_tpl = _imread(TPL / "close_btn.png")
         self.back_tpl = _imread(TPL / "back_btn.png")
+        self.back2_tpl = _imread(TPL / "back_btn2.png")  # 紅色的返回鍵（簽到退還禮包頁），形狀一樣、灰階亮度不同
+        self.home_tpl = _imread(TPL / "home_btn.png")
+        self.notice_title_tpl = _imread(TPL / "notice_title.png")
+        self.notice_ok_tpl = _imread(TPL / "notice_ok.png")
+        self.title_tpl = _imread(TPL / "tap_to_start.png")
 
     # ---------- 認畫面 ----------
     def nav_score(self, s):
@@ -127,7 +148,53 @@ class Navigator:
         m = re.search(r"(\d+)\D+(\d+)", t)
         return (int(m.group(1)), int(m.group(2))) if m else None
 
+    def reset_screen(self, s):
+        """換日（凌晨 4 點）的畫面和要點的位置：("通知", (x, y)) 「通知」視窗的確認／("標題", (x, y)) TAP TO START；
+        都不是回 None。s = scaled 後的畫面"""
+        gray = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
+        p = self._notice_ok(gray)
+        if p:
+            return "通知", p
+        if self.title_tpl is not None:
+            y0, y1, x0, x1 = TITLE_AREA
+            img = gray[y0:y1, x0:x1]
+            if img.shape[0] >= self.title_tpl.shape[0] and img.shape[1] >= self.title_tpl.shape[1]:
+                r = cv2.matchTemplate(img, self.title_tpl, cv2.TM_CCOEFF_NORMED)
+                _, v, _, (lx, ly) = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
+                if v >= TITLE_TH:
+                    return "標題", (x0 + lx + self.title_tpl.shape[1] // 2, y0 + ly + self.title_tpl.shape[0] // 2)
+        return None
+
+    def _notice_ok(self, gray):
+        """「通知」視窗（只有正中間一顆確認）的確認鈕中心 (x, y)，不是就回 None"""
+        if self.notice_title_tpl is None or self.notice_ok_tpl is None:
+            return None
+        y0, y1, x0, x1 = NOTICE_TITLE_AREA
+        if _best(gray[y0:y1, x0:x1], self.notice_title_tpl) < NOTICE_TH:
+            return None
+        y0, y1, x0, x1 = NOTICE_OK_AREA
+        img, tpl = gray[y0:y1, x0:x1], self.notice_ok_tpl
+        if img.shape[0] < tpl.shape[0] or img.shape[1] < tpl.shape[1]:
+            return None
+        r = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+        _, v, _, (lx, ly) = cv2.minMaxLoc(np.nan_to_num(r, nan=-1))
+        x, y = x0 + lx + tpl.shape[1] // 2, y0 + ly + tpl.shape[0] // 2
+        if v < NOTICE_TH or abs(x - BASE_W // 2) > NOTICE_CENTER_TOL:
+            return None
+        return x, y
+
     # ---------- 動作 ----------
+    def pass_reset(self, dev, raw, hit=None):
+        """raw = 原始截圖。換日的「通知」視窗按確認、標題畫面按 TAP TO START，回傳做了什麼（都不是回 None）。
+        hit = 已經算好的 reset_screen 結果"""
+        hit = hit or self.reset_screen(scaled(raw))
+        if not hit:
+            return None
+        name, (x, y) = hit
+        k = raw.shape[1] / BASE_W
+        dev.tap(x * k, y * k)
+        return "換日「通知」視窗 → 按確認（遊戲會重新載入）" if name == "通知" else "標題畫面 → TAP TO START"
+
     def to_lobby(self, dev, raw):
         """raw = 原始截圖。在主畫面：在「大廳」分頁就點「任務」，不然先點「大廳」分頁。回傳做了什麼（不在主畫面回 None）"""
         s = scaled(raw)
@@ -141,10 +208,12 @@ class Navigator:
         return "點下方「大廳」分頁"
 
     def exit_button(self, s):
-        """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面"""
+        """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵" / "家", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面"""
         gray = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
         for name, tpl, (y0, y1, x0, x1), th in (("叉叉", self.close_tpl, CLOSE_AREA, CLOSE_TH),
-                                                ("返回鍵", self.back_tpl, BACK_AREA, BACK_TH)):
+                                                ("返回鍵", self.back_tpl, BACK_AREA, BACK_TH),
+                                                ("返回鍵", self.back2_tpl, BACK_AREA, BACK_TH),
+                                                ("家", self.home_tpl, BACK_AREA, HOME_TH)):
             if tpl is None:
                 continue
             y0 = y0 if y0 >= 0 else gray.shape[0] + y0
@@ -158,7 +227,7 @@ class Navigator:
         return None
 
     def leave(self, dev, raw):
-        """raw = 原始截圖。有叉叉按叉叉、有返回鍵按返回鍵，回傳做了什麼（都沒有回 None）"""
+        """raw = 原始截圖。有叉叉按叉叉、有返回鍵按返回鍵、有家按家，回傳做了什麼（都沒有回 None）"""
         s = scaled(raw)
         hit = self.exit_button(s)
         if not hit:
