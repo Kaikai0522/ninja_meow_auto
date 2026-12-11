@@ -461,7 +461,7 @@ function render(v) {
         ${b.other.map(x => `<span class="chip">${esc(x)}</span>`).join("")}
         ${b.absorb.length + b.immune.length + b.weak.length + b.resist.length + b.other.length ? "" : `<span class="chip">沒有特別的</span>`}
       </div></div></div>`).join("")
-    : `<div class="none">這場沒有 Boss 資料，就像沒看關卡資訊就進關。</div>`;
+    : `<div class="none">${r.real ? "實戰當時沒讀到這關的 Boss。" : "還沒讀過任何 Boss 的特性：先在實戰看一次關卡「?」，這裡就會出 Boss。"}</div>`;
 
   // 這場選過的卡
   $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>

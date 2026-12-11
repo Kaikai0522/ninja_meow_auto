@@ -252,6 +252,12 @@ class Session:
                                    if c in (self.run.get("own") or [])]
             if "char" not in self.run and self.run.get("loadout"):  # 以前的存檔沒記角色
                 self.run["char"] = loadouts.char_of(slot=self.run["loadout"]["slot"], cfg=self.cfg)
+            if not self.run.get("real"):
+                # 每場都要有 Boss：舊版存檔可能沒抽 Boss，或 Boss 後來被合併改了 id、特性被清掉
+                mons = _monsters()
+                self.run["bosses"] = [b for b in self.run.get("bosses", []) if (mons.get(b["id"]) or {}).get("traits")]
+                if not self.run["bosses"]:
+                    self.run["bosses"] = self._draw_bosses()
             self.state = brainmod.state_from_snapshot(self.tree, d["state"], self.levels())
             self.offer = [n for n in d["offer"] if n in self.tree.nodes or is_ult(n)]
             self.history = d.get("history", [])
