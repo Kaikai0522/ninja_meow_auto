@@ -363,13 +363,15 @@ class Chooser:
 
     def _settled(self, tries=3):
         """等清單停下來再讀：選單剛打開時還在往上滑的動畫中（2026-12-08 實測第一張比停好的位置高 42 px），
-        連續兩張位置一樣才回傳"""
+        連續兩張位置一樣才回傳。等不到也回傳最後讀到的列，有沒有真的停下來記在 self.still"""
+        self.still = False
         rows = self._rows(self._shot())
         for _ in range(tries):
             time.sleep(0.4)
             new = self._rows(self._shot())
             d = self._shift(rows, new)
             if d is not None and abs(d) <= 10:
+                self.still = True
                 return new
             rows = new
         return rows
@@ -393,6 +395,7 @@ class Chooser:
     def scan(self, tries=3):
         """打開選單、讀全部名稱（不關選單）；讀不完整就從頭再讀，最多 tries 次。說明見 _scan_once"""
         self._log_reset()
+        self._scanned = True  # 接著 pick_slot 時不清掉這次讀選單的紀錄
         for i in range(tries):
             names = self._scan_once(confirm=1 if i == 0 else 2)  # 重讀時頭尾都連續確認兩下
             if names or self.why == "配裝選單沒有打開":
@@ -523,10 +526,18 @@ class Chooser:
         或最下面（6~10 組）點固定位置。選單沒開會先打開。回傳有沒有點（拖不到頂／底就不點，回傳 False）"""
         if not 1 <= slot <= SLOTS:
             return False
+        if not getattr(self, "_scanned", False):  # shots/loadmenu 只留最近一次
+            self._log_reset()
+        self._scanned = False
         if not self.is_open(self._shot()) and self._open() is None:
             return False
-        rows = self._settled()
-        y = self._find_row(slot, rows)
+        if self.pos:  # 剛拖到頂（底）過、清單沒動：讀一張就好
+            rows, still = self._rows(self._shot()), True
+        else:
+            rows = self._settled()
+            still = self.still
+        # 清單還在滑就不照文字點：讀到的位置點下去時已經移走了
+        y = self._find_row(slot, rows) if still else None
         if y is not None:
             self._log({"pick": slot, "by": "name", "y": y})
         else:
