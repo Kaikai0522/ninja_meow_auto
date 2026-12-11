@@ -59,6 +59,7 @@
 
 兩個人都用 Claude Code 改這個專案，規則都寫在版本庫裡（AGENTS.md、`docs/`），不要只存在自己電腦的 Claude 記憶：別人的 Claude 讀不到。使用者糾正過、以後要照做的事，寫進這份或對應的 `docs/dev/*.md`。
 
+- **改程式碼前先確認是最新版**：動手改之前先 `git fetch`，看本機 `main` 有沒有落後 `origin/main`。有落後就先 `git pull --rebase` 再改；有還沒 commit 的改動，先問使用者怎麼處理。
 - **改程式碼要先跑 code-review 才能 push**：改了程式碼（`.py`、`.html`、`.bat`），push 前一定要對這次的改動跑 `/code-review`，回報的問題修掉，或在 commit 訊息寫清楚為什麼不修，然後才 push。可以直接 push `main`，不用開 PR。push 前先 `git fetch` 並 rebase 到最新的 `origin/main`。只改文件不用跑。
 - **發佈新版**：兩個人都可以，在 `main` 上跑 `release.py`（`main` 沒有分支保護，就是為了讓它能直接 push）。它會先檢查跟 `origin/main` 同步、版本號撞到會自動加 `.2`。發佈前確認 `main` 上沒有對方還在實機測的改動。`VERSION` 只由 `release.py` 改，平常的 commit 不要動。
 - **只有擁有者做的事**：把回報裡的卡收進共用資料（`collect.py`）。
