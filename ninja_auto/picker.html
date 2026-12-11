@@ -430,7 +430,7 @@ function render(v) {
   $("who").hidden = r.choosing || !ch;
   $("who").innerHTML = ch ? `<img src="/char/${ch.id}.png" alt="" onerror="this.style.visibility='hidden'">角色 ${esc(charName(ch))}<small>${ch.name && ch.ult ? "大招 " + esc(ch.ult) : ""}</small>` : "";
   $("prog").style.width = `${r.choosing ? 0 : Math.min(100, (r.done ? r.total : r.pick - 1) / r.total * 100)}%`;
-  $("newrun").hidden = r.choosing;
+  $("newrun").hidden = false;  // 選配裝時也能換一場（重抽 Boss）
   $("undo").disabled = !s.can_undo;
   $("nAns").textContent = v.learn.n;
 
@@ -510,7 +510,7 @@ function render(v) {
   }
   if ($("realGo")) $("realGo").onclick = realRun;
   // 最下面的鍵盤說明：只列這個畫面按得到的鍵
-  const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選配裝`]
+  const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選配裝`, `<kbd>N</kbd> 換一場`]
     : r.done ? [`<kbd>Enter</kbd> ${r.real && s.real_left && s.real_left.runs ? "下一場實戰" : "下一場"}`]
     : s.offer.length ? [`${KEYS(s.offer.length)} 選卡`] : [`<kbd>Enter</kbd> 換一場`];
   if (s.can_undo) ks.push(`<kbd>Z</kbd> 上一題重選`);
@@ -581,7 +581,8 @@ async function newRun() {
   if (busy) return;
   busy = true;
   prevFams = [];
-  try { render(await api("/api/newrun", {})); toast("新的一場：先選這場帶哪一組配裝"); } catch (e) { toast(e.message); }
+  const was = V && V.sim.run.choosing;
+  try { render(await api("/api/newrun", {})); toast(was ? "換了一關 Boss，再選這場帶哪一組配裝" : "新的一場：先選這場帶哪一組配裝"); } catch (e) { toast(e.message); }
   busy = false;
 }
 async function startRun(slot) {
@@ -705,7 +706,11 @@ document.addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); primary(); return; }
   const n = parseInt(e.key);
   if ((e.key === "r" || e.key === "R") && $("realGo")) { realRun(); return; }
-  if (V.sim.run.choosing) { if (n >= 1 && n <= V.sim.loadouts.length) startRun(V.sim.loadouts[n - 1].slot); return; }
+  if (V.sim.run.choosing) {
+    if (n >= 1 && n <= V.sim.loadouts.length) startRun(V.sim.loadouts[n - 1].slot);
+    else if (e.key === "n" || e.key === "N") newRun();
+    return;
+  }
   if (n >= 1 && n <= V.sim.offer.length) pick(n - 1);
   else if (e.key === "z" || e.key === "Z") undo();
   else if ((e.key === "n" || e.key === "N") && V.sim.run.done) newRun();

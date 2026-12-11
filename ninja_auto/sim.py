@@ -6,7 +6,7 @@
 一場怎麼來：
   開場技能  你在面板「配裝」頁設定好的其中一組（loadout_skills；哪幾個是角色自帶的 = loadout_own），
             每場開始前由你選；一組都沒設定才用隨機 2~3 個
-  Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻；有時沒有 Boss 資料
+  Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻，每場都有（妖魔一隻都沒讀過特性才沒有）
   出卡      從「現在拿得到的卡」抽 3 張（tree.TreeState.can_take：前置都有、沒被封鎖、忍術等級夠；
             技能欄滿了（max_trees）就不出新技能；已經選過的升級卡也會再出，但比較少）
             權重照實際戰鬥紀錄 decisions.jsonl 校正：技能欄 3~4 格時約 45% 的卡是新技能，跟實戰差不多
@@ -38,7 +38,6 @@ RUN_PICKS = 18      # 一場選幾次（實戰一場約 15~20 次）
 ROOT_W = 0.85       # 新技能卡的抽中權重
 UPGRADE_W = 1.0     # 還沒選過的升級卡
 REPEAT_W = 0.18     # 選過的升級卡再出現（實戰約 5% 的卡）
-NO_BOSS_P = 0.25    # 這場沒有 Boss 資料的機率
 ULT_P = 0.14        # 還沒選大招時，一題出現角色大招卡的機率（實戰 decisions.jsonl：還沒選大招的 70 題有 10 題出現）
                     # 沒選的話後面還會再出；選了就開了，這場不會再出（使用者 2026-12-04）
 ULT = "ult:"        # 出卡清單裡角色大招卡的寫法：ult:天照（不知道是哪個角色就是 ult:角色大招）
@@ -320,7 +319,7 @@ class Session:
 
     def _draw_bosses(self):
         pool = boss_pool()
-        if not pool or self.rnd.random() < NO_BOSS_P:
+        if not pool:  # 每場都有 Boss（使用者 2026-12-11）；只有一隻都沒讀過特性才沒有
             return []
         return [{"id": b["id"], "name": b["name"]} for b in self.rnd.sample(pool, min(len(pool), self.rnd.choice((1, 1, 2))))]
 
