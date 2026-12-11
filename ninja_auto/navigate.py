@@ -44,6 +44,10 @@ CLOSE_TH = BACK_TH = 0.85
 # 都沒有再找左下角的「家」（🏠，回主畫面）：換日後遊戲自己開的活動簽到頁（Xmas Login）只有這顆（2026-12-11 使用者要求加進來，
 # 簽到格子不點）。簽到頁 1.00、其他 183 張截圖 ≤ 0.60；找的範圍跟返回鍵一樣
 HOME_TH = 0.85
+# 叉叉、返回鍵、家都沒有時點空白處：一天跳一次的「刪除廣告禮包（30天）」推銷視窗只能點空白處關掉
+# （2026-12-12 使用者要求，樣本 shots/noads_popup.png）。點上方正中間、資源列下面：主畫面上這裡是空的
+# （左邊 Follow Now、右邊 SHINOBI PASS 橫幅之間），推銷視窗的內容和購買鈕都在畫面中間以下
+BLANK_TAP = (720, 190)
 # 「通知」視窗（凌晨 4 點換日跳「已改變日期。」，按確認後遊戲重新載入）：深藍框、標題「通知」、正中間一顆淡紫色「確認」。
 # 沒有叉叉/返回鍵，以前卡在這裡發「找不到關卡」。灰階樣板量自 Google Play 版實機（2026-12-11）：
 # 通知視窗 標題 ≥ 0.99、按鈕 ≥ 0.98；其他 250 張截圖 標題 ≤ 0.64、按鈕 ≤ 0.78。
@@ -226,16 +230,20 @@ class Navigator:
                 return name, (x0 + lx + tpl.shape[1] // 2, y0 + ly + tpl.shape[0] // 2), float(v)
         return None
 
-    def leave(self, dev, raw):
-        """raw = 原始截圖。有叉叉按叉叉、有返回鍵按返回鍵、有家按家，回傳做了什麼（都沒有回 None）"""
+    def leave(self, dev, raw, blank=False):
+        """raw = 原始截圖。有叉叉按叉叉、有返回鍵按返回鍵、有家按家，都沒有且 blank 就點空白處 BLANK_TAP。
+        回傳 (是不是點空白處, 做了什麼)；什麼都沒點回 None"""
         s = scaled(raw)
+        k = raw.shape[1] / BASE_W
         hit = self.exit_button(s)
         if not hit:
-            return None
+            if not blank:
+                return None
+            dev.tap(BLANK_TAP[0] * k, BLANK_TAP[1] * k)
+            return True, "點空白處關閉"
         name, (x, y), v = hit
-        k = raw.shape[1] / BASE_W
         dev.tap(x * k, y * k)
-        return f"按{name}（{v:.2f}）"
+        return False, f"按{name}（{v:.2f}）"
 
     def goto(self, dev, tab=None, stage=None, log=print):
         """在任務大廳切到 tab 分頁的第 stage 關；stage = "latest" 是最新一關（📍）。

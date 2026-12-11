@@ -67,6 +67,9 @@ MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
 LEAVE_MAX = 5                 # 連續按幾次還認不出畫面就不按了（交給「找不到關卡」通知）
+BLANK_MAX = 2                 # 沒有叉叉／返回鍵／家時，一次迷路最多點幾次空白處
+BLANK_AFTER_TAP = 8           # 程式點擊後幾秒內不點空白處（進關、回主畫面的載入／轉場畫面也認不出來）
+BLANK_PAUSE = 0.65            # 左上角暫停鈕分數到這個就不點空白處：可能是暫停中的戰鬥（戰鬥 ≥ 0.8，認不出來的其他畫面 ≤ 0.52）
 RESET_LOAD = 90               # 換日「通知」按確認後遊戲重新載入（實機 32 秒到標題畫面），這段時間認不出畫面不通知、不按返回
 LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
@@ -1154,7 +1157,7 @@ class Detector:
         }
         ok = pause >= 0.8 and sum(others.values()) >= 2
         info = f"pause={pause:.2f} " + " ".join(f"{k}={'O' if v else 'X'}" for k, v in others.items())
-        return ok, info
+        return ok, info, pause
 
     def analyze(self, screen):
         """回傳 dict: kind = 'cards' / 'wheel' / 'confirm' / None"""
@@ -1211,9 +1214,9 @@ class Detector:
             return {"kind": "result", "battle": False, "tap": tap, "stars": lit,
                     "battle_info": "結算畫面"}
 
-        in_battle, info = self.battle(small)
+        in_battle, info, pause = self.battle(small)
         if not in_battle:  # 不在戰鬥畫面就什麼都不點
-            return {"kind": None, "battle": False, "battle_info": info}
+            return {"kind": None, "battle": False, "battle_info": info, "pause": pause}
 
         v, bx, by = match(small, self.reroll, region=(0, int(ssh * 0.6), small.shape[1], int(ssh * 0.95)),
                           scales=(1.0,))
@@ -1344,7 +1347,7 @@ def run(cfg, adv_flag=False):
     min_t, min_warned = 0.0, False    # 遊戲視窗從什麼時候開始最小化、通知過了沒
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
-    leave_t, leave_n = 0.0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次
+    leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次、其中點了幾次空白處
     reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
@@ -1492,7 +1495,7 @@ def run(cfg, adv_flag=False):
         if kind or battle or on_main or mirror_page or reset:
             if lost_warned:
                 print(f"[stat] 找到了（{res.get('battle_info') or ('換日的' + reset[0] + '畫面' if reset else '戰鬥畫面')}），繼續自動操作")
-            lost_t, lost_warned, known_t, leave_n = 0.0, False, time.time(), 0
+            lost_t, lost_warned, known_t, leave_n, blank_n = 0.0, False, time.time(), 0, 0
         elif not lost_t:
             lost_t = time.time()
         elif not lost_warned and not loading and time.time() - lost_t > LOST_WARN \
@@ -1500,17 +1503,24 @@ def run(cfg, adv_flag=False):
             lost_warned = True
             notify("忍者喵喵：找不到關卡", "請在遊戲裡打開要進入的關卡（「任務」頁面的關卡大門），之後會自動繼續")
         # 停在認不出來的畫面（通行證、禮包推銷、郵箱、換日後的簽到頁…）：有叉叉按叉叉、有返回鍵按返回鍵、有家🏠按家，回主畫面再走去大廳
+        # 都沒有就點空白處（「刪除廣告禮包」推銷視窗只能這樣關，2026-12-12），一次迷路最多 BLANK_MAX 次、程式點擊後 BLANK_AFTER_TAP 秒內不點
         # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；按了 LEAVE_MAX 次還出不去就交給上面的通知。
         # 跟通知分開判斷：畫面上沒有叉叉/返回鍵時通知照樣會發（按過的話 tapped_at 會讓通知晚 LOST_AFTER_TAP 秒）
         if (lost_t and mode != "manual" and nav is not None and not loading and time.time() - lost_t >= LEAVE_AFTER
                 and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP and leave_n < LEAVE_MAX):
             try:
-                act = nav.leave(dev, screen)
+                tapped_at = dev.tapped_at
+                act = nav.leave(dev, screen, blank=blank_n < BLANK_MAX and time.time() - tapped_at > BLANK_AFTER_TAP
+                                                             and res.get("pause", 0) < BLANK_PAUSE)
             except Exception as e:
                 act = None
                 print(f"[warn] 按返回／叉叉失敗：{e}")
             if act:
+                blank, act = act
                 leave_t, leave_n = time.time(), leave_n + 1
+                if blank:
+                    # 點空白處只是試試看，不算載入：別讓「找不到關卡」通知因為這下再晚 LOST_AFTER_TAP 秒
+                    blank_n, dev.tapped_at = blank_n + 1, tapped_at
                 print(f"[nav ] 認不出來的畫面：{act}")
         shots.add(screen, kind or ("battle" if battle else None))  # 問題回報用的最近截圖（背景存檔）
         if kind != last_kind:
