@@ -437,7 +437,8 @@ class RunState:
     def node_of(self, card):
         cid = card.get("id")
         if cid and self.db is not None and cid in self.db.data:
-            return treemod.card_node(self.tree, cid, self.db.data[cid])
+            nid = treemod.card_node(self.tree, cid, self.db.data[cid])
+            return self.state.step(nid) if nid and self.active else nid  # 月光折射：之1 選過了就是之2
         return None
 
     def on_offer(self, cards):

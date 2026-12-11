@@ -8,7 +8,7 @@
             每場開始前由你選；一組都沒設定才用隨機 2~3 個
   Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻，每場都有（妖魔一隻都沒讀過特性才沒有）
   出卡      從「現在拿得到的卡」抽 3 張（tree.TreeState.can_take：前置都有、沒被封鎖、忍術等級夠；
-            技能欄滿了（max_trees）就不出新技能；已經選過的升級卡也會再出，但比較少）
+            技能欄滿了（max_trees）就不出新技能；還沒選滿（max_level）的升級卡也會再出，選滿的不出）
             權重照實際戰鬥紀錄 decisions.jsonl 校正：技能欄 3~4 格時約 45% 的卡是新技能，跟實戰差不多
   一場 RUN_PICKS 次選卡
 
@@ -37,7 +37,7 @@ REPORT = LOGS / "sim_model.json"      # 上次學習的結果
 RUN_PICKS = 18      # 一場選幾次（實戰一場約 15~20 次）
 ROOT_W = 0.85       # 新技能卡的抽中權重
 UPGRADE_W = 1.0     # 還沒選過的升級卡
-REPEAT_W = 0.18     # 選過的升級卡再出現（實戰約 5% 的卡）
+REPEAT_W = 1.0      # 選過、還沒選滿的升級卡再出現（實戰約 8% 的卡；遊戲跟沒選過的一樣看待）
 ULT_P = 0.14        # 還沒選大招時，一題出現角色大招卡的機率（實戰 decisions.jsonl：還沒選大招的 70 題有 10 題出現）
                     # 沒選的話後面還會再出；選了就開了，這場不會再出（使用者 2026-12-04）
 ULT = "ult:"        # 出卡清單裡角色大招卡的寫法：ult:天照（不知道是哪個角色就是 ult:角色大招）
@@ -81,7 +81,11 @@ def card_images(tree):
         nid = treemod.card_node(tree, cid, e, ov)
         if nid and e.get("seen", 0) >= best.get(nid, ("", -1))[1]:
             best[nid] = (cid, e.get("seen", 0))
-    return {k: v[0] for k, v in best.items()}
+    out = {k: v[0] for k, v in best.items()}
+    for a, b in tree.next_lv.items():  # 「X之2」跟「X之1」是同一張遊戲卡，用同一張截圖
+        if a in out and b not in out:
+            out[b] = out[a]
+    return out
 
 
 def is_ult(n):
@@ -444,7 +448,8 @@ class Session:
         self.run["start"] = list(st.get("start") or [])
         self.run["own"], self.run["sub"] = st.get("own"), list(st.get("sub") or [])
         self.run["picks"] = [p["offer"][p["chosen"]] for p in qs[:i]]
-        self.offer = list(q["offer"])
+        # 以前的紀錄把第二張月光折射也記成之1：照當時局面換成之2
+        self.offer = [n if is_ult(n) else self.state.step(n) for n in q["offer"]]
 
     def stage_info(self):
         """brain 用的關卡資訊（跟實戰 decisions.jsonl 的 state.stage 同格式：Boss 特性 + 角色 char）"""
@@ -471,7 +476,7 @@ class Session:
             if n.root:
                 if not full and n.category not in s.families:
                     out.append((nid, ROOT_W))
-            elif s.can_take(nid):
+            elif s.can_take(nid) and s.level(nid) < n.max_level:  # 選滿的不再出（實戰幾乎不會；不擋的話月光折射之1、之2 會同一題出現）
                 out.append((nid, REPEAT_W if s.done(nid) else UPGRADE_W))
         return out
 
@@ -788,7 +793,7 @@ def selftest():
     print("技能欄格數：新技能卡比例（實戰：3 格 46%、4 格 42%、5 格 0%）")
     for k in sorted(tot):
         print(f"  {k} 格：{roots[k] / tot[k]:.0%}（{tot[k]} 張）")
-    print(f"重複出現的升級卡：{rep / sum(tot.values()):.0%}（實戰約 5%）")
+    print(f"重複出現的升級卡：{rep / sum(tot.values()):.0%}（實戰約 8%，都是還沒選滿的）")
     print(f"出現角色大招卡的題目：{ult / qs:.1%}（實戰 117 題有 10 題，8.5%；選了就不再出）")
 
 

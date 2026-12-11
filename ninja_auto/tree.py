@@ -147,6 +147,14 @@ class Tree:
         for n in self.nodes.values():
             if not n.root:
                 self.same_name.setdefault(_base(n.name), []).append(n.id)
+        # 網站把同一張遊戲卡的第 1、2 級拆成「X之1」「X之2」（月光折射）：遊戲卡名都是 X，卡片資料庫只會對到之1
+        self.next_lv = {}
+        for n in self.nodes.values():
+            m = re.match(r"^(.+)之(\d+)$", n.name)
+            if m and not n.root:
+                nxt = f"{n.category}:{m.group(1)}之{int(m.group(2)) + 1}"
+                if nxt in self.nodes:
+                    self.next_lv[n.id] = nxt
 
     def _add(self, cat, name, lv, desc, req, conf, cross, unlock, notes, root=False):
         n = Node()
@@ -300,6 +308,12 @@ class TreeState:
     def available(self):
         return [nid for nid in self.tree.nodes if self.can_take(nid)]
 
+    def step(self, nid):
+        """卡片對到的節點 → 這場實際是哪一級：「X之1」選滿了，再出的 X 就是「X之2」（Tree.next_lv）"""
+        while nid in self.tree.next_lv and self.level(nid) >= self.tree.nodes[nid].max_level:
+            nid = self.tree.next_lv[nid]
+        return nid
+
     def would_block(self, nid):
         """選了這個節點會封鎖哪些（還沒選過、還沒被封鎖的）節點；選過的再選一次不會多封鎖"""
         n = self.tree.nodes[nid]
@@ -421,6 +435,15 @@ def selftest():
     expect(t2.can_take("閃電雲:增幅閃電雲傷害"), "技能卡會重複出現：增幅閃電雲傷害 選 3 次後還會出")
     before = set(t2.available()); t2.take("閃電雲:增幅閃電雲傷害")
     expect(set(t2.available()) == before, "再選一次已經點過的卡，不會開通新的選項")
+    a, b = "月光線:月光折射之1", "月光線:月光折射之2"
+    if a in tree.nodes and b in tree.nodes:
+        t3 = TreeState(tree)
+        t3.take("月光線:月光線")
+        expect(t3.step(a) == a, "還沒選過月光折射：卡片對到之1")
+        t3.take(a)
+        expect(t3.step(a) == b, "選過之1 後再出月光折射 = 之2")
+        t3.take(t3.step(a))
+        expect(t3.step(a) == b and t3.level(a) == 1, "之2 也選了：之1 不會被算成選 2 次")
     print("全部通過" if ok else "有失敗")
     return ok
 

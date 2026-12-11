@@ -796,8 +796,7 @@ class MirrorPicker:
             c["new"] = new  # 第一次出現：節點是讀字對的，on_offer 不拿來修正開場技能（任務那邊點完才存，出卡時本來就沒 id）
             c["node"] = None
             if cid and tree is not None:
-                import tree as treemod
-                c["node"] = treemod.card_node(tree, cid, db.data[cid])
+                c["node"] = rs.node_of(c)  # 月光折射：之1 選過了就是之2
             c["label"] = brainmod_label(tree, c, db)
             if new:
                 print(f"[card] 陰陽之鏡新卡片 {cid}：{c['label']}")
@@ -2055,7 +2054,7 @@ def run(cfg, adv_flag=False):
                     import cards as cardsmod
                     for c, lab in zip(fresh, pool.map(lambda c: cardsmod.ocr_label(c["card"]), fresh)):
                         nid, sc = rs.tree.match_card(c["name"], lab["title"], lab["desc"], lab["level"])
-                        c["node"] = nid
+                        nid = c["node"] = rs.state.step(nid) if nid and rs.active else nid
                         print(f"[new ] 第一次出現的卡「{lab['title'] or c['name']}」→ "
                               + (f"技能樹 {nid}（{sc:.2f}）" if nid else "技能樹對不到，只看系列"))
                 rs.on_offer(cards)
