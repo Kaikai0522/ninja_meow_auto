@@ -15,6 +15,7 @@
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點、本機/共用資料兩層 | [docs/dev/cards.md](docs/dev/cards.md) |
 | 選卡打分 `brain.py`、學習、這場狀態 `runstate.py`、技能樹規則、模擬出卡 `sim.py` | [docs/dev/brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | [docs/dev/stage.md](docs/dev/stage.md) |
+| 使用者看得到的文字（面板、網頁、通知） | [docs/dev/wording.md](docs/dev/wording.md) |
 | Google Play 視窗的截圖和點擊 | [docs/dev/device.md](docs/dev/device.md) |
 | OCR 引擎、讀字速度、字形修正 | [docs/dev/ocr.md](docs/dev/ocr.md) |
 
@@ -73,7 +74,8 @@
 - **`config.json` 會被熱更新**：執行中的腳本看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能之前先備份、測完還原；測試模擬選卡會寫 `logs/sim*` 和 config 的 `brain_weights`/`brain_taste`，測完刪掉/還原。
 - **存檔一律寫 `local/`**（`localdata.Store`、`new_icon_path`）：`cards/`、`monsters/`、`characters/`、`skills/` 是共用資料，程式只讀，寫進去 git 使用者 `git pull` 會衝突、更新會蓋掉。改卡片用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
 - **個人資料不進版本庫**：`config.json`（含學到的偏好）、`logs/`（含模擬選卡的回答、`picks.csv`）、`shots/`、`local/`。其餘資料都進版本庫，新環境直接能用。
-- **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有選項的組合表達：要加面板選項前，先列出現有選項的各種組合會怎麼運作，能涵蓋就不加；真的要加先問使用者（例：進關方式由「打法」單選一個設定決定，見 [screens.md](docs/dev/screens.md#進關方式打法)）。
+- **新設定**加在 `panel.py` 的 `SECTIONS`。新行為先用現有選項的組合表達：要加面板選項前，先列出現有選項的各種組合會怎麼運作，能涵蓋就不加；真的要加先問使用者（例：進關方式由「模式」單選一個設定決定，見 [screens.md](docs/dev/screens.md#進關方式打法)）。
+- **介面文字先給選項**：新增或修改使用者看得到的文字，照 [docs/dev/wording.md](docs/dev/wording.md) 的規則和用語表寫 2～3 個說法讓使用者選（`/ui-text-write`），不要直接寫進程式；整份重寫用 `/ui-text-rewrite`。
 - **面板別貼整段說明**：用短標題、欄位標題、開關、單選讓人一眼看懂；說明超過一句就放 ⓘ 滑鼠停留提示（`panel.Tip`）。需要使用者注意的事改成程式發現問題時才通知，不放常駐說明。見 [ui.md](docs/dev/ui.md)。
 - **路徑有中文**：一律用 `imread`/`imwrite` 輔助函式（`np.fromfile` + `imdecode`），`cv2.imread/imwrite` 讀不到。主控台輸出前 `sys.stdout.reconfigure(encoding="utf-8")`。
 - **座標**以寬 1440 為基準（`BASE_W`），校正用 `--shot` 抓實機畫面量，見 [screens.md](docs/dev/screens.md#座標)。

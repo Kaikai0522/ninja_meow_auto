@@ -19,7 +19,7 @@
   conflict    會封鎖掉的卡片價值（衝突）
   synergy     跨系列加成（需要另一個系列才會出的卡）
   repeat      這張這場已經選過（技能卡會重複出現；再選一次不會開通新的路徑）
-  ult         角色大招卡（卡面是角色頭像，例如 天照、封閉花園；選了強化設定裡「自動放角色大招」放的那招）
+  ult         角色大招卡（卡面是角色頭像，例如 天照、封閉花園；選了強化設定頁「自動施放角色大招」施放的那招）
   unknown     技能樹上找不到這張（屏障修復、網站沒收的卡等）
   boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）。
               取最糟的那隻 Boss：吸收 = 1.5（打了反而幫 Boss 回血，這技能完全沒用）；
@@ -52,9 +52,9 @@ ROOT = Path(__file__).resolve().parent
 
 FEATURES = [
     ("pref", "你的偏好"), ("new_family", "開新系列"), ("crowd", "技能欄快滿"), ("depth", "聚焦同系列"),
-    ("start", "角色自帶技能"), ("start_sub", "角色副技能"), ("stone", "飾品給的技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
+    ("start", "角色自帶技能"), ("start_sub", "角色副技能"), ("stone", "飾品技能"), ("big", "合成/進化"), ("unlock", "解鎖後續"), ("big_unlock", "解鎖合成/進化"), ("merge", "接近合成"),
     ("conflict", "封鎖其他卡"), ("synergy", "跨系列加成"), ("repeat", "再升級"), ("ult", "角色大招"), ("unknown", "技能樹沒有"),
-    ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不吃這效果"),
+    ("boss_immune", "Boss吸收/免疫"), ("boss_weak", "Boss弱點"), ("boss_status", "Boss不受這效果影響"),
 ]
 NAMES = [k for k, _ in FEATURES]
 LABEL = dict(FEATURES)

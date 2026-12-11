@@ -54,45 +54,44 @@ SECTIONS = [
     ("自動操作", [
         ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
-        ("check", "auto_ult", "自動放角色大招", True, None, ""),
-        ("check", "read_stage_info", "進關前看「?」＋依Boss換配裝", True, None, ""),
+        ("check", "auto_ult", "自動施放角色大招", True, None, ""),
+        ("check", "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True, None, ""),
     ]),
     ("角色大招時機", [
-        ("order", "ult_skills", "看哪個技能變灰", ["月光線"], None,
-         "選射程短的：它一出手就代表怪靠近了。可排多個。"),
-        ("num", "ult_streak", "連續幾次變灰才放", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
-        ("num", "ult_cooldown", "大招最少間隔（秒）", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
+        ("order", "ult_skills", "偵測哪個技能變灰", ["月光線"], None,
+         "選擇射程較短的技能，該技能開始冷卻時立即施放大招"),
+        ("num", "ult_streak", "變灰確認次數", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
+        ("num", "ult_cooldown", "大招最短間隔（秒）", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
     ]),
     # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
     # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；
     # 上層的 "notes" = 沒有子選項的值要顯示的一行短說明（子選項區高度固定，換選項時版面不跳）
     # 2026-12-11 使用者要求：先選「任務／陰陽之鏡」，再顯示各自的設定（子選項可以再有子選項）
-    ("打法", [
-        ("choice", "play_target", "打什麼", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡")]}, ""),
+    ("模式", [
+        ("choice", "play_target", "", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡")]}, ""),
         ("choice", "play_mode", "進關", "once",
-         {"opts": [("manual", "不自動進關"), ("once", "只打一場"), ("latest", "一直打最新一關"), ("repeat", "重複打同一關")],
-          "wrap": 2, "notes": {"manual": "自己進關，只幫忙選卡、轉盤、大招", "once": "打大廳現在這關，打完就停"},
+         {"opts": [("manual", "不自動進關"), ("once", "只進入一次"), ("latest", "一直進入最新一關"), ("repeat", "重複進入同一關")],
+          "wrap": 2, "notes": {"manual": "手動進關，只自動選卡、跳過轉盤、施放大招", "once": "進入「任務」頁面目前顯示的關卡，完成後停止"},
           "parent": "play_target", "when": "task"}, ""),
-        ("choice", "latest_partial", "沒3星但通關時", "stop",
-         {"opts": [("next", "打下一關"), ("retry", "重打這關"), ("stop", "停下來")],
+        ("choice", "latest_partial", "通關但未達 3 星時", "stop",
+         {"opts": [("next", "進入下一關"), ("retry", "重新進入這關"), ("stop", "停止")],
           "parent": "play_mode", "when": "latest"}, ""),
-        ("choice", "repeat_tab", "哪一種任務", "lower",
+        ("choice", "repeat_tab", "任務種類", "lower",
          {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
           "parent": "play_mode", "when": "repeat"}, ""),
         ("num", "repeat_stage", "第幾關", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
-        ("num", "repeat_times", "打幾場（輸了也算）", 10,
+        ("num", "repeat_times", "進入幾次", 10,
          {"lo": 1, "hi": 999, "step": 1, "parent": "play_mode", "when": "repeat"}, ""),
-        ("order", "mirror_elements", "要打的屬性", [],
-         {"opts": MIRROR_ELEMENTS, "btn": "選屬性", "empty": "屬性選擇（沒選不能開始）",
-          "ask": "依序點，1 先打。今天沒開放的會跳過。", "parent": "play_target", "when": "mirror"}, ""),
-        ("num", "mirror_retry", "同一層連輸幾次換下個屬性", 3,
+        ("order", "mirror_elements", "要進入的屬性", [],
+         {"opts": MIRROR_ELEMENTS, "btn": "選屬性", "empty": "（未選擇，無法開始）",
+          "ask": "依序點選，從 1 開始。今日未開放的屬性會跳過。", "parent": "play_target", "when": "mirror"}, ""),
+        ("num", "mirror_retry", "同一層連續失敗幾次後換下個屬性", 3,
          {"lo": 1, "hi": 99, "step": 1, "parent": "play_target", "when": "mirror"}, ""),
     ]),
 ]
 PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了，config 的 fallback 預設 left 照舊）
     ("選技能方式", [
-        ("num", "max_trees", "技能欄格數", 5, {"lo": 1, "hi": 10, "step": 1},
-         "滿了就不再出新技能"),
+        ("num", "max_trees", "技能欄位", 5, {"lo": 1, "hi": 10, "step": 1}, ""),
     ]),
 )
 TREE_FILE = ROOT / "data" / "skill_tree.json"
@@ -104,10 +103,10 @@ RUNS = ROOT / "logs" / "runs.jsonl"
 SLOTS, MAX_SKILLS, MAX_OWN = 10, 5, 2  # 配裝 10 組、每組最多 5 個技能（角色自帶 1~2 個 + 飾品給的開場技能）
 MISS_RUNS = 3  # 同一組配裝最近幾場技能欄都認出同一個沒填的開場技能，「開始前檢查」才提醒補上
 ADVANCED = [
-    ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可以用時約 0.02"),
-    ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可以放大招時約 0.6～0.7"),
-    ("num", "ult_lit_min", "畫面亮度門檻", 0.2, {"lo": 0.05, "hi": 0.5, "step": 0.05}, "畫面變暗時不放大招"),
-    ("num", "result_wait", "結算畫面先等幾秒", 6, {"lo": 1, "hi": 30, "step": 1}, ""),
+    ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可使用時約 0.02"),
+    ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可施放大招時約 0.6～0.7"),
+    ("num", "ult_lit_min", "畫面亮度門檻", 0.2, {"lo": 0.05, "hi": 0.5, "step": 0.05}, "畫面變暗時不施放大招"),
+    ("num", "result_wait", "結算畫面等待秒數", 6, {"lo": 1, "hi": 30, "step": 1}, ""),
 ]
 STATS = (("pick", "選技能"), ("spin", "轉盤"), ("ult", "角色大招"), ("clear", "3星通關"))
 SCALE = 1.0  # 顯示縮放（Panel 啟動時量）
@@ -482,7 +481,7 @@ class Panel(tk.Tk):
         self.main = main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
         main.pack(side="left", fill="both", expand=True)
         self.page, self.nav = {}, {}
-        for name in ("狀態", "設定", "選技能", "配裝", "Boss", "進階設定"):
+        for name in ("狀態", "設定", "選技能", "出戰組合", "Boss", "進階設定"):
             self.nav[name] = Btn(rail, name, "nav", lambda n=name: self.show_page(n), padx=18, pady=8, width=150,
                                  anchor="w")
             self.nav[name].pack(anchor="w", pady=(0, d(4)))
@@ -500,11 +499,11 @@ class Panel(tk.Tk):
             b = Btn(tools, text, "tool", cmd, padx=16, pady=7, r=CHIP_R + 2, width=150, anchor="w")
             b.pack(fill="x", pady=(0, d(6)))
         self.upd_btn = b
-        tk.Label(tools, text="Ctrl＋滾輪 調字的大小", bg=C["rail"], fg=C["hint"], font=F(8)).pack(anchor="w",
+        tk.Label(tools, text="Ctrl＋滾輪 調整字體大小", bg=C["rail"], fg=C["hint"], font=F(8)).pack(anchor="w",
                                                                                           padx=d(6))
-        Tip(self.upd_btn, "看有沒有新版本，有的話一鍵更新")
+        Tip(self.upd_btn, "查看是否有新版本")
         if updater.pending_backups():
-            self.upd_btn.set("⚠  更新沒做完", "stop")
+            self.upd_btn.set("⚠  更新未完成", "stop")
 
         # 狀態：開始前檢查（有沒做好的才顯示）+ 目前在做什麼 + 計數 + 紀錄
         self.check_box = Box(self.page["狀態"])
@@ -519,7 +518,7 @@ class Panel(tk.Tk):
         self._refresh_checks()
 
         # 設定：兩欄
-        self.set_warn = tk.Label(self.page["設定"], text="陰陽之鏡還沒選要打的屬性：在「打法」按「選屬性」。",
+        self.set_warn = tk.Label(self.page["設定"], text="陰陽之鏡尚未選擇屬性：在「模式」按「選屬性」。",
                                  bg=C["bg"], fg=C["err"], font=F(10, "bold"))
         cols = tk.Frame(self.page["設定"], bg=C["bg"])
         cols.pack(fill="x")
@@ -529,7 +528,7 @@ class Panel(tk.Tk):
             col.pack(side="left", fill="both", expand=True, padx=(0 if i == 0 else g, 0), anchor="n")
             for title, rows in part:
                 self._section(col, title, rows).pack(fill="x", pady=(0, g))
-        self.saved = tk.Label(self.page["設定"], text="改了馬上存，執行中也會套用", bg=C["bg"], fg=C["hint"],
+        self.saved = tk.Label(self.page["設定"], text="更動會立刻套用", bg=C["bg"], fg=C["hint"],
                               font=F(9))
         self.saved.pack(anchor="w")
 
@@ -543,26 +542,26 @@ class Panel(tk.Tk):
         for title, rows in PICK_SECTION:
             self._section(left, title, rows).pack(fill="x", pady=(0, g))
         self._tool_box(left, "levels", "忍術等級",
-                       "有些卡要忍術到一定等級才會出現；讀了就不會去追出不來的卡。",
-                       ["遊戲打開「貓莊園→忍術」", "按下面的按鈕；沒列完就往下捲再按一次"],
+                       "合成卡需要忍術達到一定等級才會出現；讀取等級後，權重不會計入不可能出現的合成卡。",
+                       ["在遊戲打開「貓莊園→忍術」", "按下方按鈕；未顯示全部技能時，往下捲動再按一次"],
                        "讀取忍術等級", lambda: self._run_tool("levels", "--levels"))
         self._last_box.pack(fill="x", pady=(0, g))
-        self._tool_box(right, "train", "教程式照你的選法",
-                       "在模擬戰鬥裡選卡（不用開遊戲）。程式學你的選法，比預設準就自動套用。",
-                       ["按下面的按鈕打開網頁", "點你在遊戲裡會選的那張", "每答10題自動學一次"],
+        self._tool_box(right, "train", "學習個人選法",
+                       "在模擬戰鬥中選卡，不需開啟遊戲。學習結果比預設選法準確時自動套用。",
+                       ["按下方按鈕開啟網頁", "選擇想選的技能", "每回答 10 題自動學習一次"],
                        "開啟模擬選卡", self._open_picker).pack(fill="x", pady=(0, g))
         self._levels_editor(right)
         self._refresh_tools()
 
         # 配裝：每組帶哪些技能（依 Boss 換配裝用）
-        self._loadout_page(self.page["配裝"])
+        self._loadout_page(self.page["出戰組合"])
 
         # Boss：讀到的免疫/弱點
         self._boss_page(self.page["Boss"])
 
         # 進階設定
         adv = self.page["進階設定"]
-        tk.Label(adv, text="辨識門檻，不確定就別動。", bg=C["bg"], fg=C["hint"]).pack(anchor="w", pady=(0, g))
+        tk.Label(adv, text="辨識門檻，不確定請勿調整。", bg=C["bg"], fg=C["err"]).pack(anchor="w", pady=(0, g))
         box = Box(adv)
         box.pack(fill="x")
         for row in ADVANCED:
@@ -575,11 +574,11 @@ class Panel(tk.Tk):
                 getattr(self, w).pack_forget()
         if name == "狀態" and hasattr(self, "check_box"):
             self._refresh_checks()
-        if name in ("選技能", "配裝") and hasattr(self, "tools"):
+        if name in ("選技能", "出戰組合") and hasattr(self, "tools"):
             self._refresh_tools()
             if name == "選技能" and hasattr(self, "lv_vars"):
                 self._fill_levels()
-        if name == "配裝" and hasattr(self, "slot_rows"):
+        if name == "出戰組合" and hasattr(self, "slot_rows"):
             self._refresh_loadouts()
         if name == "Boss" and hasattr(self, "boss_list"):
             self._refresh_bosses()
@@ -626,7 +625,7 @@ class Panel(tk.Tk):
     def _zoom_step(self, step):
         cur = min(range(len(ZOOMS)), key=lambda k: abs(ZOOMS[k] - self.zoom_want))
         self.zoom_want = 1.0 if step == 0 else ZOOMS[max(0, min(len(ZOOMS) - 1, cur + step))]
-        self._zoom_toast(f"字的大小 {self.zoom_want:.0%}")  # 先馬上顯示，重排要一下子
+        self._zoom_toast(f"字體大小：{self.zoom_want:.0%}")  # 先馬上顯示，重排要一下子
         if self.zoom_job:  # 連續滾好幾格只重排一次
             self.after_cancel(self.zoom_job)
         self.zoom_job = self.after(60, self._apply_zoom)
@@ -654,7 +653,7 @@ class Panel(tk.Tk):
         if hasattr(self, "slot_cols"):  # 配裝列表的欄寬是照字寬量的：重量、重畫
             del self.slot_cols
             self._slot_grid(self.slot_head)
-            if self.page["配裝"].winfo_ismapped():
+            if self.page["出戰組合"].winfo_ismapped():
                 self._refresh_loadouts()
         self.update_idletasks()
         # 字變大後放不下就把視窗加大（不超過螢幕；最大化時不動）
@@ -707,14 +706,15 @@ class Panel(tk.Tk):
 
             def changed(on):
                 self._save(key, on)
-                for s in self.sw_sync.get(key, []):  # 別頁同一個欄位的開關（例：配裝頁的「依Boss自動換配裝」）
+                for s in self.sw_sync.get(key, []):  # 別頁同一個欄位的開關（例：出戰組合頁的「進關前讀取怪物資訊並換出戰組合」）
                     if s is not setter:
                         s(on)
                 self._show_subs(key, on)
             setter = self._switch(line, label, bool(value), changed)
             self.sw_sync.setdefault(key, []).append(setter)
         elif kind == "choice":
-            tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
+            if label:  # 「任務／陰陽之鏡」自己就看得懂，不加標題
+                tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
 
             def picked(val):
                 self._save(key, val)
@@ -729,7 +729,7 @@ class Panel(tk.Tk):
             shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=F(10, "bold"), anchor="w",
                              wraplength="3.2i", justify="left")
 
-            empty = extra.get("empty", "（沒選，不自動放大招）")
+            empty = extra.get("empty", "（未選擇，不自動施放大招）")
 
             def show(v):
                 shown.configure(text=" → ".join(f"{i + 1}.{s}" for i, s in enumerate(v)) or empty)
@@ -941,7 +941,7 @@ class Panel(tk.Tk):
         box.pack(fill="x")
         f, bg = box.inner, C["card"]
         tk.Label(f, text="手動修正忍術等級", bg=bg, fg=C["hint"], font=F(9, "bold")).pack(anchor="w")
-        about = tk.Label(f, text="讀錯或沒讀到就改這裡。按Enter存，清空＝當作沒讀過", bg=bg,
+        about = tk.Label(f, text="讀取錯誤或未讀取時可在此修改，Enter儲存", bg=bg,
                          fg=C["text"], wraplength="3.4i", justify="left", anchor="w")
         about.pack(fill="x", pady=(d(4), d(8)))
         about.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
@@ -993,7 +993,7 @@ class Panel(tk.Tk):
                     return
                 lv[key] = int(txt)
             save_keys({"skill_levels": lv})
-            self.lv_note.configure(text=f"✓ 已儲存 {key} " + (f"Lv.{txt}" if txt else "（當作沒讀過）"), fg=C["ok"])
+            self.lv_note.configure(text=f"✓ 已儲存 {key}" + (f" Lv.{txt}" if txt else ""), fg=C["ok"])
             self._refresh_tools()
         except Exception as e:
             self.lv_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
@@ -1002,7 +1002,7 @@ class Panel(tk.Tk):
     def _loadout_page(self, p):
         g = d(GAP)
         # 按「模擬選卡」但每組都還沒填技能時，切到這頁顯示這行（離開這頁就收起來）
-        self.lo_warn = tk.Label(p, text="模擬選卡要用配裝開場：先替一組按「選技能」填好技能。",
+        self.lo_warn = tk.Label(p, text="模擬選卡需要出戰組合的開場技能：請先為任一組按「選技能」填入技能。",
                                 bg=C["bg"], fg=C["err"], font=F(10, "bold"), wraplength="6.4i", justify="left")
         # 最上面就是這頁功能的開關（跟「設定」頁同一個 read_stage_info，兩邊同步），一句話說做什麼
         top = Box(p)
@@ -1010,38 +1010,41 @@ class Panel(tk.Tk):
         self.lo_top = top
         line = tk.Frame(top.inner, bg=C["card"])
         line.pack(fill="x")
-        self._sync_switch(line, "read_stage_info", "依Boss自動換配裝", True)
-        tk.Label(top.inner, text="這關Boss會吸收你目前的技能時，進關前換成另一組", bg=C["card"], fg=C["hint"],
+        self._sync_switch(line, "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True)
+        tk.Label(top.inner, text="這關Boss會吸收目前出戰組合的技能時，進關前換成另一組", bg=C["card"], fg=C["hint"],
                  font=F(9)).pack(anchor="w", pady=(d(2), 0))
         box = Box(p)
         box.pack(fill="both", expand=True)
         f, bg = box.inner, C["card"]
-        # 標題列：每組配裝 ｜ 讀到幾組、什麼時候 ＋「讀取配裝名稱」
+        # 標題列：每組出戰組合 ｜ 讀到幾組
         head = tk.Frame(f, bg=bg)
         head.pack(fill="x")
-        tk.Label(head, text="每組配裝", bg=bg, fg=C["hint"], font=F(9, "bold")).pack(side="left")
-        btn = Btn(head, "讀取配裝名稱", "go", lambda: self._run_tool("loadouts", "--loadouts"), font=F(9),
-                  padx=12, pady=4)
-        btn.pack(side="right")
+        tk.Label(head, text="每組出戰組合", bg=bg, fg=C["hint"], font=F(9, "bold")).pack(side="left")
         sub = tk.Label(head, text="", bg=bg, fg=C["hint"], font=F(9))
-        sub.pack(side="right", padx=(0, d(10)))
+        sub.pack(side="right")
         status = tk.Label(head, text="", bg=bg, fg=C["text"], font=F(9, "bold"))
         status.pack(side="right", padx=(0, d(6)))
-        # 讀名稱要在特定畫面才讀得到：直接寫在按鈕旁邊（只放提示使用者看不到）
-        where = tk.Frame(f, bg=bg)
-        where.pack(fill="x", pady=(d(4), 0))
-        tk.Label(where, text="⚠ 按之前先讓遊戲停在任務大廳（看得到「進入關門」）",
-                 bg=bg, fg=C["warn"], font=F(9), anchor="e", justify="right").pack(side="right")
-        Tip(btn, "遊戲要停在任務大廳（看得到「進入關門」的畫面）。\n"
-                 "程式會自己打開配裝選單、從第1組捲到第10組讀名稱，讀完關掉。\n"
-                 "讀錯可以直接在下面的名稱欄改。")
+        # 讀名稱這一列：按鈕左邊同一行寫用途和要先停在哪個畫面，按之前就看得懂
+        # （2026-12-11 使用者：警告放在表格上方，看不出是在說按鈕還是下面的表格）
+        read = tk.Frame(f, bg=bg)
+        read.pack(fill="x", pady=(d(6), 0))
+        btn = Btn(read, "讀取出戰組合名稱", "go", lambda: self._run_tool("loadouts", "--loadouts"), font=F(9),
+                  padx=12, pady=4)
+        btn.pack(side="right")
+        # 字放大或視窗窄時跟著寬度換行，不被按鈕擠掉（width=1：不要用整行字的寬度去撐大視窗）
+        about = tk.Label(read, text="從遊戲讀取 10 組出戰組合的名稱。按之前先停在「任務」頁面（大廳左下角黃色「任務」按鈕）",
+                         bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left", width=1)
+        about.pack(side="left", fill="x", expand=True, padx=(0, d(10)))
+        about.bind("<Configure>", lambda e: about.configure(wraplength=max(1, e.width)))
+        Tip(btn, "此工具將自動打開出戰組合選單，從第 1 組捲到第 10 組讀取名稱，讀完後關閉。\n"
+                 "讀錯可直接在下方名稱欄修改。")
         # 欄位標題（跟每一列同一套欄寬才對得齊）；詳細說明放滑鼠移上去的提示，不佔版面
         cols = self.slot_head = self._slot_grid(tk.Frame(f, bg=bg))
         cols.pack(fill="x", pady=(d(10), d(2)))
-        for c, text, tip in ((2, "名稱", "可以直接改，按Enter存；清空＝用遊戲讀到的"),
-                             (3, "帶的技能", "按「選技能」填，並標出哪些是角色自帶的"),
-                             (4, "先用", "平常用1，1被Boss吸收就用2…\n點一下排入，再點一下取消"),
-                             (5, "可換成這組", "關掉的組不會被自動換過去（例如還沒練好的角色）")):
+        for c, text, tip in ((2, "名稱", "可直接修改，Enter儲存"),
+                             (3, "帶的技能", "按「選技能」填入，並標出角色自帶的技能"),
+                             (4, "先用", "平時使用 1，1 被 Boss 吸收時改用 2…\n點一下加入順序，再點一下取消"),
+                             (5, "可換成這組", "關閉的組不會被自動換上（例如尚未培養完成的角色）")):
             lab = tk.Label(cols, text=text + " ⓘ", bg=bg, fg=C["hint"], font=F(9))
             lab.grid(row=0, column=c, sticky="w", padx=(d(10), 0) if c == 3 else 0)
             Tip(lab, tip)
@@ -1049,7 +1052,7 @@ class Panel(tk.Tk):
         self.slot_rows.pack(fill="x")
         # 存檔訊息、讀取配裝名稱的結果都顯示在列表下面這行
         self.slot_note = tk.Label(f, text="", bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left")
-        self.tools["loadouts"] = {"status": status, "sub": sub, "btn": btn, "text": "讀取配裝名稱",
+        self.tools["loadouts"] = {"status": status, "sub": sub, "btn": btn, "text": "讀取出戰組合名稱",
                                   "result": self.slot_note}
         self.slot_note.pack(fill="x", pady=(d(6), 0))
         # 列表等切到這頁才畫（show_page 會呼叫 _refresh_loadouts）：角色頭像要載入 loadouts，放啟動時會慢 0.2 秒
@@ -1156,10 +1159,10 @@ class Panel(tk.Tk):
                     txt = "角色：" + ("、".join(c + ("（副）" if c in sub else "") for c in own) or "無") + \
                           "　飾品：" + ("、".join(stone) or "無")
                 else:
-                    txt += "（未標角色自帶）"
+                    txt += "（尚未標示角色自帶技能）"
             else:
                 auto = list(guess.get(name, [])) + [c for c in cats if name and c in name and c not in guess.get(name, [])]
-                txt, fg = ("未填，猜是：" + "、".join(auto)) if auto else "未填技能，不會被換過去", C["hint"]
+                txt, fg = ("尚未填寫，可能是：" + "、".join(auto)) if auto else "尚未填技能，不會被換上", C["hint"]
             # 先用：1、2…（沒排是「–」），點一下排到最後、再點取消
             rk = pri.index(i) + 1 if i in pri else 0
             pb = Btn(row, str(rk) if rk else "–", "chip_on" if rk else "chip",
@@ -1220,10 +1223,10 @@ class Panel(tk.Tk):
             pri = self._loadout_order(load_cfg())
             if slot in pri:
                 pri.remove(slot)
-                msg = f"✓ 第 {slot} 組不排先用順序"
+                msg = f"✓ 第 {slot} 組不排入順序"
             else:
                 pri.append(slot)
-                msg = f"✓ 第 {slot} 組排第 {len(pri)} 個先用"
+                msg = f"✓ 第 {slot} 組排在第 {len(pri)} 順位"
             save_keys({"loadout_order": pri})
             self.slot_note.configure(text=msg + ("　順序：" + " → ".join(map(str, pri)) if pri else ""),
                                      fg=C["ok"])
@@ -1238,7 +1241,7 @@ class Panel(tk.Tk):
             allow = set(range(1, SLOTS + 1)) if auto is None else {int(x) for x in auto if str(x).isdigit()}
             allow ^= {slot}
             save_keys({"loadout_auto": sorted(allow)})
-            self.slot_note.configure(text=f"✓ 第 {slot} 組" + ("可以換過去" if slot in allow else "不會被換過去"),
+            self.slot_note.configure(text=f"✓ 第 {slot} 組" + ("可被換上" if slot in allow else "不會被換上"),
                                      fg=C["ok"])
         except Exception as e:
             self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
@@ -1261,7 +1264,7 @@ class Panel(tk.Tk):
             tmp = LOADOUTS.with_suffix(".tmp")
             tmp.write_text(json.dumps(lo, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, LOADOUTS)
-            self.slot_note.configure(text=f"✓ 已儲存第 {slot} 組的名稱", fg=C["ok"])
+            self.slot_note.configure(text=f"✓ 已儲存第 {slot} 組名稱", fg=C["ok"])
         except Exception as e:
             self.slot_note.configure(text=f"儲存失敗：{e}", fg=C["err"])
         self.after(10, self._refresh_loadouts)
@@ -1279,13 +1282,13 @@ class Panel(tk.Tk):
         選項是 extra["opts"]，沒給就是技能樹的技能"""
         v = load_cfg().get(key)
         cur = list(v) if isinstance(v, list) else list(default)
-        empty = extra.get("empty", "（沒選，不自動放大招）")
+        empty = extra.get("empty", "（未選擇，不自動施放大招）")
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
         win.title(title)
         win.transient(self)
         win.resizable(False, False)
         tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
-        tk.Label(win, text=extra.get("ask", "依序點，1 最優先，再點一次取消。這場有哪個就看哪個，都沒有就不放大招。"),
+        tk.Label(win, text=extra.get("ask", "依序點選，1 最優先，再點一次取消。只偵測這場有的技能，都沒有時不施放大招。"),
                  bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i", justify="left").pack(anchor="w")
         msg = tk.Label(win, text="", bg=C["bg"], fg=C["text"], font=F(10, "bold"), wraplength="4.6i", justify="left")
         msg.pack(anchor="w", pady=(d(6), d(8)))
@@ -1328,7 +1331,7 @@ class Panel(tk.Tk):
         own = [c for c in own0 or [] if c in cur]
         sub = [c for c in (cfg.get("loadout_sub") or {}).get(str(slot)) or [] if c in own]
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
-        win.title(f"第 {slot} 組配裝的技能")
+        win.title(f"第 {slot} 組出戰組合的技能")
         win.transient(self)
         win.resizable(False, False)
         tk.Label(win, text=f"第 {slot} 組帶了哪些技能？（最多 {MAX_SKILLS} 個）", bg=C["bg"], fg=C["text"],
@@ -1340,7 +1343,7 @@ class Panel(tk.Tk):
         chips = {}
         tk.Label(win, text=f"哪些是角色自帶的？（最多 {MAX_OWN} 個）",
                  bg=C["bg"], fg=C["text"], font=F(10, "bold")).pack(anchor="w", pady=(d(12), 0))
-        tk.Label(win, text="點一下切換：飾品→角色主→角色副。副＝角色自帶但沒有專屬強化的那個。",
+        tk.Label(win, text="點一下切換：飾品→角色主→角色副。角色副是角色自帶、但沒有專屬強化的技能。",
                  bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i",
                  justify="left").pack(anchor="w", pady=(0, d(4)))
         own_row = tk.Frame(win, bg=C["bg"])
@@ -1350,11 +1353,11 @@ class Panel(tk.Tk):
             for c, b in chips.items():
                 on = c in cur
                 b.set(("✓ " if on else "") + c, "chip_on" if on else "chip")
-            msg.configure(text=f"已選 {len(cur)}／{MAX_SKILLS}：" + ("、".join(cur) or "（沒有）"), fg=C["hint"])
+            msg.configure(text=f"已選 {len(cur)}／{MAX_SKILLS}：" + ("、".join(cur) or "（無）"), fg=C["hint"])
             for w in own_row.winfo_children():
                 w.destroy()
             if not cur:
-                tk.Label(own_row, text="（先在上面選技能）", bg=C["bg"], fg=C["hint"]).pack(side="left")
+                tk.Label(own_row, text="（請先在上方選擇技能）", bg=C["bg"], fg=C["hint"]).pack(side="left")
             for c in cur:
                 on = c in own
                 tag = ("角色副 " if c in sub else "角色主 ") if on else "飾品 "
@@ -1372,7 +1375,7 @@ class Panel(tk.Tk):
             elif c in own:
                 sub.append(c)
             elif len(own) >= MAX_OWN:
-                msg.configure(text=f"角色自帶最多 {MAX_OWN} 個，先取消一個", fg=C["warn"])
+                msg.configure(text=f"角色自帶最多 {MAX_OWN} 個，請先取消一個", fg=C["warn"])
                 return
             else:
                 own.append(c)
@@ -1386,7 +1389,7 @@ class Panel(tk.Tk):
                 if c in sub:
                     sub.remove(c)
             elif len(cur) >= MAX_SKILLS:
-                msg.configure(text=f"最多 {MAX_SKILLS} 個，先取消一個", fg=C["warn"])
+                msg.configure(text=f"最多 {MAX_SKILLS} 個，請先取消一個", fg=C["warn"])
                 return
             else:
                 cur.append(c)
@@ -1434,7 +1437,7 @@ class Panel(tk.Tk):
 
     # ---------- Boss 頁 ----------
     def _boss_page(self, p):
-        tk.Label(p, text="關卡「?」裡第一次見到的Boss會讀它的特性，選卡時避開被吸收、免疫的技能。",
+        tk.Label(p, text="首次在怪物資訊出現的 Boss 會讀取特性，選卡時避開會被吸收或免疫的技能。",
                  bg=C["bg"], fg=C["hint"], wraplength="6i", justify="left").pack(anchor="w", pady=(0, d(GAP)))
         wrap = tk.Frame(p, bg=C["bg"])
         wrap.pack(fill="both", expand=True)
@@ -1465,7 +1468,7 @@ class Panel(tk.Tk):
         bosses = [(k, e) for k, e in data.items() if e.get("traits") is not None or e.get("boss_seen")]
         bosses.sort(key=lambda kv: kv[1].get("last", ""), reverse=True)
         if not bosses:
-            tk.Label(self.boss_list, text="還沒讀過Boss。開始後打開關卡「?」就會讀。",
+            tk.Label(self.boss_list, text="尚未讀取任何 Boss。按「開始」後，遊戲打開怪物資訊時自動讀取。",
                      bg=C["bg"], fg=C["hint"]).pack(anchor="w")
             return
         for k, e in bosses:
@@ -1488,13 +1491,13 @@ class Panel(tk.Tk):
         info.pack(side="left", fill="x", expand=True, anchor="n")
         head = tk.Frame(info, bg=bg)
         head.pack(fill="x")
-        tk.Label(head, text=e.get("name") or "（名字還沒讀）", bg=bg, fg=C["text"],
+        tk.Label(head, text=e.get("name") or "（尚未讀取名稱）", bg=bg, fg=C["text"],
                  font=F(12, "bold")).pack(side="left")
-        tk.Label(head, text=f"  {key}・見過{e.get('seen', 0)}次", bg=bg, fg=C["hint"],
+        tk.Label(head, text=f"  {key}・出現 {e.get('seen', 0)} 次", bg=bg, fg=C["hint"],
                  font=F(9)).pack(side="left")
         tr = e.get("traits")
         if tr is None:
-            tk.Label(info, text="還沒讀特性，下次打開「?」時會讀", bg=bg, fg=C["warn"]).pack(anchor="w", pady=(d(6), 0))
+            tk.Label(info, text="尚未讀取特性，下次打開怪物資訊時讀取", bg=bg, fg=C["warn"]).pack(anchor="w", pady=(d(6), 0))
             Btn(info, "手動填寫", "chip", lambda: self._edit_boss(key), font=F(9), padx=10, pady=3,
                 r=CHIP_R).pack(anchor="w", pady=(d(6), 0))
             return box
@@ -1502,7 +1505,7 @@ class Panel(tk.Tk):
         grid.pack(fill="x", pady=(d(6), 0))
         rows = self._trait_rows(tr)
         if not rows:
-            rows = [("", "沒有讀到免疫或弱點", C["hint"])]
+            rows = [("", "無特殊特性", C["hint"])]
         for i, (name, text, color) in enumerate(rows):
             tk.Label(grid, text=name, bg=bg, fg=C["hint"], font=F(9)).grid(row=i, column=0, sticky="nw",
                                                                              padx=(0, d(12)), pady=d(1))
@@ -1510,25 +1513,25 @@ class Panel(tk.Tk):
                      wraplength="4.6i").grid(row=i, column=1, sticky="w", pady=d(1))
         acts = tk.Frame(info, bg=bg)
         acts.pack(fill="x", pady=(d(6), 0))
-        raw = tk.Label(info, text="\n".join(e.get("traits_raw") or []) or "（沒有原文）", bg=C["muted"],
+        raw = tk.Label(info, text="\n".join(e.get("traits_raw") or []) or "（無原文）", bg=C["muted"],
                        fg=C["hint"], font=F(9), anchor="w", justify="left", wraplength="5.2i", padx=d(10), pady=d(6))
         note = tk.Label(acts, text="", bg=bg, fg=C["ok"], font=F(9))
 
         def toggle_raw():
             if raw.winfo_ismapped():
                 raw.pack_forget()
-                show.set("看原文")
+                show.set("查看原文")
             else:
                 raw.pack(fill="x", pady=(d(6), 0))
                 show.set("收起原文")
-        show = Btn(acts, "看原文", "chip", toggle_raw, font=F(9), padx=10, pady=3, r=CHIP_R)
+        show = Btn(acts, "查看原文", "chip", toggle_raw, font=F(9), padx=10, pady=3, r=CHIP_R)
         show.pack(side="left")
         Btn(acts, "手動修改", "chip", lambda: self._edit_boss(key), font=F(9), padx=10, pady=3,
             r=CHIP_R).pack(side="left", padx=(d(6), 0))
-        Btn(acts, "讀錯了，重讀", "chip", lambda: self._reread_boss(key, note), font=F(9), padx=10, pady=3,
+        Btn(acts, "重新讀取", "chip", lambda: self._reread_boss(key, note), font=F(9), padx=10, pady=3,
             r=CHIP_R).pack(side="left", padx=(d(6), 0))
         if e.get("traits_manual"):
-            tk.Label(acts, text="（手動改過）", bg=bg, fg=C["hint"], font=F(9)).pack(side="left", padx=(d(8), 0))
+            tk.Label(acts, text="（已手動修改）", bg=bg, fg=C["hint"], font=F(9)).pack(side="left", padx=(d(8), 0))
         note.pack(side="left", padx=(d(10), 0))
         return box
 
@@ -1543,13 +1546,13 @@ class Panel(tk.Tk):
             rows.append(("免疫", "、".join(imm + sts), C["err"]))
         ab = el(tr.get("absorb_el", [])) + tr.get("absorb_skill", [])
         if ab:
-            rows.append(("吸收", "、".join(ab) + "（打它會回血）", C["err"]))
+            rows.append(("吸收", "、".join(ab) + "（攻擊會使 Boss 回復生命值）", C["err"]))
         if tr.get("weak"):
             rows.append(("弱點", "、".join(f"{el([k])[0]} +{v}%" for k, v in tr["weak"].items()), C["ok"]))
         if tr.get("resist"):
             rows.append(("耐性", "、".join(f"{el([k])[0]} −{v}%" for k, v in tr["resist"].items()), C["warn"]))
-        other = (["投射體遮斷（苦無、火球的穿透沒用）"] if tr.get("projectile_block") else []) + \
-                (["會飛（土遁打不到）"] if tr.get("flying") else [])
+        other = (["投射體遮斷（苦無、火球的穿透無效）"] if tr.get("projectile_block") else []) + \
+                (["飛行（土遁無法命中）"] if tr.get("flying") else [])
         if other:
             rows.append(("其他", "、".join(other), C["text"]))
         return rows
@@ -1565,7 +1568,7 @@ class Panel(tk.Tk):
                 BOSS_STORE.save(data)
             self._refresh_bosses(force=True)
         except (OSError, ValueError) as ex:
-            note.configure(text=f"失敗：{ex}", fg=C["err"])
+            note.configure(text=f"重新讀取失敗：{ex}", fg=C["err"])
 
     def _multi(self, parent, opts, chosen, label):
         """一列：標題 + 一排可多選的小方塊（chosen 是 list，直接改它）"""
@@ -1600,7 +1603,7 @@ class Panel(tk.Tk):
         imm_el, imm_st = list(tr.get("immune_el", [])), list(tr.get("immune_status", []))
         ab_el, ab_sk = list(tr.get("absorb_el", [])), list(tr.get("absorb_skill", []))
         flags = [f for f, k in (("所有狀態異常", "all_status"), ("投射體遮斷", "projectile_block"),
-                                ("會飛（土遁打不到）", "flying")) if tr.get(k)]
+                                ("飛行（土遁無法命中）", "flying")) if tr.get(k)]
         fmt = lambda dct: " ".join(f"{k}{v}" for k, v in (dct or {}).items())
 
         win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
@@ -1627,7 +1630,7 @@ class Panel(tk.Tk):
             texts[k] = tk.StringVar(value=fmt(tr.get(k)))
             tk.Entry(row, textvariable=texts[k], width=30, **ent_style).pack(side="left", ipady=d(3))
             tk.Label(row, text="  例：風100 月光線50", bg=C["bg"], fg=C["hint"], font=F(9)).pack(side="left")
-        self._multi(win, ["所有狀態異常", "投射體遮斷", "會飛（土遁打不到）"], flags, "其他")
+        self._multi(win, ["所有狀態異常", "投射體遮斷", "飛行（土遁無法命中）"], flags, "其他")
         msg = tk.Label(win, text="", bg=C["bg"], fg=C["hint"], font=F(9), anchor="w")
         msg.pack(fill="x", pady=(d(8), 0))
 
@@ -1636,7 +1639,7 @@ class Panel(tk.Tk):
             for k, v in re.findall(r"([^\d\s,，、%]+?)\s*(\d+)", txt):
                 k = re.sub(r"(遁術|遁|屬性)$", "", k)
                 if k not in els and k not in cats and k not in ("投射體", "全部"):
-                    raise ValueError(f"看不懂「{k}」：要寫屬性（火水雷土風秘光暗）或技能名稱")
+                    raise ValueError(f"無法辨識「{k}」：請填寫屬性（火水雷土風秘光暗）或技能名稱")
                 out[k] = int(v)
             return out
 
@@ -1644,7 +1647,7 @@ class Panel(tk.Tk):
             try:
                 new = {"weak": parse(texts["weak"].get()), "resist": parse(texts["resist"].get()),
                        "immune_el": imm_el, "immune_status": imm_st, "absorb_el": ab_el, "absorb_skill": ab_sk,
-                       "projectile_block": "投射體遮斷" in flags, "flying": "會飛（土遁打不到）" in flags,
+                       "projectile_block": "投射體遮斷" in flags, "flying": "飛行（土遁無法命中）" in flags,
                        "all_status": "所有狀態異常" in flags}
             except ValueError as ex:
                 msg.configure(text=str(ex), fg=C["err"])
@@ -1677,33 +1680,33 @@ class Panel(tk.Tk):
             return []
         out = []
         if not cfg.get("game_settings_ok"):  # 遊戲內的設定程式看不到，只能請使用者自己確認一次
-            out.append(("遊戲「設置」：特效選「不套用造型專屬特效」、勾「自動進入最高關卡」",
-                        "已設定好", self._game_settings_done))
+            out.append(("遊戲「設置」：特效選「不套用造型專屬特效」、勾選「自動進入最高關卡」",
+                        "已設定", self._game_settings_done))
         cats = self._categories()
         manual = cfg.get("loadout_skills") or {}
         if not self._has_loadout():
-            out.append(("配裝還沒填技能（換配裝、模擬選卡都要用）",
-                        "去填配裝", lambda: self.show_page("配裝")))
+            out.append(("出戰組合尚未填技能（自動換出戰組合、模擬選卡都需要）",
+                        "填寫出戰組合", lambda: self.show_page("出戰組合")))
         else:
             owns = cfg.get("loadout_own") or {}
             miss = sorted((int(k) for k, sk in manual.items() if sk and k not in owns and k.isdigit()))
             if miss:
-                out.append((f"第 {'、'.join(map(str, miss))} 組還沒標角色自帶的技能",
-                            "去標角色", lambda: self.show_page("配裝")))
+                out.append((f"第 {'、'.join(map(str, miss))} 組尚未標示角色自帶技能",
+                            "標示角色", lambda: self.show_page("出戰組合")))
             for slot, add in sorted(self._loadout_missing(manual, cats).items()):
-                out.append((f"第 {slot} 組配裝：最近 {MISS_RUNS} 場技能欄都有{'、'.join(add)}，但你沒填",
+                out.append((f"第 {slot} 組出戰組合未填入{'、'.join(add)}，但近 {MISS_RUNS} 場技能欄皆有{'、'.join(add)}",
                             "補上", lambda s=slot, a=add: self._add_loadout_skills(s, a)))
         lv = cfg.get("skill_levels") or {}
         if not lv:
-            out.append(("還沒讀忍術等級（可能去追出不來的卡）",
-                        "去讀等級", lambda: self.show_page("選技能")))
+            out.append(("尚未讀取忍術等級（權重可能計入不會出現的合成卡）",
+                        "讀取等級", lambda: self.show_page("選技能")))
         elif cats and set(cats) - set(lv):
-            out.append((f"忍術等級還有 {len(set(cats) - set(lv))} 個技能沒讀到",
-                        "去讀等級", lambda: self.show_page("選技能")))
+            out.append((f"忍術等級還有 {len(set(cats) - set(lv))} 個技能未讀取",
+                        "讀取等級", lambda: self.show_page("選技能")))
         if not self._taste_applied(cfg):
             n, runs, _ = self._sim_answers()
-            out.append(((f"選卡還沒照你的偏好：已答 {n} 題（{len(runs)} 場），多答幾場，學得準就套用"
-                         if n else "選卡還沒照你的偏好：到模擬選卡選幾場"),
+            out.append(((f"選卡尚未套用個人選法：已回答 {n} 題（{len(runs)} 場），比預設選法準確後才會套用"
+                         if n else "選卡尚未套用個人選法：請先在模擬選卡回答幾場"),
                         "開啟模擬選卡", self._open_picker))
         return out
 
@@ -1785,7 +1788,7 @@ class Panel(tk.Tk):
             save_keys({"loadout_skills": ls})
         except Exception as e:
             return self._flash(f"儲存失敗：{e}", error=True)
-        self._flash(f"第 {slot} 組配裝補上了{'、'.join(add)}（算飾品給的，角色自帶的話到「配裝」頁改）")
+        self._flash(f"已在第 {slot} 組出戰組合補上{'、'.join(add)}（視為飾品技能；若是角色自帶技能，請到「出戰組合」頁修改）")
         self._refresh_checks()  # 「配裝」頁切過去時才重畫（show_page）
 
     def _game_settings_done(self):
@@ -1858,41 +1861,41 @@ class Panel(tk.Tk):
             cats = set()
         t = self.tools["levels"]
         if not lv:
-            t["status"].configure(text="還沒讀過")
-            t["sub"].configure(text="沒讀的技能當作每張卡都出得來")
+            t["status"].configure(text="尚未讀取")
+            t["sub"].configure(text="未讀取的技能視為所有卡片都可能出現")
         elif cats:
             miss = [c for c in self._level_order(cats) if c not in lv]
-            t["status"].configure(text=f"已讀 {len(cats & set(lv))}／{len(cats)} 個技能")
-            t["sub"].configure(text=("還沒讀到：" + "、".join(miss)) if miss else "全部都讀到了")
+            t["status"].configure(text=f"已讀取 {len(cats & set(lv))}／{len(cats)} 個技能")
+            t["sub"].configure(text=("尚未讀取：" + "、".join(miss)) if miss else "已讀取全部技能")
         else:
-            t["status"].configure(text=f"已讀 {len(lv)} 個技能")
+            t["status"].configure(text=f"已讀取 {len(lv)} 個技能")
             t["sub"].configure(text="")
         n, runs, graded = self._sim_answers()
         if "loadouts" in self.tools:
             t = self.tools["loadouts"]
             try:
                 lo = json.loads(LOADOUTS.read_text(encoding="utf-8"))
-                t["status"].configure(text=f"已讀 {len(lo.get('names') or [])} 組名稱")
+                t["status"].configure(text=f"已讀取 {len(lo.get('names') or [])} 組名稱")
                 t["sub"].configure(text=lo.get("t", "")[:16])
             except (OSError, ValueError):
-                t["status"].configure(text="還沒讀名稱")
-                t["sub"].configure(text="（不讀也能照順序填技能）")
+                t["status"].configure(text="尚未讀取名稱")
+                t["sub"].configure(text="（不讀取也能照順序填技能）")
         t = self.tools["train"]
-        t["status"].configure(text=f"已回答 {n} 題（{len(runs)} 場）" if n else "還沒回答過")
+        t["status"].configure(text=f"已回答 {n} 題（{len(runs)} 場）" if n else "尚未回答")
         recent = graded[-50:]
-        hit = f"最近 {len(recent)} 題猜中 {sum(recent) / len(recent):.0%}（亂猜約 33%）。" if recent else ""
+        hit = f"預測準確率：{sum(recent) / len(recent):.0%}（最近 {len(recent)} 題，隨機猜約 33%）" if recent else ""
         try:
             rp = json.loads(SIM_REPORT.read_text(encoding="utf-8"))
             applied, tested = rp.get("applied", True), bool(rp.get("cv"))
         except (OSError, ValueError):
             applied, tested = None, False
         if self._taste_applied(cfg):
-            now = "現在用：你的選法"
+            now = "選卡方式：個人選法"
         elif applied is False:
-            now = ("現在用：預設（學到的還沒比預設準）" if tested
-                   else "現在用：預設（答滿 2 場才會考）")
+            now = ("選卡方式：預設（個人選法尚未比預設準確）" if tested
+                   else "選卡方式：預設（答滿 2 場才會測試）")
         else:
-            now = "現在用：預設（還沒學）"
+            now = "選卡方式：預設（尚未學習）"
         t["sub"].configure(text=hit + now)
 
     def _run_tool(self, key, arg):
@@ -1922,10 +1925,10 @@ class Panel(tk.Tk):
         t = self.tools[key]
         self.tool_busy.discard(key)
         t["btn"].set(t["text"], "go")
-        warn = any(x.startswith("[warn]") or "失敗" in x or "沒有" in x for x in out)
+        warn = any(x.startswith("[warn]") or "失敗" in x or "沒有" in x or "未讀取到" in x for x in out)
         msgs = [re.sub(r"^\[\S+?\s*\]\s*", "", x) for x in out if x.strip()]
-        if key == "levels":  # 還沒讀到哪些，卡片上面已經有寫
-            msgs = [m for m in msgs if not m.startswith(("還沒讀到", "全部技能"))]
+        if key == "levels":  # 尚未讀取哪些，卡片上面已經有寫
+            msgs = [m for m in msgs if not m.startswith(("尚未讀取", "已讀取全部"))]
             self._fill_levels()
         elif key == "loadouts":
             self._refresh_loadouts()
@@ -2073,7 +2076,7 @@ class Panel(tk.Tk):
         """上次更新沒做完（launch.py 會接著做）：先別讓主迴圈、模擬選卡用還沒改好的編號寫紀錄"""
         if not updater.pending_backups():
             return False
-        self._append("[warn] 上次更新沒做完，在跳出的更新視窗重試或略過", "warn")
+        self._append("[warn] 上次更新未完成，請按左下角「更新未完成」重試或略過", "warn")
         self.show_page("狀態")
         self._update_dialog()
         return True
@@ -2082,7 +2085,7 @@ class Panel(tk.Tk):
         if self._update_unfinished():
             return
         if not self._has_loadout():  # 還沒填配裝：先去「配裝」頁填，不開瀏覽器
-            self.show_page("配裝")
+            self.show_page("出戰組合")
             self.lo_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.lo_top)
             return
         self.helpers = [p for p in self.helpers if p.poll() is None]
@@ -2105,7 +2108,7 @@ class Panel(tk.Tk):
         else:
             self._paint_dot(C["idle"])
             self.state.configure(text="已停止", fg=C["text"])
-            self.now.configure(text="按「開始」再跑一次", fg=C["hint"])
+            self.now.configure(text="按「開始」重新執行", fg=C["hint"])
         if not on:
             self.started = None
 
@@ -2125,7 +2128,7 @@ class Panel(tk.Tk):
                 if isinstance(line, tuple):  # 程式結束
                     code = line[1]
                     self._append(f"[sys ] {time.strftime('%H:%M:%S')} 已停止")
-                    err = None if self.stopping or code == 0 else f"程式意外結束（代碼 {code}），看下方紀錄"
+                    err = None if self.stopping or code == 0 else f"意外結束（代碼 {code}），請查看下方紀錄"
                     self._set_running(False, err)
                     if err:
                         self.runlog.write(f"[sys ] 主迴圈意外結束（代碼 {code}）")
@@ -2175,8 +2178,8 @@ class Panel(tk.Tk):
                     cards = [f"{n or names[j]} {float(v):+.2f}" for j, (n, v, _) in enumerate(opts)]
                     best = max(opts, key=lambda o: float(o[1]))
                     line = f"[pick] {' / '.join(cards)}  →  {best[0] or chosen.group(1)}" + (f"（{best[2]}）" if best[2] else "")
-        now = {"pick": "選了技能卡 → " + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
-               "spin": "跳過了Boss轉盤", "ult": "放了角色大招"}.get(tag, msg)
+        now = {"pick": "已選擇技能卡：" + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
+               "spin": "已跳過Boss轉盤", "ult": "已施放角色大招"}.get(tag, msg)
         if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn", "鏡") and now:
             fg = C["err"] if tag == "通知" else C["warn"] if tag == "warn" else C["hint"]
             self.now.configure(text=("⚠ " if fg != C["hint"] else "") + now, fg=fg)
@@ -2245,18 +2248,18 @@ class Panel(tk.Tk):
         win.title("回報問題")
         win.transient(self)
         win.resizable(False, False)
-        head = f"{source}出錯了，要回報嗎？" if source else "回報問題"
+        head = f"{source}發生錯誤，是否回報？" if source else "回報問題"
         tk.Label(win, text=head, bg=C["bg"], fg=C["err"] if source else C["text"],
                  font=F(12, "bold")).pack(anchor="w")
-        tk.Label(win, text="發生了什麼事？你原本預期會怎樣？（可以不寫）", bg=C["bg"], fg=C["hint"],
+        tk.Label(win, text="發生了什麼問題？原本預期的結果是？（可不填）", bg=C["bg"], fg=C["hint"],
                  font=F(9)).pack(anchor="w", pady=(d(6), d(4)))
         box = tk.Text(win, bg=C["card"], fg=C["text"], insertbackground=C["text"], relief="flat", bd=0,
                       wrap="char", font=F(10), width=48, height=7, padx=d(8), pady=d(6),
                       highlightthickness=1, highlightbackground=C["muted"], highlightcolor=C["ring"])
         box.pack(fill="x")
         box.focus_set()
-        tk.Label(win, text="會打包最近的紀錄、最近約 3 分鐘的遊戲截圖、設定和電腦環境。"
-                           "上傳到 GitHub 的內容是公開的，請先打開資料夾確認截圖裡沒有不想公開的東西（例如暱稱）。",
+        tk.Label(win, text="將打包最近的紀錄、約 3 分鐘內的遊戲截圖、設定和電腦環境。"
+                           "上傳到 GitHub 的內容會公開，請先開啟資料夾確認截圖中沒有不想公開的資訊（例如暱稱）。",
                  bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.6i", justify="left").pack(
             anchor="w", pady=(d(8), 0))
         msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=F(9), wraplength="4.6i", justify="left")
@@ -2298,7 +2301,7 @@ class Panel(tk.Tk):
                 if github:
                     import webbrowser
                     webbrowser.open(bugreport.issue_url(desc, info, path.name))
-                self._append(f"[sys ] 已打包問題回報 {path.name}" + ("，請把它拖進 GitHub 的頁面" if github else ""))
+                self._append(f"[sys ] 已打包問題回報 {path.name}" + ("，請拖曳到 GitHub 頁面上傳" if github else ""))
                 if alive:
                     win.destroy()
             done()
@@ -2306,7 +2309,7 @@ class Panel(tk.Tk):
         acts.pack(fill="x", pady=(d(10), 0))
         Btn(acts, "打包並開啟 GitHub", "go", lambda: go(True), padx=16, pady=6).pack(side="right")
         Btn(acts, "只打包", "ghost", lambda: go(False), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
-        Btn(acts, "取消" if not source else "不用", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
+        Btn(acts, "取消" if not source else "不回報", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
         self._center(win)
         dark_titlebar(win)
 
@@ -2328,7 +2331,7 @@ class Panel(tk.Tk):
         if kind == "upd_info":
             self.upd_info = val
             if updater.pending_backups():
-                self.upd_btn.set("⚠  更新沒做完", "stop")
+                self.upd_btn.set("⚠  更新未完成", "stop")
             elif val.get("available"):
                 self.upd_btn.set("⬆  有新版本", "go")
             if self.upd_win is not None and self.upd_win.winfo_exists() and not self.upd_proc:
@@ -2352,8 +2355,8 @@ class Panel(tk.Tk):
                 self._fill_update()  # 沒做完：顯示錯誤，換成「重試」／「略過」
             elif self.upd_win is not None and self.upd_win.winfo_exists():
                 latest = val == updater.EXIT_LATEST
-                self.upd_msg.configure(text="已經是最新版" if latest else
-                                       "更新失敗，看上面的訊息。本機資料有備份，重新開啟面板時會接著做。",
+                self.upd_msg.configure(text="已是最新版本" if latest else
+                                       "更新失敗，請查看上方訊息。本機資料已備份，重新開啟面板時會繼續更新。",
                                        fg=C["ok"] if latest else C["err"])
                 self.upd_go.set("關閉", "ghost")
                 self.upd_go.cmd = self.upd_win.destroy
@@ -2372,8 +2375,8 @@ class Panel(tk.Tk):
         self.upd_text = tk.Text(win, bg=C["card"], fg=C["text"], relief="flat", bd=0, wrap="char", font=F(9),
                                 width=60, height=9, padx=d(8), pady=d(6), highlightthickness=0)
         self.upd_text.pack(fill="x")
-        tk.Label(win, text="你記錄到的卡片、Boss、角色頭像、技能圖示（local 資料夾），還有設定、模擬選卡的回答和紀錄都會保留，"
-                           "更新前也會先備份。執行中的自動選技能和模擬選卡會先停止，更新完自動重新開啟。",
+        tk.Label(win, text="卡片、Boss、角色頭像、技能圖示（local 資料夾）、設定、模擬選卡的回答和紀錄皆會保留，"
+                           "並在更新前備份。執行中的自動選技能和模擬選卡會先停止，更新完成後自動重新開啟。",
                  bg=C["bg"], fg=C["hint"], font=F(9), wraplength="4.8i", justify="left").pack(anchor="w",
                                                                                                 pady=(d(8), 0))
         self.upd_msg = tk.Label(win, text="", bg=C["bg"], fg=C["err"], font=F(9), wraplength="4.8i",
@@ -2401,11 +2404,11 @@ class Panel(tk.Tk):
         self.upd_text.delete("1.0", "end")
         if updater.pending_backups():  # 上次更新沒做完：先處理這個
             err = updater.last_error()
-            self.upd_ver.configure(text="上次更新沒做完")
+            self.upd_ver.configure(text="上次更新未完成")
             if err:
                 self.upd_text.insert("end", err)
                 self.upd_skip.pack(side="right", padx=(0, d(8)))
-            self.upd_msg.configure(text="失敗了。可以再試一次；一直失敗就按「略過」（本機資料的備份會留著）"
+            self.upd_msg.configure(text="更新失敗。請按「重試」；持續失敗時按「略過」（本機資料備份會保留）"
                                    if err else "", fg=C["err"])
             self.upd_go.set("重試", "go")
             self.upd_text.configure(state="disabled")
@@ -2416,10 +2419,10 @@ class Panel(tk.Tk):
         else:
             self.upd_ver.configure(text=f"目前版本：{info.get('current', '?')}\n最新版本：{info.get('latest', '?')}")
             if info.get("changes"):
-                self.upd_text.insert("end", "這次更新的內容：\n" + "\n".join("・" + c for c in info["changes"]))
+                self.upd_text.insert("end", "更新內容：\n" + "\n".join("・" + c for c in info["changes"]))
             problem = info.get("error") or info.get("problem")
             ok = info.get("available") and not problem
-            self.upd_msg.configure(text=problem or ("" if ok else "已經是最新版"), fg=C["err"] if problem else C["ok"])
+            self.upd_msg.configure(text=problem or ("" if ok else "已是最新版本"), fg=C["err"] if problem else C["ok"])
             self.upd_go.set("更新並重新開啟", "go" if ok else "ghost")
         self.upd_text.configure(state="disabled")
 
@@ -2430,7 +2433,7 @@ class Panel(tk.Tk):
                                              or info.get("problem")):
             return
         self.upd_skip.pack_forget()
-        self.upd_msg.configure(text="更新中，請不要關掉面板…", fg=C["hint"])
+        self.upd_msg.configure(text="更新中，請勿關閉面板…", fg=C["hint"])
         self.upd_go.set("更新中…", "ghost")
         self.upd_text.configure(state="normal")
         self.upd_text.delete("1.0", "end")
@@ -2457,8 +2460,8 @@ class Panel(tk.Tk):
         if self.upd_proc or not updater.pending_backups():
             return
         from tkinter import messagebox
-        if not messagebox.askyesno("略過", "上次更新沒做完的部分不做了（本機的卡片、Boss、頭像可能沒整理好），"
-                                             "紀錄檔裡的編號也不會改。備份會留在 logs\\update_backup。\n\n確定略過？",
+        if not messagebox.askyesno("略過", "略過上次未完成的更新後，本機的卡片、Boss、頭像可能未整理完成，"
+                                             "紀錄檔中的編號也不會更新。備份保留在 logs\\update_backup。\n\n確定略過？",
                                    parent=self.upd_win):
             return
         try:
@@ -2471,7 +2474,7 @@ class Panel(tk.Tk):
             return
         self.upd_btn.set("⟳  檢查更新", "tool")
         self.upd_win.destroy()
-        self._flash("已略過，可以按「開始」了")
+        self._flash("已略過，可按「開始」")
 
     def _stop_all(self):
         self.stopping = True
@@ -2481,12 +2484,12 @@ class Panel(tk.Tk):
 
     def _end_session(self):
         self._stop_all()
-        self._append("[sys ] Windows 正在關機或登出，背景程式已停止")
+        self._append("[sys ] Windows 正在關機或登出，已停止背景執行的工作")
 
     def _close(self):
         if self.upd_proc:  # 更新到一半關掉：換了新版卻還沒整理好本機資料
             self._update_dialog()
-            self.upd_msg.configure(text="更新中，等它跑完會自動重新開啟，請不要關掉面板。", fg=C["err"])
+            self.upd_msg.configure(text="更新中，完成後會自動重新開啟，請勿關閉面板。", fg=C["err"])
             return
         self._stop_all()
         self.destroy()

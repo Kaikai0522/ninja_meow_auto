@@ -97,7 +97,7 @@ def _get(url, timeout=60):
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code in (403, 429) and url.startswith(API):
-            raise RuntimeError("GitHub 暫時限制查詢次數（沒登入每小時 60 次），請過一小時再試") from e
+            raise RuntimeError("GitHub 暫時限制查詢次數（未登入每小時 60 次），請一小時後再試") from e
         raise
 
 
@@ -144,20 +144,20 @@ def git_problem(tag):
     dirty = [ln[3:].strip('"') for ln in _git("status", "--porcelain", "--untracked-files=no").splitlines() if ln]
     dirty = [p for p in dirty if p not in UPSTREAM_WINS]
     if dirty:
-        return "改過程式或資料（" + "、".join(dirty[:3]) + (" 等" if len(dirty) > 3 else "") + "），請自己用 git 更新"
+        return "檔案或資料已被修改（" + "、".join(dirty[:3]) + (" 等" if len(dirty) > 3 else "") + "），請自行用 git 更新"
     _git("fetch", "--quiet", "--no-tags", "origin", f"+refs/tags/{tag}:refs/tags/{tag}", timeout=120)
     try:
         _git("merge-base", "--is-ancestor", "HEAD", tag)
     except RuntimeError:
-        return "這個資料夾有自己的 commit，請自己用 git 更新"
+        return "此資料夾有本機的 commit，請自行用 git 更新"
     # 新版要加的檔案這裡已經有（沒進版本庫、也沒被忽略）：git merge --ff-only 會失敗
     added = {ln.strip('"') for ln in _git("diff", "--name-only", "--diff-filter=A", "HEAD", tag).splitlines() if ln}
     if added:
         clash = [p.strip('"') for p in _git("ls-files", "--others", "--exclude-standard").splitlines()
                  if p.strip('"') in added]
         if clash:
-            return "新版要加的檔案這裡已經有了（" + "、".join(clash[:3]) + (" 等" if len(clash) > 3 else "") + \
-                "），請先移走或自己用 git 更新"
+            return "新版要加入的檔案已存在（" + "、".join(clash[:3]) + (" 等" if len(clash) > 3 else "") + \
+                "），請先移至其他位置或自行用 git 更新"
     return None
 
 
@@ -206,7 +206,7 @@ def zip_install(files, tag):
         try:  # 遷移要跟「現在這一版」的清單比：VERSION 還沒換之前先記下來
             _release_files()
         except Exception as e:
-            say(f"  [warn] 拿不到目前這一版的檔案清單：{type(e).__name__}: {e}")
+            say(f"  [warn] 無法取得目前版本的檔案清單：{type(e).__name__}: {e}")
     old = _installed_files()
     new = {}
     version = "ninja_auto/VERSION"
@@ -296,7 +296,7 @@ def skip():
     n = 0
     for snap in legacy_pending():
         (snap / LEGACY_PENDING).replace(snap / SKIPPED)
-        say(f"略過合併，本機資料的備份留在 {snap}")
+        say(f"略過合併，本機資料備份保留在 {snap}")
         n += 1
     if PENDING.exists():
         info = localdata.read_json(PENDING, {})
@@ -305,7 +305,7 @@ def skip():
         if info.get("step") == "aliases":  # 記成套用過：不然下次開面板又失敗、又擋住「開始」
             localdata.mark_aliases_applied()
         PENDING.unlink()
-        say("略過上次沒做完的更新")
+        say("略過上次未完成的更新")
         n += 1
     return n
 
@@ -338,8 +338,8 @@ def _release_files():
                  for d in DATA_DIRS for p in (ROOT / d).rglob("*") if p.is_file()}
     else:
         if not vkey(ver) or vkey(ver) == (0,):
-            raise RuntimeError("不知道這個資料夾是哪一版，分不出哪些卡片是本機記錄的。請按「回報問題」")
-        say(f"下載 v{ver} 的檔案清單來比對…")
+            raise RuntimeError("無法判斷此資料夾的版本，無法區分哪些卡片是本機記錄的。請按「回報問題」")
+        say(f"下載 v{ver} 的檔案清單比對…")
         files = {rel: blob_sha(b) for rel, b in download_zip(f"v{ver}").items()}
     if files and vkey(ver):
         old = localdata.read_json(INSTALLED, {})
@@ -357,7 +357,7 @@ def _shipped_index(folder, base):
         data = download_zip(f"v{ver}").get(f"ninja_auto/{folder}/index.json")
         return json.loads(data) if data is not None and blob_sha(data) == h else None
     except Exception as e:
-        say(f"  [warn] 拿不到 v{ver} 的 {folder}/index.json：{type(e).__name__}: {e}")
+        say(f"  [warn] 無法取得 v{ver} 的 {folder}/index.json：{type(e).__name__}: {e}")
         return None
 
 
@@ -402,7 +402,7 @@ def migrate():
     """舊的版面（本機新增的混在共用資料夾、出現次數寫在共用的 index.json）搬成新的。
     順序是為了中途停掉可以重跑：先決定新編號並記下來（MIGRATING）→ 寫本機的 index → 搬圖片 → 改紀錄檔
     → 最後才還原共用資料夾。共用資料夾還沒動之前，重跑看到的都一樣；動了之後，本機那份已經寫好了"""
-    say("第一次用新的資料夾結構：把本機記錄的卡片、Boss、頭像、技能圖示搬到 local/ …")
+    say("首次使用新的資料夾結構：將本機記錄的卡片、Boss、頭像、技能圖示移至 local/…")
     git = has_git()
     base = _shipped(git)
 
@@ -475,7 +475,7 @@ def migrate():
     if mapping:  # 重跑也一樣：已經換過的舊編號不在紀錄檔裡了
         n = localdata.rewrite_ids(mapping)
         localdata.remap_node_overrides(mapping)
-        say(f"  本機新增的 {len(mapping)} 個換成新編號，改寫紀錄檔 {n} 個")
+        say(f"  本機新增的 {len(mapping)} 筆資料已換成新編號，改寫 {n} 個紀錄檔")
 
     # 最後才動共用資料夾：本機的都搬走、記好了
     if git:
@@ -489,7 +489,7 @@ def migrate():
     localdata.write_json(MIGRATED, {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "moved": moved,
                                     "renamed": mapping})
     MIGRATING.unlink(missing_ok=True)
-    say(f"  搬了 {moved} 個檔案到 local/")
+    say(f"  已將 {moved} 個檔案移至 local/")
     return True
 
 
@@ -506,10 +506,10 @@ def resume():
     import update_legacy
     who = busy()
     if who:  # start.bat 開第二次：別跟正在跑的主迴圈、模擬選卡搶著改本機資料和紀錄檔
-        say(f"{who}還在執行，這次先不整理本機資料")
+        say(f"{who}執行中，本次暫不整理本機資料")
         return False
     for snap in legacy_pending():  # 舊版更新做到一半：用舊的合併程式做完
-        say(f"上次更新還沒把本機資料合併回去，接著做（{snap.relative_to(ROOT)}）…")
+        say(f"上次更新尚未將本機資料合併回去，繼續處理（{snap.relative_to(ROOT)}）…")
         for line in update_legacy.merge_data(snap).report:
             say("  " + line)
     if not migrated() and MIGRATED.exists():  # 上次遷移失敗、按了略過：再試一次，失敗也不擋「開始」
@@ -520,7 +520,7 @@ def resume():
                 localdata.write_json(MIGRATED, info)
             migrate()
         except Exception as e:
-            say(f"[warn] 本機資料還是沒搬到 local/：{type(e).__name__}: {e}")
+            say(f"[warn] 本機資料仍未移至 local/：{type(e).__name__}: {e}")
     step = "migrate"
     try:
         if not MIGRATED.exists():
@@ -530,15 +530,15 @@ def resume():
         inst = localdata.read_json(INSTALLED, {})
         if inst.get("data_behind") and migrated() and not has_git():  # 沒遷移時更新的：共用資料夾現在才換
             step = "install"
-            say("本機資料搬好了，換上新版的共用資料…")
+            say("本機資料已移至 local/，正在換上新版共用資料…")
             install(inst["tag"])
         info = localdata.read_json(PENDING, {})
         tag = info.get("tag")
         if tag and vkey(current_version()) < vkey(tag):  # 換新版做到一半
             step = "install"
             if os.environ.get(CHILD_ENV):  # 新程式還是看到舊的 VERSION：再裝也一樣，別一直開新程序
-                raise RuntimeError(f"換成 {tag} 了，但 VERSION 還是 {current_version()}，版本號對不上。請按「回報問題」")
-            say(f"上次換成 {tag} 沒做完，接著做…")
+                raise RuntimeError(f"已換成 {tag}，但 VERSION 仍是 {current_version()}，版本號不一致。請按「回報問題」")
+            say(f"上次換成 {tag} 未完成，繼續處理…")
             install(tag)
             return True
         step = "aliases"
@@ -587,7 +587,7 @@ def _resume_new():
                         creationflags=NO_WINDOW, stdout=sys.stdout, stderr=sys.stdout,
                         env=dict(os.environ, **{CHILD_ENV: "1"}))
     if r:
-        raise RuntimeError("換成新版了，但整理本機資料失敗（錯誤在上面）。可以重試或略過")
+        raise RuntimeError("已換成新版，但整理本機資料失敗（錯誤訊息在上方）。請按「重試」或「略過」")
 
 
 # ---------- 入口 ----------
@@ -598,9 +598,9 @@ def check():
     except Exception as e:
         return {"error": f"檢查更新失敗：{e}"}
     if not rel:
-        return {"current": cur or "?", "latest": "（還沒有發佈的版本）", "available": False, "changes": []}
+        return {"current": cur or "?", "latest": "（尚無發佈的版本）", "available": False, "changes": []}
     newer = [r for r in rel if vkey(r["tag_name"]) > vkey(cur)]
-    st = {"current": cur or "不知道", "latest": rel[0]["tag_name"], "tag": rel[0]["tag_name"],
+    st = {"current": cur or "未知", "latest": rel[0]["tag_name"], "tag": rel[0]["tag_name"],
           "available": bool(newer), "changes": [f"{r['tag_name']}：{ln}" for r in newer for ln in _notes(r)]}
     # 還沒遷移也能更新（新版可能修好了遷移）：下載版先不動共用資料夾（zip_install），git 版改過的 index.json 會被 git_problem 擋下
     if newer and has_git():
@@ -632,27 +632,27 @@ def busy():
 def run():
     who = busy()
     if who:
-        raise RuntimeError(f"{who}還在執行，請先關掉（包括面板以外另外開的）再更新")
+        raise RuntimeError(f"{who}執行中，請先關閉後再更新（包括在面板以外開啟的）")
     if resume():
         _resume_new()
         return True
-    say("檢查新版…")
+    say("檢查新版本…")
     st = check()
     if st.get("error") or st.get("problem"):
         raise RuntimeError(st.get("error") or st["problem"])
     if not st.get("available"):
-        say("已經是最新版")
+        say("已是最新版本")
         return False
     tag = st["tag"]
     files = None if has_git() else download_zip(tag)  # 先下載完才備份、動檔案
     say("備份本機資料…")
     snap = backup()
-    say(f"  備份在 {snap.relative_to(ROOT)}")
+    say(f"  備份位置：{snap.relative_to(ROOT)}")
     try:
         install(tag, files)
         _resume_new()
     except Exception:
-        say(f"更新失敗。本機資料的備份在 {snap}，下次開啟或再按更新時會接著做")
+        say(f"更新失敗。本機資料備份在 {snap}，下次開啟面板或按「重試」時會繼續")
         raise
     prune_backups()
     say(f"更新完成：{st['current']} → {tag}")

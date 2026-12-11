@@ -35,7 +35,7 @@ NODEPS = ["windows-capture==2.0.1"]
 
 
 def install():
-    print("安裝套件（第一次要下載約 200 MB，需要幾分鐘）...", flush=True)
+    print("安裝套件（首次需下載約 200 MB，需要幾分鐘）…", flush=True)
     pip = [sys.executable, "-m", "pip", "--disable-pip-version-check"]
     subprocess.call(pip + ["install", "--upgrade", "pip", "-q"])
     have = subprocess.run(pip + ["list", "--format=freeze"], capture_output=True, text=True).stdout.lower()
@@ -57,14 +57,14 @@ def install():
 def main():
     if not in_venv():
         if not VPY.exists():
-            print("第一次執行：建立 Python 虛擬環境 .venv ...", flush=True)
+            print("首次執行：建立 Python 虛擬環境 .venv…", flush=True)
             venv.EnvBuilder(with_pip=True).create(VENV)
         # 改用 .venv 的 Python 繼續（裝套件要裝進 .venv）
         return subprocess.call([str(VPY), str(Path(__file__).resolve())])
 
     if not STAMP.exists() or STAMP.read_bytes() != REQ.read_bytes():
         if install() != 0:
-            print("\n安裝失敗。請把上面的錯誤訊息截圖回報；修好後重新執行 start.bat 會接著裝。")
+            print("\n安裝失敗。請將上方錯誤訊息截圖回報；修正後重新執行 start.bat 會繼續安裝。")
             return 1
         print("安裝完成，開啟控制面板。", flush=True)
 
@@ -76,9 +76,9 @@ def main():
     # 套用作者合併掉的編號（都沒有的話馬上結束）。
     # 失敗的話停下來讓使用者看到錯誤（不然視窗馬上關掉，面板又不讓按「開始」，看不出為什麼）
     if (HERE / "update.py").exists() and subprocess.call([sys.executable, "update.py", "--resume"], cwd=HERE):
-        print("\n上次更新沒做完（錯誤在上面）。開啟面板後點左下的「更新沒做完」可以重試或略過。")
+        print("\n上次更新未完成（錯誤訊息在上方）。開啟面板後，按左下角「更新未完成」重試或略過。")
         try:
-            input("按 Enter 開啟控制面板...")
+            input("按 Enter 開啟控制面板…")
         except EOFError:
             pass
 

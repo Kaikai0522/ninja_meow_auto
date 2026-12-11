@@ -170,7 +170,7 @@ def version():
     if ver:
         return f"{ver} 下載版"
     newest = max((p.stat().st_mtime for p in ROOT.glob("*.py")), default=0)
-    return "下載版，程式檔最新修改 " + time.strftime("%Y-%m-%d", time.localtime(newest))
+    return "下載版，檔案最新修改 " + time.strftime("%Y-%m-%d", time.localtime(newest))
 
 
 def _adapters():

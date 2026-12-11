@@ -264,7 +264,7 @@
     <div class="logo" aria-hidden="true"><svg class="i"><use href="#i-cards"/></svg></div>
     <button class="nav on" data-page="play"><span class="pill"><svg class="i"><use href="#i-play"/></svg></span>模擬戰鬥</button>
     <button class="nav" data-page="cards"><span class="pill"><svg class="i"><use href="#i-grid"/></svg></span>卡片</button>
-    <button class="nav" id="helpBtn"><span class="pill"><svg class="i"><use href="#i-help"/></svg></span>怎麼用</button>
+    <button class="nav" id="helpBtn"><span class="pill"><svg class="i"><use href="#i-help"/></svg></span>使用說明</button>
     <div class="stat"><b id="nAns">0</b>已回答</div>
   </nav>
 
@@ -274,12 +274,12 @@
         <h1 id="title">模擬戰鬥</h1>
         <div class="who" id="who" hidden></div>
         <div class="acts">
-          <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>上一題重選</button>
+          <button class="btn" id="undo"><svg class="i"><use href="#i-undo"/></svg>重選上一題</button>
           <button class="btn" id="newrun"><svg class="i"><use href="#i-next"/></svg>換一場</button>
         </div>
       </div>
       <div class="prog" aria-hidden="true"><i id="prog" style="width:0"></i></div>
-      <div class="howto" id="howto">當作你正在打這一場：看過技能欄和 Boss，<b>點你在遊戲裡會選的那張</b>。</div>
+      <div class="howto" id="howto">依照目前的技能欄和 Boss，<b>選擇在遊戲中會選的技能</b>。</div>
       <div class="board">
         <div class="panel">
           <h2>技能欄<small id="barNote"></small></h2>
@@ -301,7 +301,7 @@
     <section class="page" id="page-cards">
       <div class="head">
         <h1>所有卡片</h1>
-        <div class="sub">自動選技能在遊戲裡截到的技能卡。同一張卡存成好幾筆時，點它合併到另一張；截壞的可以刪掉。</div>
+        <div class="sub">自動選技能在遊戲中截取的技能卡。同一張卡存成多筆時，可點選後合併到另一張；截圖有問題時可刪除。</div>
       </div>
       <div class="tools">
         <label class="field"><svg class="i" style="color:var(--hint)"><use href="#i-search"/></svg>
@@ -312,46 +312,46 @@
     </section>
   </main>
 
-  <aside aria-label="程式學得怎樣">
+  <aside aria-label="學習個人選法">
     <div>
-      <h2><svg class="i" style="width:20px;height:20px;vertical-align:-4px;color:var(--tertiary)"><use href="#i-brain"/></svg> 程式學你的選法</h2>
-      <p class="lead">你每次選之前，程式會先猜一次。猜中越多，自動選技能選得越像你。</p>
+      <h2><svg class="i" style="width:20px;height:20px;vertical-align:-4px;color:var(--tertiary)"><use href="#i-brain"/></svg> 學習個人選法</h2>
+      <p class="lead">每次選卡前會先預測一次。預測越準確，自動選技能越接近個人選法。</p>
     </div>
     <div class="box">
-      <h3>程式猜中幾成</h3>
+      <h3>預測準確率</h3>
       <div class="big" id="hit">—</div>
-      <div class="meter" title="直線＝亂猜的命中率"><i id="hitBar" style="width:0"></i><u id="randMark" style="left:33%"></u></div>
-      <div class="note" id="hitNote">還沒有回答。</div>
+      <div class="meter" title="直線＝隨機猜的準確率"><i id="hitBar" style="width:0"></i><u id="randMark" style="left:33%"></u></div>
+      <div class="note" id="hitNote">尚未回答。</div>
     </div>
     <div class="last" id="last" hidden></div>
     <div class="box">
       <div class="state"><span class="dot" id="applyDot"></span><span id="applyText"></span></div>
       <div class="note" id="trainNote" style="margin-top:4px"></div>
       <div class="note" id="cvNote" style="margin-top:4px"></div>
-      <button class="btn" id="train" style="margin-top:10px">現在學一次</button>
+      <button class="btn" id="train" style="margin-top:10px">立即學習</button>
     </div>
     <div class="box" id="likeBox" hidden>
-      <h3>你最想要的技能</h3>
+      <h3>最想要的技能</h3>
       <div id="likes"></div>
-      <h3 style="margin-top:10px" id="dislikeH">比較不想要</h3>
+      <h3 style="margin-top:10px" id="dislikeH">較不想要</h3>
       <div id="dislikes"></div>
     </div>
     <div class="box" id="wBox" hidden>
-      <h3>跟預設選法比，你比較…</h3>
+      <h3>和預設選法相比</h3>
       <div id="weights"></div>
     </div>
   </aside>
 </div>
 
 <div class="scrim" id="guide"><div class="guide" role="dialog" aria-modal="true" aria-labelledby="gTitle">
-  <h3 id="gTitle">模擬選卡怎麼用</h3>
-  <p class="lead2">你在這裡選的卡，會拿來教「自動選技能」照你的想法選。不用開遊戲。</p>
-  <div class="step"><span class="n">1</span><div><b>先選這場帶哪一組配裝</b><span>跟進關前一樣，先看這關的 Boss，再挑一組你在控制面板「配裝」頁填好技能的配裝。那組的技能就是這場的開場技能。</span></div></div>
-  <div class="step"><span class="n">2</span><div><b>看這場的狀況</b><span>上面是你的技能欄（開場技能＋這場學到的，最多 5 格）和這關的 Boss（紅字＝會吸收、黃字＝免疫、綠字＝弱點）。</span></div></div>
-  <div class="step"><span class="n">3</span><div><b>點你會選的那張</b><span>跟遊戲一樣，每次升級跳出 3 張卡。點你真的會選的那張，或按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>。選完技能欄會更新，下一輪的卡也跟著變。</span></div></div>
-  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>一場選完按 <kbd>Enter</kbd> 開下一場：換 Boss，再挑一組配裝（也是按數字）。不用碰滑鼠就能一直選下去。點錯了按「上一題重選」（<kbd>Z</kbd>）。</span></div></div>
-  <div class="step"><span class="n">5</span><div><b>程式會自己學</b><span>每答 10 題，程式學一次你的選法；學得比預設準就套用到「自動選技能」，執行中的也會馬上換。右邊看得到它猜中你幾成。</span></div></div>
-  <div class="tip">卡片下面的小標籤只寫事實（例如「Boss 會吸收」「選了會封鎖某張卡」），不是建議。照你自己的判斷選，拿不定就選你平常習慣的。</div>
+  <h3 id="gTitle">模擬選卡使用說明</h3>
+  <p class="lead2">此處選的卡會用來調整「自動選技能」的選法，<b>不需開啟遊戲</b>。</p>
+  <div class="step"><span class="n">1</span><div><b>選擇出戰組合</b><span>和進關前一樣，先看這關的 Boss，再選一組在控制面板「出戰組合」頁填好技能的組，該組技能就是這場的開場技能。</span></div></div>
+  <div class="step"><span class="n">2</span><div><b>查看目前狀況</b><span>上方是技能欄（開場技能＋這場學到的）和這關的 Boss（紅字＝會吸收、黃字＝免疫、綠字＝弱點）。</span></div></div>
+  <div class="step"><span class="n">3</span><div><b>選卡</b><span>和遊戲一樣，每次升級出現 3 張卡。選擇實際會選的那張，或按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>。選完技能欄會更新，下一輪的卡也會跟著改變。</span></div></div>
+  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>選完後按 <kbd>Enter</kbd> 開始下一場：換 Boss，再選一組出戰組合（可按數字鍵）。全程可只用鍵盤操作。選錯時按「重選上一題」（<kbd>Z</kbd>）。</span></div></div>
+  <div class="step"><span class="n">5</span><div><b>自動學習</b><span>每回答 10 題學習一次；比預設選法準確時套用到「自動選技能」，執行中也會立即更新。預測準確率顯示在右側。</span></div></div>
+  <div class="tip">卡片下方的標籤只列出事實（例如「Boss 會吸收」「選了會封鎖某張卡」），並非建議。請依自己的判斷選擇，不確定時選平常習慣的。</div>
   <button class="btn fill" id="gOk">開始選卡</button>
 </div></div>
 
@@ -359,8 +359,8 @@
   <img id="mImg" alt="">
   <div>
     <h3 id="mTitle"></h3>
-    <p>同一張卡存成好幾筆時（截圖被蓋住、等級不同），在另一張卡下面按「合併到這張」：出現次數會併過去，這張的圖會刪掉。
-       整張是錯的（不是技能卡、看不清楚）才按「刪除」。藍框＝程式也認為是同一張。</p>
+    <p>同一張卡存成多筆時（截圖被遮住、等級不同），在另一張卡下方按「合併到這張」：出現次數會合併過去，此張的圖片會刪除。
+       整張有問題（不是技能卡、看不清楚）時才按「刪除這張卡」。藍框表示判斷為同一張。</p>
     <div class="sims" id="mSims"></div>
     <div class="row2"><button class="btn danger" id="mDel"><svg class="i"><use href="#i-trash"/></svg>刪除這張卡</button>
       <button class="btn" id="mClose" style="margin-left:auto">關閉</button></div>
@@ -389,7 +389,7 @@ addEventListener("pagehide", () => navigator.sendBeacon(`/api/bye?tab=${TAB}`));
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || "出錯了");
+  if (!r.ok) throw new Error(j.error || "發生錯誤");
   return j;
 }
 
@@ -423,9 +423,9 @@ function render(v) {
   const s = v.sim, r = s.run;
   const lo = r.loadout ? `・第 ${r.loadout.slot} 組${r.loadout.name ? "「" + r.loadout.name + "」" : ""}` : "";
   const rl = r.real ? `實戰・第 ${r.real.stage ?? "?"} 關${r.real.outcome ? "（" + r.real.outcome + "）" : ""}${lo}` : "";
-  $("title").textContent = r.choosing ? `第 ${r.no} 場・先選配裝`
-    : r.real ? (r.done ? `${rl}・答完了` : `${rl}・第 ${r.pick}／${r.total} 題`)
-    : r.done ? `第 ${r.no} 場・選完了${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
+  $("title").textContent = r.choosing ? `第 ${r.no} 場・先選出戰組合`
+    : r.real ? (r.done ? `${rl}・已答完` : `${rl}・第 ${r.pick}／${r.total} 題`)
+    : r.done ? `第 ${r.no} 場・已完成${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
   const ch = r.char;
   $("who").hidden = r.choosing || !ch;
   $("who").innerHTML = ch ? `<img src="/char/${ch.id}.png" alt="" onerror="this.style.visibility='hidden'">角色 ${esc(charName(ch))}<small>${ch.name && ch.ult ? "大招 " + esc(ch.ult) : ""}</small>` : "";
@@ -436,17 +436,17 @@ function render(v) {
 
   // 技能欄
   $("slots").style.setProperty("--cap", s.cap);
-  $("barNote").textContent = `${s.bar.length}／${s.cap} 格・滿了就不再出新技能`;
+  $("barNote").textContent = `${s.bar.length}／${s.cap} 格`;
   const fams = s.bar.map(b => b.name);
   $("slots").innerHTML = s.bar.map(b => {
     const n = b.ups.reduce((a, u) => a + u.times, 0);
     const list = b.ups.map(u => u.name + (u.times > 1 ? `×${u.times}` : "")).join("、");
-    return `<div class="slot ${prevFams.length && !prevFams.includes(b.name) ? "fresh" : ""}" title="${esc(b.name)}${list ? "：" + esc(list) : "：還沒有升級"}">
+    return `<div class="slot ${prevFams.length && !prevFams.includes(b.name) ? "fresh" : ""}" title="${esc(b.name)}${list ? "：" + esc(list) : "：尚未升級"}">
       ${b.start ? `<span class="badge">${b.own === true ? (b.sub ? "角色副" : "角色") : b.own === false ? "飾品" : "開場"}</span>` : ""}
       <img src="${skillImg(b.icon)}" alt="" onerror="this.style.visibility='hidden'">
       <div class="nm">${esc(b.name)}</div>
       <div class="sm">${esc(b.el ? b.el + "遁" : "")}${b.lv ? `・忍術 Lv${b.lv}` : ""}</div>
-      <div class="ups">${n ? `升級 ${n} 次` : "還沒升級"}</div></div>`;
+      <div class="ups">${n ? `升級 ${n} 次` : "尚未升級"}</div></div>`;
   }).join("") + Array.from({ length: Math.max(0, s.cap - s.bar.length) }, () => `<div class="slot emptyslot">空格</div>`).join("");
   prevFams = fams;
 
@@ -459,61 +459,61 @@ function render(v) {
         ${b.weak.map(x => `<span class="chip good">弱點 ${esc(x)}</span>`).join("")}
         ${b.resist.map(x => `<span class="chip warn">耐性 ${esc(x)}</span>`).join("")}
         ${b.other.map(x => `<span class="chip">${esc(x)}</span>`).join("")}
-        ${b.absorb.length + b.immune.length + b.weak.length + b.resist.length + b.other.length ? "" : `<span class="chip">沒有特別的</span>`}
+        ${b.absorb.length + b.immune.length + b.weak.length + b.resist.length + b.other.length ? "" : `<span class="chip">無特殊特性</span>`}
       </div></div></div>`).join("")
-    : `<div class="none">${r.real ? "實戰當時沒讀到這關的 Boss。" : "還沒讀過任何 Boss 的特性：先在實戰看一次關卡「?」，這裡就會出 Boss。"}</div>`;
+    : `<div class="none">${r.real ? "實戰時未讀取到這關的 Boss。" : "尚未讀取任何 Boss 特性：在實戰中打開一次怪物資訊後，此處會顯示 Boss。"}</div>`;
 
   // 這場選過的卡
   $("trail").innerHTML = s.picks.length ? s.picks.map((p, i) =>
     `<span class="chip ${p.root ? "info" : p.ult ? "good" : ""}" title="第 ${i + 1} 次">${i + 1}. ${esc(p.name)}${p.ult ? "（大招）" : ""}</span>`).join("")
-    : `<span class="none">${r.choosing ? "還沒開始。" : "還沒選。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? (x.sub ? "（角色副技能）" : "（角色）") : x.own === false ? "（飾品）" : "")).join("、")}</span>`;
+    : `<span class="none">${r.choosing ? "尚未開始。" : "尚未選卡。開場技能：" + s.start.map(x => esc(x.name) + (x.own === true ? (x.sub ? "（角色副技能）" : "（角色）") : x.own === false ? "（飾品）" : "")).join("、")}</span>`;
 
   // 開場前：選配裝
   if (r.choosing) {
     $("howto").hidden = false;
-    $("howto").innerHTML = `新的一場：先看上面這關的 Boss，再<b>選這場要帶哪一組配裝</b>。`;
-    $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場帶哪一組配裝？</h2>
-      <p>這些是你在控制面板「配裝」頁填好技能的組，選的那組技能就是這場的開場技能。標「角色」的是角色自帶（「角色副」是比較弱的副技能），其他是飾品給的。紅字＝打這關 Boss 沒用（會被吸收或打不到），黃字＝Boss 免疫。</p>
+    $("howto").innerHTML = `新的一場：先看這關的 Boss，再<b>選擇要帶的出戰組合</b>。`;
+    $("opts").innerHTML = s.loadouts.length ? `<div class="choose"><h2>這場要帶哪一組出戰組合？</h2>
+      <p>以下是在控制面板「出戰組合」頁填好技能的組，選擇的那組就是這場的開場技能。標「角色」的是角色自帶（「角色副」是較弱的副技能），其他是飾品技能。紅字＝對這關 Boss 無效（會被吸收或無法命中），黃字＝Boss 免疫。</p>
       <div class="los">${s.loadouts.map((o, i) => `<button class="lo" data-slot="${o.slot}">
         <div class="hd"><span class="k">${i + 1}</span>第 ${o.slot} 組${o.name ? `<small>${esc(o.name)}</small>` : ""}${
           o.char ? `<img class="av" src="/char/${o.char.id}.png" alt="" title="角色 ${esc(charName(o.char))}" onerror="this.style.visibility='hidden'" style="margin-left:auto">` : ""}</div>
         <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
           k.own === true ? `<span class="chip info">${k.sub ? "角色副" : "角色"}</span>` : ""}${
-          k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "打不到Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
-        ${o.own ? "" : `<div class="nt">還沒在控制面板標出角色自帶的技能</div>`}
+          k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "無法命中Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
+        ${o.own ? "" : `<div class="nt">尚未在控制面板標示角色自帶技能</div>`}
       </button>`).join("")}</div></div>`
-      : `<div class="choose"><h2>還沒有設定好的配裝</h2>
-      <p>到控制面板的「配裝」頁替配裝填上開場技能（角色自帶和飾品給的），這裡就能選。<br>填好後回這頁按 F5 重新整理。</p>
-      <button class="btn" id="randRun">先用隨機的開場技能</button></div>`;
+      : `<div class="choose"><h2>尚未設定出戰組合</h2>
+      <p>請到控制面板「出戰組合」頁填入開場技能（角色自帶和飾品技能），填好後按 F5 重新整理。</p>
+      <button class="btn" id="randRun">使用隨機開場技能</button></div>`;
     $("opts").querySelector(".choose").insertAdjacentHTML("beforeend", realBox(s.real_left));
     $("opts").querySelectorAll(".lo").forEach(el => el.onclick = () => startRun(+el.dataset.slot));
     if ($("randRun")) $("randRun").onclick = () => startRun(null);
   } else if (r.done) {
     $("howto").hidden = true;
     const L = s.real_left, moreReal = r.real && L && L.runs;
-    $("opts").innerHTML = moreReal ? `<div class="done"><h2>這場實戰的題目答完了</h2>
-      <p>還有 ${L.runs} 場、${L.qs} 題實戰沒答。</p>
+    $("opts").innerHTML = moreReal ? `<div class="done"><h2>這場實戰題目已答完</h2>
+      <p>還有 ${L.runs} 場、${L.qs} 題實戰未答。</p>
       <button class="btn fill" id="realGo"><svg class="i"><use href="#i-next"/></svg>下一場實戰 <kbd>Enter</kbd></button>
-      <button class="btn" id="nextRun">改回模擬 <kbd>N</kbd></button></div>`
-      : r.real ? `<div class="done"><h2>實戰的題目都答完了</h2>
-      <p>打幾場再來，先回去模擬一場。</p>
+      <button class="btn" id="nextRun">回到模擬 <kbd>N</kbd></button></div>`
+      : r.real ? `<div class="done"><h2>實戰題目皆已答完</h2>
+      <p>請先回到模擬；進入更多實戰關卡後會有新題目。</p>
       <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場模擬 <kbd>Enter</kbd></button></div>`
-      : `<div class="done"><h2>這場選完了</h2>
-      <p>最後的技能欄：${s.bar.map(b => esc(b.name)).join("、")}。<br>下一場會換 Boss，再選一組配裝。</p>
+      : `<div class="done"><h2>這場已完成</h2>
+      <p>最後的技能欄：${s.bar.map(b => esc(b.name)).join("、")}。<br>下一場會換 Boss，再選一組出戰組合。</p>
       <button class="btn fill" id="nextRun"><svg class="i"><use href="#i-next"/></svg>開始下一場 <kbd>Enter</kbd></button>${realBox(L)}</div>`;
     $("nextRun").onclick = newRun;
   } else {
     $("howto").hidden = false;
-    $("howto").innerHTML = r.real ? `實戰真的出過的卡，局面也是當時的。<b>點你會選的那張</b>，答完會告訴你實戰時選了哪張。` : HOWTO;
-    $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已經沒有卡可以出，按 <kbd>Enter</kbd> 換一場。</div>`;
+    $("howto").innerHTML = r.real ? `以下是實戰出現過的卡，局面和當時相同。<b>選擇會選的技能</b>，回答後顯示實戰時選了哪張。` : HOWTO;
+    $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已無可出現的卡，按 <kbd>Enter</kbd> 換一場。</div>`;
     $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => pick(+el.dataset.i));
   }
   if ($("realGo")) $("realGo").onclick = realRun;
   // 最下面的鍵盤說明：只列這個畫面按得到的鍵
-  const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選配裝`, `<kbd>N</kbd> 換一場`]
+  const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選出戰組合`, `<kbd>N</kbd> 換一場`]
     : r.done ? [`<kbd>Enter</kbd> ${r.real && s.real_left && s.real_left.runs ? "下一場實戰" : "下一場"}`]
     : s.offer.length ? [`${KEYS(s.offer.length)} 選卡`] : [`<kbd>Enter</kbd> 換一場`];
-  if (s.can_undo) ks.push(`<kbd>Z</kbd> 上一題重選`);
+  if (s.can_undo) ks.push(`<kbd>Z</kbd> 重選上一題`);
   if ($("realGo") && !(r.done && r.real)) ks.push(`<kbd>R</kbd> 實戰題目`);
   $("kbd").innerHTML = ks.join(`<span class="sep"></span>`);
   renderLearn(v.learn, s.last);
@@ -523,7 +523,7 @@ function render(v) {
 /* 實戰題目：還有沒答的實戰場次時，選配裝／選完的畫面多一塊 */
 function realBox(L) {
   if (!L || !L.runs) return "";
-  return `<div class="realbox"><b>用實戰出過的卡出題</b><span>還有 ${L.runs} 場、${L.qs} 題沒答${L.lost ? `（輸的 ${L.lost} 場）` : ""}</span>
+  return `<div class="realbox"><b>用實戰出現過的卡出題</b><span>還有 ${L.runs} 場、${L.qs} 題未答${L.lost ? `（其中任務失敗 ${L.lost} 場）` : ""}</span>
     <button class="btn" id="realGo">開始（R）</button></div>`;
 }
 async function realRun() {
@@ -565,9 +565,9 @@ async function pick(i) {
     render(v);
     const l = v.sim.last;
     if (v.learn.training) setTimeout(refresh, 2000);
-    const rt = l && l.real ? (l.real_same ? "・實戰也選這張" : `・實戰選了「${l.real}」`) : "";
-    if (l && l.pred) toast((l.hit ? `選了「${name}」・程式也猜這張` : `選了「${name}」・程式猜的是「${l.pred}」`) + rt);
-    else toast(`選了「${name}」${rt}`);
+    const rt = l && l.real ? (l.real_same ? "・實戰也選這張" : `・實戰時選了「${l.real}」`) : "";
+    if (l && l.pred) toast((l.hit ? `已選「${name}」・預測相同` : `已選「${name}」・預測為「${l.pred}」`) + rt);
+    else toast(`已選「${name}」${rt}`);
   } catch (e) { toast(e.message); }
   busy = false;
 }
@@ -582,7 +582,7 @@ async function newRun() {
   busy = true;
   prevFams = [];
   const was = V && V.sim.run.choosing;
-  try { render(await api("/api/newrun", {})); toast(was ? "換了一關 Boss，再選這場帶哪一組配裝" : "新的一場：先選這場帶哪一組配裝"); } catch (e) { toast(e.message); }
+  try { render(await api("/api/newrun", {})); toast(was ? "已換 Boss，請選擇這場要帶的出戰組合" : "新的一場：請先選擇出戰組合"); } catch (e) { toast(e.message); }
   busy = false;
 }
 async function startRun(slot) {
@@ -600,39 +600,39 @@ function renderLearn(L, last) {
   $("hit").innerHTML = L.hit_recent == null ? "—" : `${pct(L.hit_recent)}<small>最近 ${L.recent_n} 題</small>`;
   $("hitBar").style.width = pct(L.hit_recent || 0);
   $("randMark").style.left = pct(L.random || 1 / 3);
-  $("hitNote").textContent = L.hit_recent == null ? "選幾題後這裡就會有數字。程式猜的時候看不到你的答案，所以這個數字是真的。"
-    : `亂猜約 ${pct(L.random)}（直線）。越往右，程式越懂你的選法。`;
+  $("hitNote").textContent = L.hit_recent == null ? "回答幾題後顯示準確率。預測在回答前進行，數字為實際結果。"
+    : `隨機猜約 ${pct(L.random)}（直線）。越往右預測越準。`;
   const lb = $("last");
   if (last && last.pred) {
     lb.hidden = false;
     lb.className = "last " + (last.hit ? "hit" : "miss");
-    lb.innerHTML = (last.hit ? `上一題：你選「${esc(last.chosen)}」，程式也猜這張 ✓` : `上一題：你選「${esc(last.chosen)}」，程式猜「${esc(last.pred)}」`)
+    lb.innerHTML = (last.hit ? `上一題：選擇「${esc(last.chosen)}」，預測相同 ✓` : `上一題：選擇「${esc(last.chosen)}」，預測為「${esc(last.pred)}」`)
       + (last.real ? (last.real_same ? "；實戰也選這張" : `；實戰時選了「${esc(last.real)}」`) : "");
   } else lb.hidden = true;
 
   $("applyDot").className = "dot " + (L.training ? "busy" : L.applied ? "on" : "");
   $("applyText").textContent = L.training ? "學習中…" : L.applied ? "已套用到自動選技能"
-    : L.report ? (L.report.cv ? "先不套用：學到的還沒比預設準（自動選技能用預設選法）"
-    : "先不套用：答滿 2 場才能考，考出比預設準才套用（自動選技能用預設選法）") : "還沒學過（自動選技能用預設選法）";
-  $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）・再答 ${L.next} 題會自動學一次` : `每答 ${L.every} 題會自動學一次`;
+    : L.report ? (L.report.cv ? "尚未套用：學習結果尚未比預設選法準確（自動選技能使用預設選法）"
+    : "尚未套用：答滿 2 場才能測試，比預設選法準確時套用（自動選技能使用預設選法）") : "尚未學習（自動選技能使用預設選法）";
+  $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）・再回答 ${L.next} 題自動學習` : `每回答 ${L.every} 題自動學習一次`;
   const rp = L.report;
   $("cvNote").textContent = L.error ? `上次學習失敗：${L.error}` : rp && rp.cv
-    ? `上次學習（${rp.time}）用沒學過的場次考：學到的選法猜中 ${pct(rp.cv.learned)}，預設選法 ${pct(rp.cv.default)}`
-    : rp ? `上次學習：${rp.time}（答滿 2 場才能考）` : "";
+    ? `上次學習（${rp.time}）用未學習過的場次測試：個人選法準確率 ${pct(rp.cv.learned)}，預設選法 ${pct(rp.cv.default)}`
+    : rp ? `上次學習：${rp.time}（答滿 2 場才能測試）` : "";
   $("train").disabled = !L.n || L.training;
 
   const famRow = (f, max, neg) => `<div class="fam ${neg ? "neg" : ""}"><img src="${skillImg(f.icon)}" alt="" onerror="this.style.visibility='hidden'">
     <span style="width:72px">${esc(f.name)}</span><span class="bar"><i style="width:${Math.min(100, Math.abs(f.v) / max * 100)}%"></i></span></div>`;
   const max = Math.max(0.01, ...L.like.map(f => f.v), ...L.dislike.map(f => -f.v));
   $("likeBox").hidden = !L.like.length && !L.dislike.length;
-  $("likes").innerHTML = L.like.map(f => famRow(f, max)).join("") || `<div class="note">還看不出來</div>`;
+  $("likes").innerHTML = L.like.map(f => famRow(f, max)).join("") || `<div class="note">資料不足</div>`;
   $("dislikeH").hidden = !L.dislike.length;
   $("dislikes").innerHTML = L.dislike.map(f => famRow(f, max, true)).join("");
   $("wBox").hidden = !L.weights.length;
-  $("weights").innerHTML = L.weights.map(w => `<div class="wl">${w.d > 0 ? "更在意" : "比較不在意"} <b>${esc(w.name)}</b></div>`).join("");
+  $("weights").innerHTML = L.weights.map(w => `<div class="wl">${w.d > 0 ? "更在意" : "較不在意"} <b>${esc(w.name)}</b></div>`).join("");
 }
 $("train").onclick = async () => {
-  try { render(await api("/api/train", {})); toast("開始學習，幾秒後就有結果"); setTimeout(refresh, 2500); } catch (e) { toast(e.message); }
+  try { render(await api("/api/train", {})); toast("開始學習，數秒後顯示結果"); setTimeout(refresh, 2500); } catch (e) { toast(e.message); }
 };
 async function refresh() {
   const v = await api("/api/sim");
@@ -671,11 +671,11 @@ async function manage(id) {
   const r = await api(`/api/similar?id=${id}`);
   $("mSims").innerHTML = (r.similar || []).map(o => `
     <div class="sim ${o.same ? "same" : ""}"><img src="/card/${o.id}.png" alt="">
-      <div>${esc(o.title)} ${esc(o.level)}</div><div class="p">${o.id}・像 ${Math.round(o.sim * 100)}%・${o.seen} 次</div>
-      <button class="btn" data-into="${o.id}">合併到這張</button></div>`).join("") || `<p>同系列沒有別的卡</p>`;
+      <div>${esc(o.title)} ${esc(o.level)}</div><div class="p">${o.id}・相似度 ${Math.round(o.sim * 100)}%・${o.seen} 次</div>
+      <button class="btn" data-into="${o.id}">合併到這張</button></div>`).join("") || `<p>同系列沒有其他卡</p>`;
   $("mSims").querySelectorAll("[data-into]").forEach(b => b.onclick = () =>
-    cardOp("/api/merge", { id, into: b.dataset.into }, `已把 ${id} 合併到 ${b.dataset.into}`));
-  $("mDel").onclick = () => confirm(`確定刪除 ${id}「${c.title}」？圖片會刪掉，無法復原。`) &&
+    cardOp("/api/merge", { id, into: b.dataset.into }, `已將 ${id} 合併到 ${b.dataset.into}`));
+  $("mDel").onclick = () => confirm(`確定刪除 ${id}「${c.title}」？圖片會一併刪除，無法復原。`) &&
     cardOp("/api/delete", { id }, `已刪除 ${id}`);
 }
 async function cardOp(path, body, msg) {

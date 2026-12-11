@@ -341,7 +341,7 @@ class Controller:
         if self.busy():
             return None
         if self._back(dev, raw, s, where):
-            return f"{where}：現在打陰陽之鏡 → 返回，去「試煉」"
+            return f"{where}：目前模式為陰陽之鏡 → 返回，前往「試煉」"
         return None
 
     def busy(self):
@@ -382,7 +382,7 @@ class Controller:
             self.sel_seen = None
             e = self.plan.next(op)
             if e is None:
-                self.finished = "勾的屬性都打完或沒開放：" + self.plan.summary()
+                self.finished = "選擇的屬性皆已完成或未開放：" + self.plan.summary()
                 return True, None
             self.plan.current = e
             self._tap(dev, raw, ELEMENT_POS[e])
@@ -395,10 +395,10 @@ class Controller:
         if plan.current is None and el in plan.order and el not in plan.done:
             plan.current = el  # 開始時已經在這個屬性頁（或程式從戰鬥中開始、輸了回到這裡）
             if plan.losses >= limit:
-                plan.finish(el, f"同一層連輸 {plan.losses} 次")
+                plan.finish(el, f"同一層連續失敗 {plan.losses} 次，換下個屬性")
         if el != plan.current:
             if self._back(dev, raw, s, f"{el}鏡"):
-                return f"{el}鏡不是要打的（{'結束了' if el in plan.done else '沒勾'}）→ 返回屬性選擇"
+                return f"{el}鏡不是要進入的（{'結束了' if el in plan.done else '未選擇'}）→ 返回屬性選擇"
             return None
         if time.time() - self.enter_t < self.ENTER_WAIT:
             return None
@@ -414,7 +414,7 @@ class Controller:
                 self.no_btn_t = now
             if now - self.no_btn_t >= self.NO_BTN:
                 self.no_btn_t = 0.0
-                plan.finish(el, "沒有入場按鈕（打到最後一層了？）")
+                plan.finish(el, "沒有入場按鈕（可能已到最後一層）")
                 self._back(dev, raw, s, f"{el}鏡")
             return None
         self.no_btn_t = 0.0
@@ -423,9 +423,9 @@ class Controller:
         unknown = [u for u in unknown if u in usable]
         if unknown and el not in self.warned:
             self.warned.add(el)
-            print(f"[鏡  ] {el}鏡能用、但配裝頁沒標角色技能的組：{unknown}（不會選；要用就去「配裝」頁按「選技能」標角色自帶的技能）")
+            print(f"[鏡  ] {el}鏡可用、但「出戰組合」頁尚未標示角色技能的組：{unknown}（不會選；要使用請到「出戰組合」頁按「選技能」標示角色自帶技能）")
         if not ranked:
-            plan.finish(el, "沒有能用的隊伍" + (f"（第 {unknown} 組能用但配裝頁沒標角色技能）" if unknown else ""))
+            plan.finish(el, "沒有能用的隊伍" + (f"（第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能）" if unknown else ""))
             self._back(dev, raw, s, f"{el}鏡")
             return None
         slot, how = ranked[0]
@@ -444,7 +444,7 @@ class Controller:
         self._tap(dev, raw, PAGE_BTN_TAP)
         self.enter_t = time.time()
         plan.last = el
-        return f"{el}鏡：第 {slot} 組隊伍入場" + (f"（連輸 {plan.losses} 次後重打）" if plan.losses else "")
+        return f"{el}鏡：第 {slot} 組隊伍入場" + (f"（已連續失敗 {plan.losses} 次，重新進入）" if plan.losses else "")
 
     def on_clear(self, dev, raw, s, tap, again=False):
         """任務成功畫面：tap = 原始截圖座標的確認鈕。again = 這個畫面已經按過了（沒吃到再按，不重算）"""
@@ -470,9 +470,9 @@ class Controller:
         limit = self.cfg.get("mirror_retry", 3)
         over = self.plan.lost(limit)  # 不知道是哪個屬性（程式從戰鬥中開始）也記：回到屬性頁認出屬性時再判斷
         n = self.plan.losses
-        msg = f"{shown}鏡任務失敗（連輸 {n} 次）"
+        msg = f"{shown}鏡任務失敗（連續失敗 {n} 次）"
         if el and over:
-            self.plan.finish(el, f"同一層連輸 {n} 次")
+            self.plan.finish(el, f"同一層連續失敗 {n} 次，換下個屬性")
             msg += " → 換下一個屬性"
         elif over:
             msg += " → 回到屬性頁再換下一個屬性"

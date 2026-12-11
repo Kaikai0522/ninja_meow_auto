@@ -203,7 +203,7 @@ class Navigator:
         k = raw.shape[1] / BASE_W
         if self.task_score(s) >= TASK_TH:
             dev.tap(910 * k, 2060 * k)
-            return "點「任務」進任務大廳"
+            return "點「任務」進入「任務」頁面"
         dev.tap(NAV_LOBBY[0] * k, (s.shape[0] + NAV_LOBBY[1]) * k)
         return "點下方「大廳」分頁"
 

@@ -398,7 +398,7 @@ class Chooser:
         self._scanned = True  # 接著 pick_slot 時不清掉這次讀選單的紀錄
         for i in range(tries):
             names = self._scan_once(confirm=1 if i == 0 else 2)  # 重讀時頭尾都連續確認兩下
-            if names or self.why == "配裝選單沒有打開":
+            if names or self.why == "出戰組合選單沒有打開":
                 return names
             self._log({"retry": i + 1, "why": self.why})
             self.pos = None
@@ -411,7 +411,7 @@ class Chooser:
         不是就表示中間有一步沒對上（例如以為到頂其實沒有），不採用"""
         self.why = ""
         if not self.is_open(self._shot()) and self._open() is None:
-            self.why = "配裝選單沒有打開"
+            self.why = "出戰組合選單沒有打開"
             return None
         rows = self._goto(True, confirm)
         if rows is None:
@@ -568,7 +568,7 @@ class Chooser:
 
 
 def allowed(cfg=None):
-    """使用者允許自動換過去的組（面板「配裝」頁每組的「可換過去／不換過去」）：config.json 的 loadout_auto；沒設定 = 全部"""
+    """使用者允許自動換過去的組（面板「出戰組合」頁每組的「可換成這組」）：config.json 的 loadout_auto；沒設定 = 全部"""
     v = (cfg or {}).get("loadout_auto")
     if v is None:
         return set(range(1, SLOTS + 1))
@@ -611,11 +611,11 @@ def decide(exclude, bosses, names, categories, cfg=None):
         table.append((slot, n, sc, fam, why, bool(absorbed(fam, bosses))))
     notes = []
     if unknown:
-        notes.append(f"{'、'.join(unknown)} 不知道帶了哪些技能、不會被選到：請到面板「配裝」頁填上它的技能")
+        notes.append(f"{'、'.join(unknown)} 尚未填寫技能、不會被選到：請到面板「出戰組合」頁填上它的技能")
     ok = [r for r in table if not r[5] and r[0] not in exclude]
     if not ok_slots:
-        notes.append("面板「配裝」頁每組都是「不換過去」")
+        notes.append("面板「出戰組合」頁每組的「可換成這組」都已關閉")
     elif not ok:
-        notes.append(("每一套" if len(ok_slots) == SLOTS else "設成「可換過去」的") + "知道技能的配裝都有技能被這關的 Boss 吸收")
+        notes.append(("每一套" if len(ok_slots) == SLOTS else "開啟「可換成這組」的") + "已知技能的出戰組合都有技能會被這關的 Boss 吸收")
         return None, table, notes
     return min(ok, key=rank_key(cfg))[0], table, notes

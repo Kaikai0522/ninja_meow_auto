@@ -266,24 +266,24 @@ class Handler(BaseHTTPRequestHandler):
             s = APP.session
             if u.path == "/api/pick":
                 if s.pick(int(b.get("i", -1)), APP.brain) is None:
-                    return self._send(400, {"error": "這場已經選完了"})
+                    return self._send(400, {"error": "這場已選完"})
                 APP.maybe_train()
             elif u.path == "/api/undo":
                 if not s.undo():
-                    return self._send(400, {"error": "這場還沒選過，沒有上一題"})
+                    return self._send(400, {"error": "這場尚未選卡，沒有上一題"})
             elif u.path == "/api/newrun":  # 沒帶 slot = 換一場（先抽 Boss、等你選配裝）；帶 slot = 用那組開場；real = 實戰題目
                 if b.get("real"):
                     if not s.new_real():
-                        return self._send(400, {"error": "實戰出過的卡都答完了，打幾場再來"})
+                        return self._send(400, {"error": "實戰出現過的卡皆已答完，進入更多實戰關卡後會有新題目"})
                 elif "slot" not in b:
                     s.wait()
                 elif b["slot"] is None and s.loadout_options():
-                    return self._send(400, {"error": "請選一組配裝"})
+                    return self._send(400, {"error": "請選擇一組出戰組合"})
                 elif not s.new_run(None if b["slot"] is None else int(b["slot"])):
-                    return self._send(400, {"error": "這組配裝還沒填技能，請到控制面板「配裝」頁填"})
+                    return self._send(400, {"error": "這組出戰組合尚未填技能，請到控制面板「出戰組合」頁填寫"})
             elif u.path == "/api/train":
                 if not APP.maybe_train(force=True) and not APP.training:
-                    return self._send(400, {"error": "還沒有回答，先選幾題"})
+                    return self._send(400, {"error": "尚未回答，請先回答幾題"})
             else:
                 return self._send(404, b"", "text/plain")
             return self._send(200, APP.view())
@@ -298,12 +298,12 @@ def main():
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
         url = f"http://127.0.0.1:{port}/"
-        print(f"模擬選卡好像已經開著了（{url}），直接幫你開瀏覽器。")
+        print(f"模擬選卡已在執行（{url}），直接開啟瀏覽器。")
         webbrowser.open(url)
         return
     APP = App()
     url = f"http://127.0.0.1:{port}/"
-    print(f"模擬選卡已開啟：{url}  （關掉網頁就結束）")
+    print(f"模擬選卡已開啟：{url}  （關閉網頁即結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     with APP.lock:

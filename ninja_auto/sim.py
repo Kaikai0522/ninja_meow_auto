@@ -641,11 +641,11 @@ class Session:
     def ult_view(self, nid):
         """角色大招卡：不在技能樹裡，沒有開放/封鎖；有實際截圖就用截圖"""
         fam = nid[len(ULT):]
-        tags = [("info", "角色大招・選了就解鎖，這場不會再出")]
+        tags = [("info", "角色大招・選擇後解鎖，這場不會再出現")]
         if fam == "角色大招":
-            tags.append(("info", "不知道這組配裝是哪個角色（實戰還沒用它出過大招卡）"))
+            tags.append(("info", "無法判斷這組出戰組合的角色（實戰中尚未出現該角色的大招卡）"))
         return {"node": nid, "name": fam, "family": "角色大招", "icon": icon_of(fam), "el": "",
-                "desc": "角色的大招（設定裡「自動放角色大招」放的那個）", "root": False, "ult": True,
+                "desc": "角色大招（設定頁「自動施放角色大招」施放的大招）", "root": False, "ult": True,
                 "img": self.ult_imgs.get(fam), "times": 0,
                 "tags": [{"k": k, "t": x} for k, x in tags], "unlock": [], "block": []}
 
@@ -662,12 +662,12 @@ class Session:
         if n.root:
             tags.append(("info", f"新技能・技能欄第 {len(s.families) + 1}／{self.cap()} 格"))
         elif self._own(n.category):
-            tags.append(("info", "角色自帶的技能"))
+            tags.append(("info", "角色自帶技能"))
         else:
             if brainmod.is_big(n):
                 tags.append(("good", "進化／合成"))
             if s.level(nid):
-                tags.append(("info", f"這場已經選過 {s.level(nid)} 次"))
+                tags.append(("info", f"這場已選過 {s.level(nid)} 次"))
             if n.cross:
                 tags.append(("info", "跨系列：需要 " + "、".join(n.cross)))
         tags += boss_tags(n, stage)
@@ -701,13 +701,13 @@ def describe_traits(tr):
     resist = [f"{_el(k)} −{v}%" for k, v in (tr.get("resist") or {}).items()]
     other = []
     if tr.get("flying"):
-        other.append("會飛（土遁打不到）")
+        other.append("飛行（土遁無法命中）")
     if tr.get("projectile_block"):
         other.append("投射體遮斷")
     if tr.get("all_status"):
-        other.append("異常狀態全免疫")
+        other.append("免疫所有狀態異常")
     elif tr.get("immune_status"):
-        other.append("不吃 " + "、".join(tr["immune_status"]))
+        other.append("不受" + "、".join(tr["immune_status"]) + "影響")
     return {"absorb": absorb, "immune": immune, "weak": weak, "resist": resist, "other": other}
 
 
@@ -727,11 +727,11 @@ def boss_tags(n, stage):
         name = (mons.get(m["id"]) or {}).get("name") or "Boss"
         b = brainmod.boss_block(tr, el, cat)
         if b >= brainmod.ABSORB:
-            out.append(("bad", f"{name}會吸收（打了幫它回血）"))
+            out.append(("bad", f"{name}會吸收（攻擊會使其回復生命值）"))
         elif b >= 1:
-            out.append(("bad", f"{name}會飛，土遁打不到"))
+            out.append(("bad", f"{name}會飛行，土遁無法命中"))
         elif b > 0:
-            out.append(("warn", f"{name}免疫{_el(el)}（飾品有75%機率無視）"))
+            out.append(("warn", f"{name}免疫{_el(el)}（飾品技能有 75% 機率無視）"))
         keys = [el, cat, "全部"] + (["投射體"] if cat in brainmod.PROJECTILE else [])
         v = sum((tr.get("weak") or {}).get(k, 0) for k in keys) - sum((tr.get("resist") or {}).get(k, 0) for k in keys)
         if v > 0:
@@ -739,10 +739,10 @@ def boss_tags(n, stage):
         elif v < 0:
             out.append(("warn", f"{name}耐性 −{-v}%"))
         if sts and (tr.get("all_status") or sts & set(tr.get("immune_status", []))):
-            out.append(("warn", f"{name}不吃{'、'.join(sorted(sts))}"))
+            out.append(("warn", f"{name}不受{'、'.join(sorted(sts))}影響"))
         if (not n.root and cat in brainmod.PROJECTILE and ("穿透" in n.desc or "貫穿" in n.desc)
                 and tr.get("projectile_block")):
-            out.append(("warn", f"{name}會遮斷投射體，穿透沒用"))
+            out.append(("warn", f"{name}會遮斷投射體，穿透無效"))
     return out
 
 

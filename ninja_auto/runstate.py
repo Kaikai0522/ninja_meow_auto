@@ -96,7 +96,7 @@ class RunState:
         self.known_start = self._char_start(self.char)
         self.loadout_start = self._loadout_start()
         who = f"，角色 {self.char}" + (f"（以前開場：{'+'.join(self.known_start)}）" if self.known_start else "")             if self.char else ""
-        print(f"[run ] 新的一場{who}{'（程式啟動時已在戰鬥中，開場技能可能不準）' if self.partial else ''}")
+        print(f"[run ] 新的一場{who}{'（開始時已在戰鬥中，開場技能可能不準確）' if self.partial else ''}")
 
     @staticmethod
     def _chars():
@@ -355,7 +355,7 @@ class RunState:
             fams = self.bar_families()
             n = len(fams) - sum(1 for p in self.picks if p.get("root"))
             bar = fams[:n] if n > 0 else None
-        for cand, src in ((self.loadout_start, "配裝填的"), (self.known_start, "角色以前的")):
+        for cand, src in ((self.loadout_start, "出戰組合設定"), (self.known_start, "角色以前的")):
             if cand and (not bar or set(bar) <= set(cand)) and set(proved) <= set(cand):
                 return list(cand), src
         st = list(bar or self.start or [])

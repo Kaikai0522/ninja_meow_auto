@@ -343,7 +343,7 @@ def describe_traits(tr):
     if tr.get("projectile_block"):
         parts.append("投射體遮斷")
     if tr.get("flying"):
-        parts.append("飛行（土遁打不到）")
+        parts.append("飛行（土遁無法命中）")
     if tr.get("weak"):
         parts.append("弱點 " + "、".join(f"{k}{v}%" for k, v in tr["weak"].items()))
     if tr.get("resist"):
