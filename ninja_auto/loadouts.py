@@ -6,7 +6,8 @@
   2. 用這套配裝打過的場次，開場技能欄認出來的系列（logs/runs.jsonl 的 stage.loadout → start）
   3. 配裝名稱裡寫的技能名（例如「閃電雲回血」→ 閃電雲）
 第幾組 = 下拉選單由上往下的順序；讀到的名稱存 logs/loadouts.json 的 names，面板改過的存 edited（優先）。
-OCR 讀名稱可能讀錯，所以換配裝是點「第幾組」的固定位置，點完再讀大廳的配裝名稱確認。
+換配裝先照文字點（那組名稱只有一組在用、讀到的字完全一樣、跟畫面上其他列的上下距離對得上）；
+對不上就拖到頂／底點「第幾組」的固定位置（OCR 可能讀錯）。點完再讀大廳的配裝名稱確認。
 沒取名的配裝在選單裡顯示編號（5、6…），面板填了技能一樣會被選到；選單沒讀到名稱的組，面板填了技能也會被選。
 挑哪一套、排除目前這套都用「第幾組」，不用名稱：兩組可能取一樣的名稱。大廳只看得到名稱，
 同名的組技能都一樣就沒差；技能不一樣就不知道現在是哪一組，這關不換（請使用者改成不同名稱）。
@@ -335,14 +336,14 @@ class Chooser:
         y = rows[0][1] if top else rows[-1][1]
         return abs(y - (TOP_ROWS[0] if top else BOTTOM_ROWS[-1])) <= ALIGN_TOL
 
-    def _goto(self, top, confirm=1):
+    def _goto(self, top, confirm=1, rows=None):
         """選單開著：一直拖到最上面（top）或最下面。拖了清單沒動、而且第一（最後）列停在固定位置才算到了；
-        拖了 MAX_SWIPES 下還沒到、選單被關掉 → 回傳 None。到了回傳那時看到的列。
+        拖了 MAX_SWIPES 下還沒到、選單被關掉 → 回傳 None。到了回傳那時看到的列。rows = 剛讀好（已停下來）的列，省得再讀一次。
         選單打開時會捲到目前選的那組，所以起點可能在任何位置；以前最多拖 4 下、沒檢查就當作到了，
         拖一下捲得比較少的模擬器（以前的雷電 ADB，2026-12-09 已刪掉）停在中間，第 1~5 組全部對不上（2026-12-08 使用者回報）"""
         if self.pos == ("top" if top else "bottom"):
             return self._rows(self._shot())
-        rows = self._settled()
+        rows = rows if rows is not None else self._settled()
         if confirm == 1 and self._known_end(rows, top):  # 已經在頂（底）就不拖：拖了不動，看起來像在亂點
             self.pos = "top" if top else "bottom"
             return rows
@@ -492,22 +493,53 @@ class Chooser:
                 return True
         return None
 
+    @staticmethod
+    def _row_slot(t, names):
+        """讀到的一列 → 第幾組：名稱不是編號、10 組裡只有一組叫這個名稱才回傳，否則 None"""
+        if not t or is_numbered(t):
+            return None
+        s = slots_named(t, names)
+        return s[0] if len(s) == 1 else None
+
+    def _find_row(self, slot, rows, names=None):
+        """第 slot 組在畫面上那列的 y，照文字找：那列讀到的字完全等於這組的名稱、名稱只有一組在用、不是編號，
+        而且畫面上至少還有一列認得出是第幾組、跟它的上下距離對得上（防名稱快取過期：遊戲裡改過名稱或對調）。
+        找不到回傳 None（改用拖到頂／底點固定位置）"""
+        names = names if names is not None else load_names()
+        known = [(s, y) for t, y in rows if (s := self._row_slot(t, names))]
+        hit = [y for s, y in known if s == slot]
+        if len(hit) != 1:
+            return None
+        y = hit[0]
+        if not TOP_ROWS[0] - ALIGN_TOL <= y <= BOTTOM_ROWS[-1] + ALIGN_TOL:  # 只露出一半的列，點了可能點到標題或外面
+            return None
+        others = [(s, yo) for s, yo in known if s != slot]
+        if not others or any(abs((yo - y) - (s - slot) * ROW_H) > ALIGN_TOL for s, yo in others):
+            return None
+        return y
+
     def pick_slot(self, slot):
-        """點第 slot 組。用固定位置（捲到最上面 1~5 組、捲到最下面 6~10 組），不靠 OCR 讀名稱；
-        選單沒開會先打開。回傳有沒有點（拖不到頂／底就不點，回傳 False）"""
+        """點第 slot 組。先照文字點（_find_row：選單打開時那組就在畫面上，不用拖）；找不到才拖到最上面（1~5 組）
+        或最下面（6~10 組）點固定位置。選單沒開會先打開。回傳有沒有點（拖不到頂／底就不點，回傳 False）"""
         if not 1 <= slot <= SLOTS:
             return False
         if not self.is_open(self._shot()) and self._open() is None:
             return False
-        if self._goto(slot <= 5, confirm=2) is None:  # 沒確定捲到頂（底），點固定位置會點到別組
-            self.close()
-            return False
-        rows = TOP_ROWS if slot <= 5 else BOTTOM_ROWS
+        rows = self._settled()
+        y = self._find_row(slot, rows)
+        if y is not None:
+            self._log({"pick": slot, "by": "name", "y": y})
+        else:
+            if self._goto(slot <= 5, confirm=2, rows=rows) is None:  # 沒確定捲到頂（底），點固定位置會點到別組
+                self.close()
+                return False
+            y = (TOP_ROWS if slot <= 5 else BOTTOM_ROWS)[(slot - 1) % 5]
+            self._log({"pick": slot, "by": "position", "y": y})
         for _ in range(TAP_TRIES):  # 點了名稱選單會自己關掉；等了還開著 = 沒點到，同一個位置再點
             # 選單關掉後同一個位置是大廳的「關門掃蕩」，所以一定要確定還開著才補點
             if not self.is_open(self._shot()):
                 break
-            self._tap((HEADER[0], rows[(slot - 1) % 5]))
+            self._tap((HEADER[0], y))
             if self._wait(False):
                 break
         self.pos = None
