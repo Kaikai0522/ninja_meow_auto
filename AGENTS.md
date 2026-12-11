@@ -19,7 +19,7 @@
 | Google Play 視窗的截圖和點擊 | [docs/dev/device.md](docs/dev/device.md) |
 | OCR 引擎、讀字速度、字形修正 | [docs/dev/ocr.md](docs/dev/ocr.md) |
 
-文件裡標 **定案** 的是擁有者明確要求、或試過別的做法失敗後定下的，改之前先問。跟協作者對話時要改定案，先告訴他這是定案，並在 PR 說明裡寫出改了哪條、為什麼，由擁有者決定。
+文件裡標 **定案** 的是擁有者明確要求、或試過別的做法失敗後定下的，改之前先問。跟協作者對話時要改定案，先告訴他這是定案，問過擁有者同意才 push，commit 訊息寫出改了哪條、為什麼。
 
 ## 入口
 
@@ -59,12 +59,12 @@
 
 兩個人都用 Claude Code 改這個專案，規則都寫在版本庫裡（AGENTS.md、`docs/`），不要只存在自己電腦的 Claude 記憶：別人的 Claude 讀不到。使用者糾正過、以後要照做的事，寫進這份或對應的 `docs/dev/*.md`。
 
-- **一律走 PR**：從最新的 `main` 開分支（`feature/…`、`fix/…`），改完開 PR，擁有者看過才合併。不直接 push `main`。開 PR 前先 `git fetch` 並 rebase 到最新的 `origin/main`。
-- **發佈新版**：兩個人都可以，在 `main` 上跑 `release.py`（`main` 沒有分支保護，就是為了讓它能直接 push）。它會先檢查跟 `origin/main` 同步、版本號撞到會自動加 `.2`。發佈前確認 `main` 上沒有對方還在實機測的改動。`VERSION` 只由 `release.py` 改，PR 裡不要動。
+- **改程式碼要先跑 code-review 才能 push**：改了程式碼（`.py`、`.html`、`.bat`），push 前一定要對這次的改動跑 `/code-review`，回報的問題修掉，或在 commit 訊息寫清楚為什麼不修，然後才 push。可以直接 push `main`，不用開 PR。push 前先 `git fetch` 並 rebase 到最新的 `origin/main`。只改文件不用跑。
+- **發佈新版**：兩個人都可以，在 `main` 上跑 `release.py`（`main` 沒有分支保護，就是為了讓它能直接 push）。它會先檢查跟 `origin/main` 同步、版本號撞到會自動加 `.2`。發佈前確認 `main` 上沒有對方還在實機測的改動。`VERSION` 只由 `release.py` 改，平常的 commit 不要動。
 - **只有擁有者做的事**：把回報裡的卡收進共用資料（`collect.py`）。
 - **共用資料**（`cards/`、`monsters/`、`characters/`、`skills/`、`aliases.json`）一律由擁有者用 `collect.py` 收：兩人同時改 `index.json` 一定衝突。協作者那邊認出新卡就留在他的 `local/`，要收進共用資料就用面板的問題回報打包給擁有者。
 - **文件衝突**：`docs/dev/*.md` 很多是一段一行，兩人改同一段就衝突。只改跟這次改動有關的那段，別順手重寫整段。
-- **兩台電腦不一樣**：顯示卡、解析度、Windows 縮放、MPO 設定都可能不同（見 [device.md](docs/dev/device.md)）。座標、辨識門檻在自己電腦上調好後，PR 說明寫出是在哪台、什麼解析度驗證的，別把另一台調好的值改掉。
+- **兩台電腦不一樣**：顯示卡、解析度、Windows 縮放、MPO 設定都可能不同（見 [device.md](docs/dev/device.md)）。座標、辨識門檻在自己電腦上調好後，commit 訊息寫出是在哪台、什麼解析度驗證的，別把另一台調好的值改掉。
 
 ## 工作規則
 
