@@ -14,9 +14,10 @@
 開場技能的那幾格也一樣（知道開場技能後，前幾格第一名是開場技能之一就存；被認成別的系列、
 只剩一個開場技能沒對到的那格也存成它，見 _learn_start）。
 
-紀錄：
-  logs/decisions.jsonl  每次選卡一筆（選之前的狀態、三個選項、選了哪個、誰選的），只是紀錄（學選法改用模擬選卡 sim.py）
-  logs/runs.jsonl       每場一筆（開場技能、選卡順序、結果）
+紀錄（之後訓練選卡模型用，欄位說明見 docs/dev/brain.md 的「每場紀錄」）：
+  logs/decisions.jsonl  每次選卡一筆（選之前的狀態、戰鬥進度、選項和打分、選了哪個、誰選的）
+  logs/runs.jsonl       每場一筆（開場技能、選卡順序、結果、忍術傷害量、波數/時間/防壁的變化、忍術等級）
+  logs/runshots/        每場的證據截圖（結束畫面、陰陽之鏡第一次選卡），之後改了讀法可以回頭重讀
   logs/characters.json  角色（大廳主角頭像編號 pXXXX）→ 出現次數、開場技能、用過的配裝名稱
 
 角色用大廳的主角頭像認（stageinfo），不用開場技能判斷：不同角色可能技能一樣，
@@ -37,6 +38,11 @@ STAGE_KEYS = ("stage", "buff_element", "char", "loadout", "monsters")  # 選卡�
 MIRROR_KEYS = ("mode", "element")  # 陰陽之鏡的場次才有：mode = "mirror"、element = 哪個遁（sim.py 用 mode 跳過）
 RUNS = LOGS / "runs.jsonl"
 CHARS = LOGS / "characters.json"
+RUNSHOTS = LOGS / "runshots"
+RUNSHOT_W = 720      # 證據截圖縮成這個寬（jpg 約 60 KB）
+RUNSHOT_MAX = 4000   # 最多留幾張（約 250 MB），舊的先刪
+REC_V = 2            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
+TIMELINE_GAP = 60    # 波數沒變時，戰鬥進度至少隔幾秒記一筆
 
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
 BAR_GRAY = 0.3      # 變灰比例低於這個 = 亮著（有技能、不在冷卻）
@@ -57,6 +63,30 @@ def _append(path, obj):
         f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 
+def _app_version():
+    try:
+        return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _save_runshot(name, img):
+    """證據截圖：縮成寬 RUNSHOT_W 存 jpg（路徑有中文，不能用 cv2.imwrite），超過 RUNSHOT_MAX 張刪最舊的。回傳相對 logs/ 的路徑"""
+    import cv2
+    RUNSHOTS.mkdir(parents=True, exist_ok=True)
+    k = RUNSHOT_W / img.shape[1]
+    small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
+    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if not ok:
+        return None
+    p = RUNSHOTS / name
+    buf.tofile(str(p))
+    olds = sorted(RUNSHOTS.glob("*.jpg"), key=lambda f: f.stat().st_mtime)  # 檔名的場次編號沒有年份，照修改時間刪
+    for o in olds[:max(0, len(olds) - RUNSHOT_MAX)]:
+        o.unlink(missing_ok=True)
+    return p.relative_to(LOGS).as_posix()
+
+
 class RunState:
     def __init__(self, tree, cfg, db=None):
         self.tree, self.cfg, self.db = tree, cfg, db
@@ -67,6 +97,7 @@ class RunState:
         self.on_learn = None       # callback(category, icon)：存了新的技能欄樣板
         self.next_stage = {}       # 大廳/「?」畫面讀到的關卡資訊，下一場開始時帶進去
         self.stage = None
+        self.info_cache = {}       # 第幾關 → 「?」讀到的妖魔：重複進入同一關時不會再點「?」，靠這個補上這場的妖魔
 
     # ---------- 一場的開始 / 結束 ----------
     def begin(self):
@@ -89,9 +120,21 @@ class RunState:
         self.lit_streak = [0] * 5
         self.bar_frames = 0
         self.pick_frame = 0          # 第一次選卡時已經看了幾張技能欄
+        # 訓練資料：戰鬥進度、結束畫面、事件、證據截圖
+        self.live = {}               # 最近一次戰鬥畫面讀到的 {t, wave, clock, wall}
+        self.timeline = []           # 戰鬥進度的變化（波數變了、或隔 TIMELINE_GAP 秒記一筆）
+        self.where = {}              # 戰鬥畫面右上讀到的 {stage: 第幾關} / {floor: 第幾層}
+        self.end_info = None         # 結束畫面讀到的 {wave, damage}（多讀幾次留最完整的）
+        self.end_sig = None          # 上一次讀到的傷害量（每列的 Lv、傷害）
+        self.end_stable = False      # 連續兩次讀到一樣的傷害量（數字跳完了）
+        self.events = []             # [(秒, 事件)]：wheel = Boss 轉盤、ult = 放角色大招
+        self.shots = {}              # 證據截圖 {種類: 路徑}
         ns = self.next_stage
         self.stage = {k: v for k, v in ns.items() if k != "t"} if ns and time.time() - ns.get("t", 0) < 900 else None
         self.next_stage = {}
+        cached = self.info_cache.get((self.stage or {}).get("stage"))
+        if cached and not self.stage.get("monsters"):  # 重複進入同一關：這次沒點「?」，用上次讀的妖魔
+            self.stage.update(cached, monsters_from="cache")
         self.char = (self.stage or {}).get("char")  # 主角頭像編號
         self.known_start = self._char_start(self.char)
         self.loadout_start = self._loadout_start()
@@ -151,6 +194,10 @@ class RunState:
                "families": self.state.families, "picks": self.picks, "outcome": kind, "stars": stars,
                "stage": self.stage}
         try:
+            rec.update(self._train_fields())
+        except Exception as e:
+            print(f"[warn] 整理這場的訓練資料失敗：{e}")
+        try:
             _append(RUNS, rec)
             start = self.start
             if not start and not self.partial:  # 技能欄沒認出開場技能：這場有的系列扣掉選卡拿到的新系列
@@ -177,6 +224,113 @@ class RunState:
             print(f"[warn] 寫對局紀錄失敗：{e}")
         res = {"result": f"結算 {stars} 星", "fail": "任務失敗", "clear": "任務成功"}.get(kind, "沒看到結果")
         print(f"[run ] 這場結束：{res}，選了 {len(self.picks)} 張；系列 {'、'.join(self.state.families) or '?'}")
+        dmg = (rec.get("end") or {}).get("damage")
+        if dmg:
+            print("[run ] 忍術傷害量：" + "、".join(f"{d['family'] or d['icon'] or '?'} Lv.{d['lv']} {d['dmg']:,}" for d in dmg))
+
+    def _train_fields(self):
+        """runs.jsonl 給之後訓練選卡模型的欄位（REC_V 2）。欄位說明見 docs/dev/brain.md 的「每場紀錄」"""
+        import loadouts
+        st = self.stage or {}
+        slot = st.get("slot")
+        if slot is None and st.get("loadout"):
+            slot = loadouts.slot_of(st["loadout"])
+        own, sub = self.own_sub()
+        char = self.char
+        if char is None and slot is not None:  # 陰陽之鏡：開場時這組還沒在任務打過，結束時再查一次
+            char = loadouts.char_of(slot, cfg=self.cfg)
+        end = None
+        if self.end_info:
+            end = {"wave": self.end_info.get("wave"), "damage": None}
+            if self.end_info.get("damage"):
+                end["damage"] = [{"icon": d["family"], "family": self.category(d["family"]), "sim": d["sim"],
+                                  "lv": d["lv"], "dmg": d["dmg"]} for d in self.end_info["damage"]]
+                end["total"] = sum(d["dmg"] for d in self.end_info["damage"])
+        last = self.live or (self.timeline[-1] if self.timeline else {})
+        return {
+            "v": REC_V, "app": _app_version(), "mode": self.mode(),
+            "secs": round(time.time() - self.t0),
+            "char": char, "slot": slot, "own": own, "sub": sub,
+            "start_extra": self.start_extra or None, "unknown_pick": self.unknown_pick,
+            # 忍術等級（貓莊園 → 忍術）：傷害跟著它走，不同時期的紀錄要靠它比
+            "skill_levels": dict(self.cfg.get("skill_levels") or {}) or None,
+            "brain_weights": self.cfg.get("brain_weights"),  # null = 預設權重（自動選卡當時用的打分）
+            "taken": dict(self.state.taken),
+            "where": self.where or None,
+            "end": end,
+            "last": last or None,
+            "timeline": self.timeline,
+            "events": self.events,
+            "shots": self.shots or None,
+        }
+
+    def mode(self):
+        """這場是 "task"（任務）還是 "mirror"（陰陽之鏡）：兩種的波數、選卡方式（3 選 1／4 選 2）不同，訓練時要分開"""
+        return (self.stage or {}).get("mode") or "task"
+
+    # ---------- 訓練資料：戰鬥進度、結束畫面、事件 ----------
+    def on_live(self, info, wall=None):
+        """戰鬥畫面讀到的進度：info = battleinfo.read_live 的結果，wall = 防壁血條比例（0~1）"""
+        if not self.active:
+            return
+        cur = {"t": round(time.time() - self.t0, 1), "wave": info.get("wave"), "clock": info.get("clock"),
+               "wall": round(wall, 3) if wall is not None else None}
+        for k in ("stage", "floor"):
+            if info.get(k) is not None:
+                self.where[k] = info[k]
+        if cur["wave"] is None and cur["clock"] is None:
+            return  # 被東西蓋住（WARNING、彈窗）：這張不算
+        prev = self.timeline[-1] if self.timeline else None
+        if prev is None or cur["wave"] != prev.get("wave") or cur["t"] - prev["t"] >= TIMELINE_GAP:
+            self.timeline.append(cur)
+        self.live = cur
+
+    def on_end_read(self, info, img=None):
+        """結束畫面讀到的 {wave, damage}：留傷害量列數最多（同樣多就總傷害最大，數字可能還在跳）的那次。
+        img = 這張結束畫面，比之前的完整就存成證據截圖"""
+        if not self.active:
+            return
+        sig = tuple((d["lv"], d["dmg"]) for d in info.get("damage") or [])
+        stable = bool(sig) and sig == self.end_sig  # 跟上一次一模一樣：數字跳完了、也不是 OCR 偶爾讀錯
+        self.end_sig = sig
+        old = self.end_info or {}
+        n_old, n_new = len(old.get("damage") or []), len(sig)
+        total = lambda e: sum(d["dmg"] for d in e.get("damage") or [])
+        if stable:  # 穩定的讀法優先；列數比之前留的少就不換（被東西蓋住一部分）
+            better = n_new >= n_old
+            self.end_stable = True
+        elif self.end_stable:  # 已經有穩定的讀法：只有一次的讀法（可能多讀一位數）不能蓋掉它
+            better = False
+        else:  # 還沒穩定：列數多的優先，一樣多就總傷害大的（數字往上跳）
+            better = (n_new, total(info)) > (n_old, total(old))
+        new = dict(old)
+        if better:
+            new["damage"] = info.get("damage")
+        if info.get("wave") and not old.get("wave"):
+            new["wave"] = info["wave"]
+        self.end_info = new
+        if img is not None and (better or "end" not in self.shots):
+            try:
+                p = _save_runshot(f"{self.run_id}_end.jpg", img)
+                if p:
+                    self.shots["end"] = p
+            except Exception as e:
+                print(f"[warn] 存結束畫面截圖失敗：{e}")
+
+    def event(self, what):
+        if self.active:
+            self.events.append([round(time.time() - self.t0, 1), what])
+
+    def save_shot(self, tag, img):
+        """這場的證據截圖（例如陰陽之鏡第一次選卡：上方有這場的妖魔），每種一場只存一次"""
+        if not self.active or tag in self.shots:
+            return
+        try:
+            p = _save_runshot(f"{self.run_id}_{tag}.jpg", img)
+            if p:
+                self.shots[tag] = p
+        except Exception as e:
+            print(f"[warn] 存{tag}截圖失敗：{e}")
 
     # ---------- 技能欄 ----------
     def category(self, name):
@@ -483,7 +637,10 @@ class RunState:
         own, sub = self.own_sub()
         return {"start": self.start, "own": own, "sub": sub, "families": list(self.state.families), "taken": dict(self.state.taken),
                 "picks": len(self.picks), "partial": self.partial,
-                "stage": {k: st.get(k) for k in STAGE_KEYS + tuple(k for k in MIRROR_KEYS if k in st)} if st else None}
+                "stage": {k: st.get(k) for k in STAGE_KEYS + tuple(k for k in MIRROR_KEYS if k in st)} if st else None,
+                # 戰鬥進度（訓練資料）：開場後幾秒、最近一次戰鬥畫面的波數/經過時間/防壁
+                "t": round(time.time() - self.t0, 1) if self.active else None,
+                "live": dict(self.live) if self.live else None}
 
     # ---------- 關卡資訊（大廳、「?」畫面）----------
     def set_lobby(self, info):
@@ -499,16 +656,23 @@ class RunState:
         if ns.get("stage") not in (None, info.get("stage")):
             ns = {}
         ns.update(info)
+        if info.get("stage") is not None and info.get("monsters"):
+            self.info_cache[info["stage"]] = {k: info[k] for k in ("monsters", "mult_raw") if k in info}
         ns["t"] = time.time()
         self.next_stage = ns
 
-    def on_pick(self, cards, i, by, how, before=None):
-        """i = 選了第幾張（None = 不知道選哪張）；before = 選之前的狀態（手動選時在出卡當下記的）"""
+    def on_pick(self, cards, i, by, how, before=None, scores=None):
+        """i = 選了第幾張（None = 不知道選哪張）；before = 選之前的狀態（手動選時在出卡當下記的）；
+        scores = 選卡打分（brain）每張的總分，照 cards 的順序：之後訓練時知道當時的選法有多確定"""
         if not self.active:
             return
         snap = before or self.snapshot()
         opts = [{"id": c.get("id", ""), "family": c.get("name", ""), "node": c.get("node")} for c in cards]
-        _append(DECISIONS, {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "run": self.run_id, "state": snap,
+        if scores and len(scores) == len(opts):
+            for o, sc in zip(opts, scores):
+                if sc is not None:  # 陰陽之鏡第二張：第一張已經選走，那張沒有這一輪的分數
+                    o["score"] = round(float(sc), 3)
+        _append(DECISIONS, {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "run": self.run_id, "mode": self.mode(), "state": snap,
                             "options": opts, "chosen": i, "by": by, "how": how})
         if i is None:
             return

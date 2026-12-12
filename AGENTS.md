@@ -38,7 +38,8 @@
 | `localdata.py` | 共用資料（作者發佈，程式只讀）疊上本機 `local/` 的兩層存取；新編號 `c-` + 亂數；作者的合併表 `aliases.json` |
 | `cards.py` | 卡片資料庫（`localdata.Store("cards")`）：同卡判斷、合併重複卡 |
 | `tree.py` | 技能樹（前置/衝突/跨系列/技能等級解鎖）、`TreeState`、`match_card` 卡片 → 節點。資料 `data/skill_tree.json` 抓自 catshino.org、進版本庫，沒有時按開始會自動下載 |
-| `runstate.py` | 這一場的狀態（開場技能、已有系列、選過的節點）；寫 `logs/decisions.jsonl`、`runs.jsonl`、`characters.json` |
+| `runstate.py` | 這一場的狀態（開場技能、已有系列、選過的節點）；寫 `logs/decisions.jsonl`、`runs.jsonl`（含訓練資料）、`characters.json`、`logs/runshots/` |
+| `battleinfo.py` | 戰鬥中的波數／經過時間、結束畫面的忍術傷害量和打到第幾波（訓練資料，見 [brain.md](docs/dev/brain.md#每場紀錄訓練資料)） |
 | `brain.py` | 依局面選卡（線性特徵 × 權重 + 學到的偏好，可解釋）與 `train()` |
 | `sim.py` | 模擬戰鬥：照技能樹出 3 張卡、選了更新狀態；寫 `logs/sim*` |
 | `picker.py` + `picker.html` | 模擬選卡網頁伺服器與前端 |

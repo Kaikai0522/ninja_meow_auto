@@ -437,8 +437,10 @@ class Controller:
                 import loadouts
                 names = loadouts.load_names()
                 char = loadouts.char_of(slot, cfg=self.cfg, names=names)
-                rs.set_info({"stage": None, "mode": "mirror", "element": el, "char": char,
+                # slot：角色不知道（這組沒在任務打過）時，之後還能用第幾組補回角色
+                rs.set_info({"stage": None, "mode": "mirror", "element": el, "char": char, "slot": slot,
                              "loadout": names[slot - 1] if slot <= len(names) else None})
+                rs.ever_ended = True  # 從屬性頁按入場 = 這場從頭看起（任務靠大廳，鏡沒有大廳），不是程式啟動時已在戰鬥中
             except Exception as e:
                 print(f"[warn] 記這場的隊伍失敗：{e}")
         self._tap(dev, raw, PAGE_BTN_TAP)

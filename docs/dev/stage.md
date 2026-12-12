@@ -15,7 +15,7 @@
 - 每 10 秒讀一次：關卡號碼、屬性加成（只記錄，見 [brain.md](brain.md#打分brainpy)）、下拉選單文字、主角頭像。
 - 下拉選單是**配裝名稱**（10 套，使用者自己取名，例如「閃電雲」，沒取名的只顯示編號 5、6…），記成 `loadout`。配裝隨時會改，所以不拿名稱分組。
 - 離開大廳就清掉 `lobby`，回大廳重讀（見 [screens.md](screens.md#進關方式)）。
-- 讀到的關卡資訊帶進下一場（15 分鐘內），寫在 `runs.jsonl` 和 `decisions.jsonl` 的 `state.stage`。
+- 讀到的關卡資訊帶進下一場（15 分鐘內），寫在 `runs.jsonl` 和 `decisions.jsonl` 的 `state.stage`。重複進入同一關時不會再點「?」，妖魔用同一關上次讀的（`RunState.info_cache`，見 [brain.md](brain.md#每場紀錄訓練資料)）。
 
 ## 關卡「?」畫面
 

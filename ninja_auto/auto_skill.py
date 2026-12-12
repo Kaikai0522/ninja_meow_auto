@@ -59,6 +59,9 @@ BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格�
 BAR_R = 55                    # 技能欄圖示半徑
 LOBBY_SLIDE = 1.2             # 進大廳後等畫面停住才讀（頭像位置才對）
 LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）時隔幾秒重讀
+# 訓練資料（battleinfo）：戰鬥中每 LIVE_EVERY 秒讀一次波數／經過時間；結束畫面讀忍術傷害量，
+# 還沒讀到時每 END_RETRY 秒、讀到後每 END_EVERY 秒，一個畫面最多 END_MAX 次；陰陽之鏡最多等 END_WAIT 秒讀完才按確認
+LIVE_EVERY, END_RETRY, END_EVERY, END_MAX, END_WAIT = 5, 0.3, 1.0, 12, 5
 LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
@@ -760,7 +763,7 @@ class MirrorPicker:
         else:
             return
         cards = self._read(s, det, rs)
-        want, msg, scores = self._choose(cards, cfg, rs, br, brainmod)
+        want, msg, scores, per_pick = self._choose(cards, cfg, rs, br, brainmod)
         self.offer = {"sig": sig, "prog": prog, "cards": cards, "want": want, "taps": 0}
         self.warned = False  # 新的一組卡：點不動的話要再通知
         print(f"[pick] 陰陽之鏡 {msg} → 選 {'、'.join(cards[i]['label'] for i in want)}")
@@ -768,8 +771,8 @@ class MirrorPicker:
         if rs is not None:
             before = rs.snapshot() if rs.active else None
             rs.on_offer(cards)
-            for i in want:
-                rs.on_pick(cards, i, "auto", "mirror", before)
+            for k, i in enumerate(want):
+                rs.on_pick(cards, i, "auto", "mirror", before, per_pick[k] if k < len(per_pick) else None)
                 before = None
         self._tap_next(dev, s, cfg)
 
@@ -818,13 +821,20 @@ class MirrorPicker:
                 want, rounds = br.choose_many(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}), n)
             msg = " ／ ".join("依局面 " + brainmod.explain(out, [cards[j]["label"] for j in left]) for left, out in rounds)
             scores = [out[0] for out in rounds[0][1]] if rounds else []  # 第一輪：4 張都還在、照畫面順序
-            return want, msg, scores
+            # 每一張選的是哪一輪打分選出來的：照畫面順序，已經選走的那張是 None（選卡紀錄 decisions.jsonl 用）
+            per_pick = []
+            for left, out in rounds:
+                row = [None] * len(cards)
+                for j, o in zip(left, out):
+                    row[j] = o[0]
+                per_pick.append(row)
+            return want, msg, scores, per_pick
         # 沒有技能樹：照面板的優先順序（排越前越先），沒排的照畫面順序，「不要」的最後
         pri, avoid = list(cfg.get("priority", [])), set(cfg.get("avoid", []))
         rank = lambda i: (cards[i]["name"] in avoid,
                           pri.index(cards[i]["name"]) if cards[i]["name"] in pri else len(pri), i)
         order = sorted(range(len(cards)), key=rank)
-        return order[:n], "沒有技能樹資料，照優先順序：" + " / ".join(c["label"] for c in cards), []
+        return order[:n], "沒有技能樹資料，照優先順序：" + " / ".join(c["label"] for c in cards), [], []
 
     def _tap_next(self, dev, s, cfg):
         """照綠框補點：該選沒選、不該選卻選了的點一下；都對了就按確認"""
@@ -1189,7 +1199,7 @@ class Detector:
         g = cv2.cvtColor(small[int(ssh * .03):int(ssh * .2)], cv2.COLOR_BGR2GRAY)
         r = cv2.matchTemplate(g, self.fail, cv2.TM_CCOEFF_NORMED, mask=self.fail_mask)
         if float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max()) >= 0.6:
-            return {"kind": "fail", "battle": False, "battle_info": "任務失敗"}
+            return {"kind": "fail", "battle": False, "battle_info": "任務失敗", "s": s}
 
         # 3. 關卡「?」畫面（「出現妖魔」標題；底部也有橘色確認，要在大廳/結算之前認）
         lay = self.stage.info_layout(s) if self.stage is not None else None
@@ -1211,7 +1221,7 @@ class Detector:
                     return {"kind": "clear", "battle": False, "tap": tap, "s": s, "battle_info": "任務成功（陰陽之鏡）"}
             if present < 3:  # 底部有橘色按鈕但上方沒有三顆星星（主畫面「任務」按鈕之類）→ 不是結算
                 return {"kind": None, "battle": False, "battle_info": "有橘色按鈕但不是結算畫面"}
-            return {"kind": "result", "battle": False, "tap": tap, "stars": lit,
+            return {"kind": "result", "battle": False, "tap": tap, "stars": lit, "s": s,
                     "battle_info": "結算畫面"}
 
         in_battle, info, pause = self.battle(small)
@@ -1243,7 +1253,7 @@ class Detector:
                               "tap": (cx / k, (cy + 200) / k),  # 點卡片中間偏下
                               "rect": ((cx - 215) / k, (cy - 285) / k, (cx + 215) / k, (cy + 700) / k)})
             return {"kind": "cards", "cards": cards}
-        res = {"kind": None, "battle": True, "battle_info": info}
+        res = {"kind": None, "battle": True, "battle_info": info, "s": s, "wall": hp_bar_ratio(small)}
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
@@ -1301,6 +1311,7 @@ def run(cfg, adv_flag=False):
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
     result_waiting = False  # 已經印過「結算星數還在變」
+    live_t, end_t, end_n, end_first_t = 0.0, 0.0, 0, 0.0  # 訓練資料：上次讀戰鬥進度／結束畫面的時間、這個結束畫面讀了幾次
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
     mode0 = run_mode(cfg, adv_flag)
@@ -1480,6 +1491,9 @@ def run(cfg, adv_flag=False):
                 print(f"[warn] 陰陽之鏡頁面處理失敗：{e}")
             if act:
                 print(f"[鏡  ] {act}")
+            # 打完回到鏡的頁面（屬性頁）就寫這場紀錄：鏡沒有大廳，以前要等下一場開始才寫，停止前打的最後一層會不見
+            if mirror_page and rs is not None and rs.active and rs.outcome:
+                rs.finish()
             if mctl.alert:
                 notify("忍者喵喵：陰陽之鏡卡住", mctl.alert)
                 print(f"[warn] 陰陽之鏡：{mctl.alert}")
@@ -1540,6 +1554,25 @@ def run(cfg, adv_flag=False):
                 rs.begin()
             if kind is None and battle and res.get("slots"):
                 rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2))
+            # 訓練資料：戰鬥中每 LIVE_EVERY 秒讀波數／經過時間（約 0.1 秒），結束畫面讀忍術傷害量和打到第幾波
+            try:
+                import battleinfo
+                if kind is None and battle and rs.active and res.get("s") is not None \
+                        and time.time() - live_t >= LIVE_EVERY:
+                    live_t = time.time()
+                    rs.on_live(battleinfo.read_live(res["s"]), res.get("wall"))
+                if kind in ("result", "fail", "clear") and rs.active and res.get("s") is not None:
+                    if kind != last_kind:
+                        end_n, end_first_t = 0, time.time()
+                    # 傷害量還沒讀到時常讀（失敗畫面的「成長的TIP」按掉後很快就會按確認），讀到後每秒一次等數字跳完
+                    gap = END_EVERY if (rs.end_info or {}).get("damage") else END_RETRY
+                    if end_n < END_MAX and time.time() - end_t >= gap:
+                        end_t, end_n = time.time(), end_n + 1
+                        rs.on_end_read(battleinfo.read_end(res["s"], lambda ic: identify(ic, det.bar_lib)), screen)
+                if kind == "wheel" and last_kind != "wheel":
+                    rs.event("wheel")
+            except Exception as e:
+                print(f"[warn] 讀戰鬥紀錄失敗：{e}")
         # ---------- 關卡資訊：大廳（關卡、屬性加成、主角）、「?」畫面（出現的妖魔）----------
         quick = (lobby_t and lobby.get("stage") is None and time.time() - lobby_t > LOBBY_RETRY
                  and time.time() - lobby_wait_t < LOBBY_SETTLE)  # 號碼還沒讀到：卡片可能還在動，很快再讀
@@ -1650,6 +1683,11 @@ def run(cfg, adv_flag=False):
             # 上一場任務成功／失敗後不到 60 秒就開下一場（任務模式靠回大廳結束一場，鏡沒有大廳）
             if rs is not None and (not rs.active or rs.outcome):
                 rs.begin()
+            if rs is not None:  # 上方「出現妖魔」是這場的妖魔：先存證據截圖，之後做好讀法再回頭讀
+                rs.save_shot("mpick", screen)
+                if rs.active and not (rs.stage or {}).get("mode"):
+                    # 程式啟動時已在鏡的戰鬥中（沒經過屬性頁的 set_info）：4 選 2 畫面一定是鏡，紀錄別標成任務
+                    rs.stage = {**(rs.stage or {}), "mode": "mirror"}
             try:
                 mpick.step(dev, det, res, screen, cfg, rs, br, brainmod, run_id,
                            (rs.stage or {}).get("element") if rs is not None else None)
@@ -1658,6 +1696,13 @@ def run(cfg, adv_flag=False):
             time.sleep(cfg.get("interval", 0.05))
             continue
         if mode == "mirror" and kind in ("clear", "fail") and seen >= cfg.get("stable_frames", 2):
+            # 先讀完忍術傷害量再按確認（最多等 END_WAIT 秒）：任務成功要連續兩次讀到一樣的（數字跳完了）；
+            # 任務失敗第一下是關掉「成長的TIP」，關掉後（handled）讀到傷害量才按確認
+            if rs is not None and rs.active and time.time() - end_first_t < END_WAIT and (
+                    (kind == "clear" and not rs.end_stable)
+                    or (kind == "fail" and handled and not (rs.end_info or {}).get("damage"))):
+                time.sleep(cfg.get("interval", 0.05))
+                continue
             # handled = 這個畫面已經按過確認了：還在就再按一次，不重算輸贏
             if kind == "clear":
                 act = mctl.on_clear(dev, screen, res["s"], res["tap"], handled)
@@ -2125,7 +2170,7 @@ def run(cfg, adv_flag=False):
             if rs is not None and tap_n == 1:  # 同一組卡重點（上一下沒吃到）不要重複算進這場的狀態
                 for c in cards:
                     c["node"] = c.get("node") or rs.node_of(c)  # 新卡點完才有 id
-                rs.on_pick(cards, i, "auto", how, before)
+                rs.on_pick(cards, i, "auto", how, before, [o[0] for o in out] if how == "context" else None)
             seen = 0
             time.sleep(max(0.0, cfg.get("after_tap_delay", 0.8) - (time.time() - t_tap)))
             continue
@@ -2144,6 +2189,8 @@ def run(cfg, adv_flag=False):
             if fire:
                 print(f"[ult ] {fire}，怪到近處了 → 放角色大招")
                 dev.tap(*res["ult_tap"])
+                if rs is not None:
+                    rs.event("ult")
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻
                     d = ROOT / "logs" / "ult"
                     d.mkdir(parents=True, exist_ok=True)
