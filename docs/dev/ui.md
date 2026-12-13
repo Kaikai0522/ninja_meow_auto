@@ -11,7 +11,7 @@
 - **`start.bat` 只寫 ASCII**：cmd 會把含中文的行切壞（`chcp 65001` 也一樣），中文訊息放 `launch.py` 或用 `type` 印 `no_python.txt`。
 - 套件：`rapidocr`、`onnxruntime` 固定在實測過的版本。OpenCV 只裝 `opencv-python-headless`（RapidOCR 依賴它）：`opencv-contrib-python` 跟它裝在同一個 `cv2` 資料夾會互相蓋掉。`launch.py` 的 `OBSOLETE` 補裝時先移除舊套件（contrib、Paddle 三個），裝完 `ocr.warmup()` 先下載辨識模型。
 - **定案**：不開主控台視窗。「開始」在背景跑 `auto_skill.py`：`python.exe` + `CREATE_NO_WINDOW`、stdout 用管道、`PYTHONIOENCODING=utf-8`；「停止」= `terminate`；關面板會一起停掉。「模擬選卡」一樣用無視窗開 `picker.py`。
-- 主迴圈輸出顯示在右邊：狀態列；計數（選技能／轉盤／角色大招／3星通關，分別數 `[pick]` `[spin]` `[ult ]` `[auto] 3 星通關`）；日誌（依 `[tag]` 上色、重複行計次）。
+- 主迴圈輸出顯示在右邊：狀態列；計數（選技能／轉盤／角色大招／3星通關，分別數 `[pick]` `[spin]`、含「→ 放角色大招」的 `[ult ]`（其他 `[ult ]` 是說明，不算）、`[auto] 3 星通關`）；日誌（依 `[tag]` 上色、重複行計次）。
 - **定案**：`[pick]` 縮成三張的卡名和分數，例如「太陽光增幅 +2.77 / 天照 +0.30 / 獲得苦無 -1.26 → 太陽光增幅（理由）」。
 - 狀態要有文字，不能只靠顏色；程式非正常結束顯示「意外停止」。
 

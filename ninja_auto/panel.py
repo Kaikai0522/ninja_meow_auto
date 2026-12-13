@@ -2148,7 +2148,8 @@ class Panel(tk.Tk):
     def _handle(self, line):
         m = re.match(r"\[(\S+?)\s*\]\s*(.*)", line)
         tag, msg = (m.group(1), m.group(2)) if m else ("", line)
-        if tag in ("pick", "spin", "ult"):
+        tapped_ult = tag == "ult" and "→ 放角色大招" in msg  # 其他 [ult ] 是說明（這場看哪個技能、Boss 出現…）
+        if tag in ("pick", "spin") or tapped_ult:
             self.counts[tag] += 1
         if tag == "auto" and "3 星通關" in msg:
             self.counts["clear"] += 1
@@ -2179,7 +2180,7 @@ class Panel(tk.Tk):
                     best = max(opts, key=lambda o: float(o[1]))
                     line = f"[pick] {' / '.join(cards)}  →  {best[0] or chosen.group(1)}" + (f"（{best[2]}）" if best[2] else "")
         now = {"pick": "已選擇技能卡：" + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
-               "spin": "已跳過Boss轉盤", "ult": "已施放角色大招"}.get(tag, msg)
+               "spin": "已跳過Boss轉盤", "ult": "已施放角色大招" if tapped_ult else ""}.get(tag, msg)  # 其他 [ult ] 只進日誌，不改狀態列
         if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn", "鏡") and now:
             fg = C["err"] if tag == "通知" else C["warn"] if tag == "warn" else C["hint"]
             self.now.configure(text=("⚠ " if fg != C["hint"] else "") + now, fg=fg)

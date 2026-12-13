@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 import cv2
@@ -55,6 +55,15 @@ ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭
 ULT_SLOT_SIM, ULT_SLOT_VOTES = 0.6, 3
 ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤狀態）時的圖示名 → 系列名，同 tree.ALIAS
 ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
+# 光環要比「外側一圈」和「中間頭像」都亮才算可以放：紫色泡泡等一大片亮色三圈一起亮（2026-12-14 這台 1344×2389：
+# 可以放 0.20~0.64、泡泡和其他畫面 ≤ 0.09）。不分顏色，新角色不用補樣本
+ULT_OUT, ULT_IN, ULT_CONTRAST = (140, 170), 95, 0.15
+ULT_MAX_TAPS = 3              # 按了光環還在（沒放出去）最多重按幾次
+ULT_RETAP = 8                 # 重按至少隔幾秒（大招動畫期間按鈕附近也會亮）
+ULT_WALL = 0.5                # 防壁掉到這次執行看過最滿的幾成以下，不等 Boss 馬上放
+# Boss 出現時畫面中間的 WARNING 字幕：上下兩條橫跨畫面的紅線，兩條都要有（2026-12-14 三張 WARNING 較弱那條 0.46~0.69，
+# 前後的戰鬥畫面 ≤ 0.12、其他畫面一條最高 0.23）。上下兩半的分界 WARN_MID
+WARN_BAND, WARN_MID, WARN_LINE = (1050, 1500), 1275, 0.35
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
 # 每格右下的這場升級次數（白字，0 次沒有字）：相對格子中心的框 (x0, y0, x1, y1)，只看圖示圓外（距中心 ≥ NUM_R），
@@ -83,9 +92,7 @@ RESET_LOAD = 90               # 換日「通知」按確認後遊戲重新載入
 LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
 
-_ult_ring = np.zeros((2 * ULT_R[1], 2 * ULT_R[1]), np.uint8)
-cv2.circle(_ult_ring, (ULT_R[1], ULT_R[1]), ULT_R[1], 255, -1)
-cv2.circle(_ult_ring, (ULT_R[1], ULT_R[1]), ULT_R[0], 0, -1)
+_ult_rr = np.hypot(*np.mgrid[-ULT_OUT[1]:ULT_OUT[1] + 1, -ULT_OUT[1]:ULT_OUT[1] + 1])  # 到按鈕中心的距離
 _ff_disc = np.zeros((2 * FF_R, 2 * FF_R), np.uint8)
 cv2.circle(_ff_disc, (FF_R, FF_R), FF_R, 255, -1)
 _bar_disc = np.zeros((2 * BAR_R, 2 * BAR_R), np.uint8)
@@ -1065,24 +1072,79 @@ def ult_skills(cfg):
 
 
 class UltTrigger:
-    """角色大招：使用者指定的技能（射程短的，例如月光線）變灰 = 出手了、怪到近處了 → 放。
-    直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
-    （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
-    整顆灰（正在發射）也算"""
+    """角色大招一場只能放一次，留到值得的時候（使用者 2026-12-14 定）：
+    - 能不能放：這場選到角色大招卡，而且頭像按鈕的光環亮著（ult_ring：光環要比外側和頭像亮，紫色泡泡不算）。
+      不知道這場選了什麼（沒追蹤狀態、程式啟動時已在戰鬥中、你自己選過卡）就只看光環。
+    - 什麼時候放：防壁掉到一半以下（ULT_WALL）→ 馬上放；Boss 在場（看到 WARNING 到 Boss 轉盤，或最後一波）
+      而且指定的技能（射程短的，例如月光線）變灰 = 出手了、怪到近處了 → 放。
+      直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
+      （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
+      整顆灰（正在發射）也算。
+    - 按了之後光環消失 = 放出去了，這場不再按；光環還在就隔 ult_cooldown 秒重按，最多 ULT_MAX_TAPS 次"""
 
     def __init__(self):
+        self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次按的時間
+        self.wall_streak = 0             # 連續幾張防壁低於一半
+        self.wall_full = 0.0             # 這次執行看過最滿的防壁血條比例（滿血時依解析度約 0.91 或 1.0）
+        self.walls = deque(maxlen=3)     # 最近幾張的防壁讀值：取中位數更新 wall_full，一張特效讀高不算
+        self._new_run()
+
+    def _new_run(self):
         self.slot_skill = [Counter() for _ in range(5)]  # 每格亮著時認到的技能（投票）
         self.watch = None  # (技能, 第幾格) / "none" = 欄上沒有 / None = 還不知道
-        self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次放的時間
+        self.boss = False  # Boss 在場：看到 WARNING 到 Boss 轉盤
+        self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張光環不見、這場放完了
+        self.said = set()  # 這場說過的日誌（每種一次）
 
-    def pause(self, new_run=False):
-        """不是戰鬥畫面（選卡、轉盤…）；new_run = 回到大廳/結算，換一場要重新認每格"""
-        self.streak = 0
-        if new_run:
-            self.slot_skill, self.watch = [Counter() for _ in range(5)], None
+    def pause(self, kind=None):
+        """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；轉盤 = Boss 被打倒了"""
+        self.streak = self.wall_streak = 0
+        if kind in ("lobby", "result", "fail", "clear"):
+            self._new_run()
+        elif kind == "wheel" and self.boss:
+            self.boss = False
+            print("[ult ] Boss 被打倒了，角色大招留到下一隻 Boss")
 
-    def update(self, slots, lit, ring, cfg, rs=None, now=None):
-        """一張戰鬥畫面。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
+    def _say(self, key, msg):
+        if key not in self.said:
+            self.said.add(key)
+            print(f"[ult ] {msg}")
+
+    @staticmethod
+    def has_ult(rs):
+        """這場有沒有選到角色大招卡：True / False；不知道（沒追蹤狀態、程式啟動時已在戰鬥中、你自己選過卡）= None"""
+        if rs is None or not rs.active or rs.partial or rs.unknown_pick:
+            return None
+        return rs.has_ult
+
+    @staticmethod
+    def boss_last_wave(rs):
+        """最後一波而且有 Boss（陰陽之鏡、5 的倍數關），給沒看到 WARNING 的時候用：其他任務關的第 20 波只有一般妖魔"""
+        if rs is None or not rs.active:
+            return False
+        wave = (rs.live or {}).get("wave")
+        if not wave or wave[0] < wave[1]:
+            return False
+        stage = rs.where.get("stage") or (rs.stage or {}).get("stage")
+        return rs.mode() == "mirror" or (isinstance(stage, int) and stage > 0 and stage % 5 == 0)
+
+    def update(self, res, cfg, rs=None, now=None):
+        """一張一般戰鬥畫面（Detector.analyze 的結果）。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
+        now = time.time() if now is None else now
+        slots, lit = res["slots"], res.get("lit", 1.0)
+        ring, contrast = res.get("ult") or (0.0, 0.0)
+        ready = ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
+        streak_n = cfg.get("ult_streak", 2)
+        if res.get("warning", 0.0) >= WARN_LINE and not self.boss:
+            self.boss = True
+            print("[ult ] Boss 出現了（WARNING）")
+        wall = res.get("wall")
+        if wall is not None and lit >= cfg.get("ult_lit_min", 0.2):
+            self.walls.append(wall)
+            if len(self.walls) == self.walls.maxlen:
+                self.wall_full = max(self.wall_full, sorted(self.walls)[1])
+        low = wall is not None and self.wall_full >= 0.5 and wall < ULT_WALL * self.wall_full
+        self.wall_streak = self.wall_streak + 1 if low else 0
         th = cfg.get("ult_cd_th", 0.3)
         for i, (name, sc, g, _b) in enumerate(slots[:5]):
             if g < th and sc >= ULT_SLOT_SIM and not name.startswith("?"):
@@ -1095,36 +1157,75 @@ class UltTrigger:
         want = ult_skills(cfg)
         pick = next(((s, known[s] + 1) for s in want if s in known), None)  # (技能, 第幾格)
         if pick and pick != self.watch:
-            print(f"[ult ] 這場看 {pick[0]}（技能欄第 {pick[1]} 格）變灰就放角色大招")
+            print(f"[ult ] 這場 Boss 在場時看 {pick[0]}（技能欄第 {pick[1]} 格）變灰就放角色大招")
             self.watch = pick
         elif not pick and self.watch is None and len(known) >= 3:  # 欄上認出 3 格了還是沒有
-            print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，不自動施放角色大招")
+            print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，只在防壁剩一半以下時施放角色大招")
             self.watch = "none"
-        if not pick:
-            self.streak = 0
-            return None
-        skill, n = pick
-        gray = slots[n - 1][2]
+        gray = slots[pick[1] - 1][2] if pick else 0.0
         # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
-        self.streak = self.streak + 1 if (lit >= cfg.get("ult_lit_min", 0.2) and gray >= th) else 0
-        now = time.time() if now is None else now
-        if self.streak >= cfg.get("ult_streak", 2) and ring >= cfg.get("ult_ring", 0.25) \
-                and now - self.last >= cfg.get("ult_cooldown", 5):
-            self.last = now
-            return f"{skill}（技能欄第 {n} 格）變灰（{gray:.2f}）"
-        return None
+        self.streak = self.streak + 1 if (pick and lit >= cfg.get("ult_lit_min", 0.2) and gray >= th) else 0
+
+        if self.done:
+            return None
+        if self.taps:  # 按過了：光環（比例，不看對比）連續 2 張不見 = 按鈕不見了 = 放出去了；泡泡蓋住時光環還在，不算
+            self.off = self.off + 1 if ring < cfg.get("ult_ring", 0.25) else 0
+            if self.off >= 2:
+                self.done = True
+                print("[ult ] 角色大招放出去了，這場不再按")
+                return None
+            if ready and self.taps >= ULT_MAX_TAPS and now - self.last >= ULT_RETAP:
+                self.done = True
+                print(f"[ult ] 按了 {self.taps} 次光環還在，這場不再按角色大招")
+                return None
+        has = self.has_ult(rs)
+        if has is False:
+            if ready:
+                self._say("no_card", "頭像按鈕看起來亮著，但這場還沒選到角色大招卡，不按")
+            return None
+        if not ready or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
+            return None
+        last_wave = self.boss_last_wave(rs)
+        if self.wall_streak >= streak_n:
+            why = f"防壁剩 {wall / self.wall_full:.0%}"
+        elif (self.boss or last_wave) and pick and self.streak >= streak_n:
+            why = (f"{'Boss 在場' if self.boss else '最後一波'}，{pick[0]}（技能欄第 {pick[1]} 格）"
+                   f"變灰（{gray:.2f}）怪到近處了")
+        else:
+            return None
+        self.taps += 1
+        self.last, self.off = now, 0
+        return why + (f"（第 {self.taps} 次按，上次光環沒消失）" if self.taps > 1 else "")
 
 
 def ult_ring(s):
-    """角色技能按鈕外圈光環的比例（s 為寬 1440 的畫面）：外圈鮮豔亮色的比例，不分顏色（每個角色光環顏色不同）。
-    可以放時約 0.6~0.77，WARNING 字幕蓋到約 0.37；技能卡/轉盤蓋住或還沒學 = 0。
-    紫色電球飄過按鈕也會到 0.27~0.41（誤按沒關係，使用者定的）"""
-    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_R[1]
-    roi = s[y - r:y + r, x - r:x + r]
-    if roi.shape[:2] != _ult_ring.shape:
+    """角色技能按鈕外圈光環（s 為寬 1440 的畫面），回傳 (光環, 對比)，不分顏色（每個角色光環顏色不同）：
+    光環 = 外圈鮮豔亮色的比例，可以放時約 0.6~0.77，WARNING 字幕蓋到約 0.37；
+    對比 = 光環 − max(外側一圈, 中間頭像)，紫色泡泡、電球一大片亮色會三圈一起亮，光環高但對比 ≤ 0.09"""
+    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_OUT[1]
+    roi = s[y - r:y + r + 1, x - r:x + r + 1]
+    if y < r or x < r or roi.shape[0] != 2 * r + 1 or roi.shape[1] < r:
+        return 0.0, 0.0
+    rr = _ult_rr[:, :roi.shape[1]]  # 外側那圈右邊超出畫面（x 到 1461）：只看畫面裡的
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    vivid = (hsv[..., 1] >= 120) & (hsv[..., 2] >= 180)
+
+    def frac(m):
+        return float(vivid[m].mean()) if m.any() else 0.0
+    ring = frac((rr >= ULT_R[0]) & (rr < ULT_R[1]))
+    return ring, ring - max(frac((rr >= ULT_OUT[0]) & (rr <= ULT_OUT[1])), frac(rr < ULT_IN))
+
+
+def warning_banner(s):
+    """Boss 出現的 WARNING 字幕（s 為寬 1440 的畫面）：畫面中段上下兩半各自紅色最多那一列的比例，取小的
+    （上下兩條紅線都要有，單一條紅色特效不算），≥ WARN_LINE 算有"""
+    band = s[WARN_BAND[0]:WARN_BAND[1]:2, ::2]
+    if band.shape[0] < (WARN_BAND[1] - WARN_BAND[0]) // 2:
         return 0.0
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[_ult_ring > 0]
-    return float(((hsv[:, 1] >= 120) & (hsv[:, 2] >= 180)).mean())
+    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+    rows = (((hsv[..., 0] <= 8) | (hsv[..., 0] >= 172)) & (hsv[..., 1] >= 150) & (hsv[..., 2] >= 150)).mean(1)
+    mid = (WARN_MID - WARN_BAND[0]) // 2
+    return float(min(rows[:mid].max(), rows[mid:].max()))
 
 
 def screen_lit(s):
@@ -1356,7 +1457,7 @@ class Detector:
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
-            res.update(ult=ult_ring(s), lit=screen_lit(s),
+            res.update(ult=ult_ring(s), lit=screen_lit(s), warning=warning_banner(s),
                        slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s),
                        ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
         return res
@@ -1439,7 +1540,7 @@ def run(cfg, adv_flag=False):
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
     tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
-    ult = UltTrigger()  # 看指定技能變灰放角色大招
+    ult = UltTrigger()  # 角色大招：選到大招卡、Boss 在場且怪到近處（或防壁剩一半以下）才放，一場一次
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
@@ -1537,6 +1638,8 @@ def run(cfg, adv_flag=False):
             flip = 0
 
         kind = res["kind"]
+        if kind is not None:  # 角色大招：換一場要重來、轉盤 = Boss 被打倒了（後面處理選卡、轉盤會 continue，先告訴它）
+            ult.pause(kind)
         mode = run_mode(cfg, adv_flag)
         if mode == "mirror" and mctl is None:  # 執行中把打法改成陰陽之鏡
             mctl = mirror.Controller(cfg, nav)
@@ -2300,13 +2403,13 @@ def run(cfg, adv_flag=False):
             time.sleep(cfg.get("wheel_tap_delay", 0.4))
             continue
 
-        # ---------- 角色技能：指定的技能（射程短的，例如月光線）變灰 = 怪到近處了 → 放（UltTrigger） ----------
-        if not battle or kind is not None:
-            ult.pause(new_run=kind in ("lobby", "result"))
-        elif res.get("slots") and cfg.get("auto_ult", True):
-            fire = ult.update(res["slots"], res.get("lit", 1.0), res["ult"], cfg, rs)
+        # ---------- 角色大招：Boss 在場且指定的技能變灰（怪到近處了），或防壁剩一半以下 → 放（UltTrigger） ----------
+        if not battle and kind is None:
+            ult.pause()
+        elif kind is None and res.get("slots") and cfg.get("auto_ult", True):
+            fire = ult.update(res, cfg, rs)
             if fire:
-                print(f"[ult ] {fire}，怪到近處了 → 放角色大招")
+                print(f"[ult ] {fire} → 放角色大招")
                 dev.tap(*res["ult_tap"])
                 if rs is not None:
                     rs.event("ult")
@@ -2340,7 +2443,10 @@ def test(cfg, path):
     elif res["kind"] == "lobby":
         print("  進入關門座標:", tuple(int(v) for v in res["tap"]))
     if "ult" in res:
-        print(f"  角色技能光環 {res['ult']:.2f}（≥ {cfg.get('ult_ring', 0.25)} 算可以放）")
+        ring, contrast = res["ult"]
+        print(f"  角色技能光環 {ring:.2f}（≥ {cfg.get('ult_ring', 0.25)}）、對比 {contrast:.2f}（≥ {ULT_CONTRAST}）"
+              + ("，可以放" if ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST else "，不能放"))
+        print(f"  WARNING 字幕 {res['warning']:.2f}（≥ {WARN_LINE} 算 Boss 出現）、防壁血條 {res['wall']:.2f}")
         print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
         want = ult_skills(cfg)
         print(f"  放大招看的技能（照順序）：{'、'.join(want) or '（沒設定）'}")

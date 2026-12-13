@@ -145,6 +145,8 @@ class RunState:
         self.ever_ended = False    # 看過大廳/結算 = 之後開始的每一場都是完整的
         self.outcome = None        # (kind, stars)：看到結算/失敗，等離開時才寫檔
         self.outcome_t = 0.0
+        self.end_t = 0.0           # 最後一次看到結算/失敗/大廳的時間
+        self.ult_pick_t = 0.0      # 最後一次選到角色大招卡的時間（陰陽之鏡入場的選卡在這場 begin 之前）
         self.on_learn = None       # callback(category, icon, char=None)：存了新的技能欄樣板（給 char = 角色專屬的）
         self.on_char = None        # callback(char)：新的一場知道角色了（auto_skill 換成這個角色的技能欄樣板）
         self.next_stage = {}       # 大廳/「?」畫面讀到的關卡資訊，下一場開始時帶進去
@@ -168,6 +170,10 @@ class RunState:
         self.offer_proof = []        # 出過升級卡（資料庫認得的卡）的系列，照看到的順序：這場一定有
         self.start_extra = []        # 出卡證明是開場、但原本的開場還有沒證實的（不知道哪個錯）：先另外放，不寫紀錄、不對配裝
         self.unknown_pick = False    # 這場有不知道選了什麼的卡（你自己選）：出卡分不出是開場的還是選到的
+        # 這場選到角色大招卡了（自動放大招只在選到後才按）。上一場結束後、這場開始前選到的也算（陰陽之鏡入場馬上選卡）
+        self.has_ult = self.ult_pick_t > self.end_t
+        if self.has_ult:
+            print("[ult ] 這場開始前已選到角色大招卡，之後可以自動施放")
         self.lit_streak = [0] * 5
         self.slot_known = {}         # 第幾格 → 系列：選了升級卡後只有那格的升級次數變了（確定，不再投票）
         self.num_hist = deque(maxlen=NUM_FRAMES)  # 最近幾張技能欄的升級次數白字遮罩
@@ -228,6 +234,7 @@ class RunState:
 
     def end(self, kind, stars=None):
         """看到結算/失敗/大廳：先記著，等真的離開（下一場或大廳）再寫檔，結算星星要等動畫"""
+        self.end_t = time.time()
         if kind == "lobby":
             self.finish()
             self.ever_ended = True
@@ -729,6 +736,11 @@ class RunState:
     def on_pick(self, cards, i, by, how, before=None, scores=None):
         """i = 選了第幾張（None = 不知道選哪張）；before = 選之前的狀態（手動選時在出卡當下記的）；
         scores = 選卡打分（brain）每張的總分，照 cards 的順序：之後訓練時知道當時的選法有多確定"""
+        if i is not None and self._is_ult(cards[i]):
+            self.ult_pick_t = time.time()
+            if self.active and self.outcome is None and not self.has_ult:
+                self.has_ult = True
+                print(f"[ult ] 這場選到角色大招卡「{cards[i].get('name')}」，之後可以自動施放")
         if not self.active:
             return
         snap = before or self.snapshot()
@@ -754,3 +766,9 @@ class RunState:
         if nid:
             self.state.take(nid)
         self.picks.append({"id": c.get("id", ""), "node": nid, "root": root, "by": by})
+
+    @staticmethod
+    def _is_ult(card):
+        """角色大招卡：技能樹對不到、名稱在大招清單（skills/_ult/ 的檔名，新角色的大招卡認出來時自動存進去）"""
+        import brain
+        return not card.get("node") and card.get("name") in brain.ULT_FAMILIES
