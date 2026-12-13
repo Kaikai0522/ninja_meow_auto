@@ -53,7 +53,7 @@
 | `release.py`、`collect.py` | 作者用：發佈新版；把問題回報 zip 裡別人的 `local/` 收進共用資料 |
 | `bugreport.py` | 問題回報：`logs/run.log`、`logs/recent_shots/`、打包 zip、GitHub issue 網址 |
 | `icon.*`、`make_icon.py` | 面板和模擬選卡網頁的圖示 |
-| `skills/` | 技能**系列**圖示庫（檔名 = 系列名）；`_ult/` 是角色大招清單、`_bar/` 技能欄樣板 |
+| `skills/` | 技能**系列**圖示庫（檔名 = 系列名）；`_ult/` 是角色大招清單、`_bar/` 技能欄樣板（`_bar/<角色頭像編號>/` 是角色專屬的造型圖示） |
 | `templates/` | 畫面元素樣板（`confirm.png`、`digits/` 已不再使用） |
 
 ## 協作

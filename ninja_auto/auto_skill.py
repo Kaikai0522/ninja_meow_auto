@@ -57,6 +57,12 @@ ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤�
 ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
+# 每格右下的這場升級次數（白字，0 次沒有字）：相對格子中心的框 (x0, y0, x1, y1)，只看圖示圓外（距中心 ≥ NUM_R），
+# 圓裡淺灰底會隨冷卻變（半徑 50 時沒冷卻的淺灰邊還會漏 25 點進來）。2026-12-14 recent_shots 1344×2389：
+# 有字的格子圓外白點 67~203，沒字 0。畫面亮度 screen_lit ≥ NUM_LIT 才讀（正常戰鬥 0.31~0.46，變暗 0）
+NUM_BOX = (24, 30, 62, 76)
+NUM_R = 53
+NUM_LIT = 0.28
 LOBBY_SLIDE = 1.2             # 進大廳後等畫面停住才讀（頭像位置才對）
 LOBBY_RETRY = 1.5             # 大廳讀不到關卡號碼（換關動畫中）時隔幾秒重讀
 # 訓練資料（battleinfo）：戰鬥中每 LIVE_EVERY 秒讀一次波數／經過時間；結束畫面讀忍術傷害量，
@@ -84,6 +90,8 @@ _ff_disc = np.zeros((2 * FF_R, 2 * FF_R), np.uint8)
 cv2.circle(_ff_disc, (FF_R, FF_R), FF_R, 255, -1)
 _bar_disc = np.zeros((2 * BAR_R, 2 * BAR_R), np.uint8)
 cv2.circle(_bar_disc, (BAR_R, BAR_R), int(BAR_R * .85), 255, -1)
+_ny, _nx = np.mgrid[NUM_BOX[1]:NUM_BOX[3], NUM_BOX[0]:NUM_BOX[2]]
+_num_out = np.hypot(_nx, _ny) >= NUM_R
 
 
 # ---------- 工具 ----------
@@ -1101,12 +1109,40 @@ def bar_slots(s, lib, icons=None):
     return out
 
 
+def bar_nums(s):
+    """技能欄 5 格右下升級次數的白字遮罩（bool 陣列，只有圖示圓外）。不讀數字（太小、背景亂），
+    runstate 拿選卡前後比哪一格變了：選了 X 的升級卡、只有那格數字變 → 那格是 X"""
+    x0, y0, x1, y1 = NUM_BOX
+    out = []
+    for x, y in BAR_SLOTS:
+        roi = s[y + y0:y + y1, x + x0:x + x1]
+        if roi.shape[:2] != _num_out.shape:
+            out.append(None)
+            continue
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        w = ((hsv[..., 2] >= 225) & (hsv[..., 1] <= 40) & _num_out).astype(np.uint8)
+        # 數字在框中間：碰到框邊的白色區塊是背景（光束、雲霧），太小的是雜點
+        n, lab, st, _ = cv2.connectedComponentsWithStats(w, connectivity=8)
+        h, wd = w.shape
+        keep = [c for c in range(1, n) if st[c, 4] >= 8 and st[c, 0] > 0 and st[c, 1] > 0
+                and st[c, 0] + st[c, 2] < wd and st[c, 1] + st[c, 3] < h]
+        out.append(np.isin(lab, keep))
+    return out
+
+
 BAR = "_bar"
 
 
-def load_bar_library():
-    """skills/_bar/系列_時間.png：技能欄上的圖示樣板（runstate 在選了「獲得X」後自己存的，存在 local/skills/_bar/）"""
-    return [(p.stem.split("_")[0], norm_icon(img)) for p in localdata.icon_files(BAR)
+def bar_sub(char=None):
+    """技能欄樣板的資料夾：一般的 skills/_bar/；角色專屬的 skills/_bar/<頭像編號>/
+    （開了遊戲的「套用造型專屬特效」，角色自帶的技能在欄上是那個角色的造型圖示）"""
+    return f"{BAR}/{char}" if char else BAR
+
+
+def load_bar_library(char=None):
+    """skills/_bar/系列_時間.png：技能欄上的圖示樣板（runstate 自己學的，存在 local/skills/_bar/）。
+    給 char 就只讀那個角色的 skills/_bar/<char>/"""
+    return [(p.stem.split("_")[0], norm_icon(img)) for p in localdata.icon_files(bar_sub(char))
             if (img := imread(p)) is not None]
 
 
@@ -1142,6 +1178,7 @@ class Detector:
             self.stage = None
         self.lib = load_library()
         self.bar_lib = load_bar_library() + self.lib  # 技能欄：先放自己學的欄樣板
+        self.char, self.char_bar = None, []  # 這場角色（頭像編號）專屬的技能欄樣板，set_char 換
         try:
             import cards as cardmod
             self.db = cardmod.CardDB()
@@ -1153,6 +1190,13 @@ class Detector:
         except Exception as e:
             print(f"[warn] 卡片資料庫載入失敗，只用系列優先順序：{e}")
             self.db = None
+
+    def set_char(self, char):
+        """新的一場：換成這個角色（大廳主角頭像編號）的技能欄樣板，不知道角色就只用一般的"""
+        if char != self.char:
+            self.char, self.char_bar = char, load_bar_library(char) if char else []
+            if self.char_bar:
+                print(f"[bar ] 角色 {char} 的技能欄樣板 {len(self.char_bar)} 張")
 
     def battle(self, small):
         """確認目前在戰鬥畫面：一定要有左上角暫停鈕，另外 Wave / 愛心 / 血條 / 右側技能欄 至少要有 2 項"""
@@ -1258,7 +1302,7 @@ class Detector:
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
             res.update(ult=ult_ring(s), lit=screen_lit(s),
-                       slots=bar_slots(s, self.bar_lib, icons), bar_icons=icons,
+                       slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s),
                        ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
         return res
 
@@ -1291,11 +1335,14 @@ def setup_state(cfg, det):
                 return None, None, None
         rs = runstate.RunState(t, cfg, det.db)
 
-        def learn(cat, icon):
-            imwrite(localdata.new_icon_path(f"{cat}_{int(time.time() * 1000)}", BAR), icon)
-            det.bar_lib.insert(0, (cat, norm_icon(icon)))
+        def learn(cat, icon, char=None):
+            imwrite(localdata.new_icon_path(f"{cat}_{int(time.time() * 1000)}", bar_sub(char)), icon)
+            lib = det.bar_lib if not char else det.char_bar if char == det.char else None
+            if lib is not None:  # 角色的造型圖示只放進那個角色的樣板庫，別混進一般的
+                lib.insert(0, (cat, norm_icon(icon)))
 
         rs.on_learn = learn
+        rs.on_char = det.set_char
         br = brainmod.Brain(t, cfg, det.db)
         learned = "照你在模擬選卡學到的選法" if cfg.get("brain_taste") or cfg.get("brain_weights") else "預設選法（還沒在模擬選卡學過）"
         print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），依局面選卡：{learned}")
@@ -1553,7 +1600,8 @@ def run(cfg, adv_flag=False):
             elif shown_battle and battle and (not rs.active or rs.outcome and time.time() - rs.outcome_t > 60):
                 rs.begin()
             if kind is None and battle and res.get("slots"):
-                rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2))
+                rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2),
+                          res.get("bar_nums") if res.get("lit", 0) >= NUM_LIT else None)
             # 訓練資料：戰鬥中每 LIVE_EVERY 秒讀波數／經過時間（約 0.1 秒），結束畫面讀忍術傷害量和打到第幾波
             try:
                 import battleinfo
@@ -1568,7 +1616,7 @@ def run(cfg, adv_flag=False):
                     gap = END_EVERY if (rs.end_info or {}).get("damage") else END_RETRY
                     if end_n < END_MAX and time.time() - end_t >= gap:
                         end_t, end_n = time.time(), end_n + 1
-                        rs.on_end_read(battleinfo.read_end(res["s"], lambda ic: identify(ic, det.bar_lib)), screen)
+                        rs.on_end_read(battleinfo.read_end(res["s"], lambda ic: identify(ic, det.char_bar + det.bar_lib)), screen)
                 if kind == "wheel" and last_kind != "wheel":
                     rs.event("wheel")
             except Exception as e:

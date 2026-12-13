@@ -113,6 +113,11 @@ class Collector:
             rel = p.relative_to(src)
             if rel.parts[0] == "_unknown":
                 continue
+            if rel.parts[0] == "_bar" and len(rel.parts) == 3:  # 角色專屬的技能欄樣板：角色編號照合併表換
+                char = localdata._resolve(self.aliases["characters"], rel.parts[1])
+                if not char:
+                    continue
+                rel = Path("_bar", char, rel.name)
             dst_dir = localdata.SHARED_SKILLS / rel.parent
             b = p.read_bytes()
             if dst_dir.is_dir() and any(q.read_bytes() == b for q in dst_dir.glob("*.png")):

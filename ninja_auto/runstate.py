@@ -9,10 +9,12 @@
   1. 技能欄圖示（identify；欄上的圖示小、常在冷卻，只採用亮著且相似度夠的）
   2. 選卡：選了「獲得X」就有 X；選了 X 的升級卡也表示有 X
   3. 出卡：出現 X 的升級卡 = 已經有 X
-選了「獲得X」之後，原本空著、之後亮起來的那一格一定是 X → 存成技能欄樣板 skills/_bar/X_*.png，
-之後技能欄辨識會更準（欄上的圖示跟選卡畫面的大圖示長得不完全一樣，進化後也會換圖示）。
-開場技能的那幾格也一樣（知道開場技能後，前幾格第一名是開場技能之一就存；被認成別的系列、
-只剩一個開場技能沒對到的那格也存成它，見 _learn_start）。
+技能欄樣板（skills/_bar/X_*.png）只用升級次數存：選了 X 的升級卡後只有某一格右下的升級次數變了，
+那格一定是 X（_check_num → _learn_known）。2026-12-14 使用者要求：以前也用相似度、只剩一格沒對到、
+選了「獲得X」後第一個亮起來的格子存，開場還沒認對就離開戰鬥會存到錯的樣板。
+欄上的圖示跟選卡畫面的大圖示長得不完全一樣，進化後也會換圖示，有樣板技能欄辨識會更準。
+開場技能裡角色自帶的存成那個角色專屬的 skills/_bar/<頭像編號>/：開了遊戲的「套用造型專屬特效」，
+角色自帶的技能在欄上是那個角色的造型圖示（飾品給的、戰鬥中選到的不會變）。
 
 紀錄（之後訓練選卡模型用，欄位說明見 docs/dev/brain.md 的「每場紀錄」）：
   logs/decisions.jsonl  每次選卡一筆（選之前的狀態、戰鬥進度、選項和打分、選了哪個、誰選的）
@@ -21,11 +23,12 @@
   logs/characters.json  角色（大廳主角頭像編號 pXXXX）→ 出現次數、開場技能、用過的配裝名稱
 
 角色用大廳的主角頭像認（stageinfo），不用開場技能判斷：不同角色可能技能一樣，
-特殊角色的技能在技能欄上是特殊造型（認不出來）。技能欄認不出開場技能時，用這個角色以前的開場技能補。
+開了造型專屬特效時角色自帶的技能在技能欄上是造型圖示（學到角色專屬樣板前認不出來）。
+技能欄認不出開場技能時，用這個角色以前的開場技能補。
 """
 import json
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 import localdata
@@ -50,11 +53,59 @@ BAR_VOTES = 3       # 同一格同一系列看到幾次才算數
 # 存技能欄樣板前要連續 3 張「穩定亮著」。2026-12-08 以前是 亮 > 0.85：沙暴圖示帶灰沙色，完全亮著也只有
 # 變灰 0.14~0.15、亮 0.83~0.85，永遠存不成樣板。冷卻中（shots/ 實測）變灰 0.29~0.61、亮 0.38~0.52
 LIT_GRAY, LIT_BRIGHT = 0.2, 0.75
-LEARN_WAIT = 30     # 選了「獲得X」後幾秒內要看到新的一格亮起來
 BAR_MAX_TPL = 4     # 每個系列最多存幾張技能欄樣板
-START_LEARN_MIN = 0.4  # 開場技能那格第一名至少這樣才存成樣板（太低可能是畫面被蓋住）
-START_DUP_GAP = 0.08   # 兩格第一名是同一個開場技能、都沒投票確定時，分數至少差這麼多才分得出哪格是它
 START_FRAMES = 20   # 定開場技能前至少看幾張技能欄（第一次選卡前；選卡時還沒認出就選完再看這麼多張）
+# 升級次數（技能欄每格右下的白字，auto_skill.bar_nums）：選卡前最近 NUM_FRAMES 張多數決，回到戰鬥後最近的
+# NUM_FRAMES 張每一張都跟它不一樣、彼此一樣、而且有字（≥ NUM_MIN_PX 點）才算變了（特效、彈出畫面偶爾蓋住一張）。
+# 不一樣 = 白點不同的至少 NUM_DIFF 點、而且佔兩邊白點聯集 NUM_RATIO 以上。
+# 數字要等選到的卡飛到技能欄才跳（2026-12-14 實機：沙暴 2→3，回到戰鬥的頭幾張還是 2），所以回到戰鬥後
+# 一張張滑著看，最多等 NUM_WAIT 秒。2026-12-14 recent_shots（每秒一張）重播 14 次選卡：升級卡都有對到那一格
+NUM_FRAMES = 5
+NUM_DIFF = 25
+NUM_RATIO = 0.3
+NUM_MIN_PX = 30
+NUM_WAIT = 8
+
+
+def bar_sub(char=None):
+    """技能欄樣板的資料夾（同 auto_skill.bar_sub）：一般的 _bar、角色專屬的 _bar/<頭像編號>"""
+    return f"_bar/{char}" if char else "_bar"
+
+
+def num_stable(frames, n=NUM_FRAMES):
+    """最近 n 張的升級次數白字遮罩，每格多數決；張數不夠回傳 None"""
+    import numpy as np
+    frames = list(frames)[-n:]
+    if len(frames) < n:
+        return None
+    out = []
+    for i in range(5):
+        ms = [f[i] for f in frames if i < len(f) and f[i] is not None]
+        out.append(np.sum(ms, axis=0) * 2 > len(ms) if len(ms) == n else None)
+    return out
+
+
+def _num_diff(b, a):
+    diff, union = int((b ^ a).sum()), int((b | a).sum())
+    return diff >= NUM_DIFF and diff >= NUM_RATIO * union
+
+
+def num_changed(before, frames):
+    """升級次數變了的格子（第幾格，0 起算）：before = 選卡前的多數決，frames = 回到戰鬥後的每一張都跟它不一樣、
+    彼此一樣（跟這幾張的多數決沒差）、而且有字（升級後至少是 1）"""
+    frames = list(frames)
+    after = num_stable(frames, len(frames)) if frames else None
+    if after is None:
+        return []
+    out = []
+    for i, b in enumerate(before):
+        a0 = after[i]
+        if b is None or a0 is None or int(a0.sum()) < NUM_MIN_PX:
+            continue
+        aa = [f[i] if i < len(f) else None for f in frames]
+        if all(a is not None and _num_diff(b, a) and not _num_diff(a0, a) for a in aa):
+            out.append(i)
+    return out
 
 
 def _append(path, obj):
@@ -94,7 +145,8 @@ class RunState:
         self.ever_ended = False    # 看過大廳/結算 = 之後開始的每一場都是完整的
         self.outcome = None        # (kind, stars)：看到結算/失敗，等離開時才寫檔
         self.outcome_t = 0.0
-        self.on_learn = None       # callback(category, icon)：存了新的技能欄樣板
+        self.on_learn = None       # callback(category, icon, char=None)：存了新的技能欄樣板（給 char = 角色專屬的）
+        self.on_char = None        # callback(char)：新的一場知道角色了（auto_skill 換成這個角色的技能欄樣板）
         self.next_stage = {}       # 大廳/「?」畫面讀到的關卡資訊，下一場開始時帶進去
         self.stage = None
         self.info_cache = {}       # 第幾關 → 「?」讀到的妖魔：重複進入同一關時不會再點「?」，靠這個補上這場的妖魔
@@ -112,12 +164,14 @@ class RunState:
         self.slot_votes = [Counter() for _ in range(5)]
         self.slot_lit = [False] * 5  # 這格看過亮著
         self.picks = []
-        self.pending_learn = None    # (系列, 第幾格, 期限)
-        self.start_learned = set()   # 這場已經處理過技能欄樣板的開場技能（每個系列一場一次）
+        self.tpl_learned = set()     # 這場已經處理過技能欄樣板的系列（每個系列一場一次）
         self.offer_proof = []        # 出過升級卡（資料庫認得的卡）的系列，照看到的順序：這場一定有
         self.start_extra = []        # 出卡證明是開場、但原本的開場還有沒證實的（不知道哪個錯）：先另外放，不寫紀錄、不對配裝
         self.unknown_pick = False    # 這場有不知道選了什麼的卡（你自己選）：出卡分不出是開場的還是選到的
         self.lit_streak = [0] * 5
+        self.slot_known = {}         # 第幾格 → 系列：選了升級卡後只有那格的升級次數變了（確定，不再投票）
+        self.num_hist = deque(maxlen=NUM_FRAMES)  # 最近幾張技能欄的升級次數白字遮罩
+        self.num_pending = None      # 選了升級卡、等回到戰鬥比升級次數：{fams, before, t}
         self.bar_frames = 0
         self.pick_frame = 0          # 第一次選卡時已經看了幾張技能欄
         # 訓練資料：戰鬥進度、結束畫面、事件、證據截圖
@@ -136,6 +190,8 @@ class RunState:
         if cached and not self.stage.get("monsters"):  # 重複進入同一關：這次沒點「?」，用上次讀的妖魔
             self.stage.update(cached, monsters_from="cache")
         self.char = (self.stage or {}).get("char")  # 主角頭像編號
+        if self.on_char:
+            self.on_char(self.char)
         self.known_start = self._char_start(self.char)
         self.loadout_start = self._loadout_start()
         who = f"，角色 {self.char}" + (f"（以前開場：{'+'.join(self.known_start)}）" if self.known_start else "")             if self.char else ""
@@ -320,6 +376,9 @@ class RunState:
     def event(self, what):
         if self.active:
             self.events.append([round(time.time() - self.t0, 1), what])
+            if what == "wheel":  # 轉盤隨機升級好幾個技能：升級次數變了分不出是哪張卡
+                self.num_pending = None
+                self.num_hist.clear()
 
     def save_shot(self, tag, img):
         """這場的證據截圖（例如陰陽之鏡第一次選卡：上方有這場的妖魔），每種一場只存一次"""
@@ -343,11 +402,15 @@ class RunState:
         nid = self.tree.resolve(name, "")
         return self.tree.nodes[nid].category if nid else None
 
-    def on_bar(self, slots, icons=None, lit=True):
-        """一般戰鬥畫面：slots = [(名稱, 相似度, 變灰, 亮), ...]，icons = 5 格圖示（存樣板用）"""
+    def on_bar(self, slots, icons=None, lit=True, nums=None):
+        """一般戰鬥畫面：slots = [(名稱, 相似度, 變灰, 亮), ...]，icons = 5 格圖示（存樣板用），
+        nums = 5 格升級次數的白字遮罩（畫面完全亮著才給，選卡淡入淡出時不給）"""
         if not self.active or not slots or not lit:
             return
         self.bar_frames += 1
+        if nums is not None:
+            self.num_hist.append(nums)
+            self._check_num()
         for i, (name, sim, gray, bright) in enumerate(slots[:5]):
             on = gray < BAR_GRAY
             stable = gray < LIT_GRAY and bright > LIT_BRIGHT  # 穩定亮著（存樣板用），不是冷卻中
@@ -356,7 +419,7 @@ class RunState:
                 continue
             self.slot_lit[i] = True
             cat = self.category(name)
-            if cat and sim >= BAR_SIM:
+            if cat and sim >= BAR_SIM and i not in self.slot_known:
                 self.slot_votes[i][cat] += 1
                 if self.slot_votes[i][cat] == BAR_VOTES and cat not in self.state.families:
                     self.state.add_family(cat)
@@ -365,8 +428,7 @@ class RunState:
             self._resolve_start()
         elif self.start_from not in ("bar", "offer"):
             self._fix_start()  # 還有沒證實的開場技能：技能欄看清楚了就可能確定舊的是錯的
-        self._learn(slots, icons)
-        self._learn_start(slots, icons)
+        self._learn_known(slots, icons)
 
     def bar_families(self):
         out = []
@@ -417,6 +479,9 @@ class RunState:
 
     def mark_unknown_pick(self):
         """出卡後沒經過 on_pick（自動選技能卡關著、你自己選）：這場選到哪些新系列不知道了"""
+        if self.active:  # 不知道升級了什麼：升級次數變了也分不出是哪張卡
+            self.num_pending = None
+            self.num_hist.clear()
         if self.active and not self.unknown_pick:
             self.unknown_pick = True
             print("[run ] 這場有你自己選的卡，之後出的卡不再拿來修正開場技能")
@@ -480,112 +545,112 @@ class RunState:
         self.start_extra = extra
         print(f"[run ] 出了升級卡，{'、'.join(extra)} 也是開場技能；{'、'.join(unsure)} 還沒證實，先不拿掉")
 
-    def _learn(self, slots, icons):
-        if not self.pending_learn or icons is None:
-            return
-        cat, idx, until = self.pending_learn
-        if time.time() > until or idx >= len(slots):
-            self.pending_learn = None
-            return
-        if self.lit_streak[idx] < 3:
-            return
-        self.pending_learn = None
-        name, sim = slots[idx][0], slots[idx][1]
-        if self.category(name) == cat and sim >= 0.75:
-            return  # 已經認得很好
-        if len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
-            return
-        if self.on_learn:
-            self.on_learn(cat, icons[idx])
-        print(f"[state] 技能欄第 {idx + 1} 格是剛選的 {cat}（原本認成 {name} {sim:.2f}），存成技能欄樣板")
+    def _num_pick(self, nid, root):
+        """選了一張卡：升級卡就記下選之前的升級次數，回到戰鬥後比哪一格變了（_check_num）。
+        連續選好幾張（中間沒回到戰鬥）就一起記，只有一張是升級卡才分得出來"""
+        if self.num_pending:  # 上一張還沒對出來：用到目前為止的畫面最後判斷一次
+            self._check_num(final=True)
+        if root:
+            return  # 新技能多一格，沒有升級次數
+        n = self.tree.nodes[nid] if nid else None
+        # 跨系列的卡（秘遁術增幅）、角色大招卡、對不到節點的卡：不知道升級欄上哪一格
+        fam = n.category if n and not n.cross and n.category in self.tree.categories else None
+        if self.num_pending:  # 上一張選完還沒回到戰鬥（連續選卡）：一起記，只有一張是升級卡才分得出來
+            self.num_pending["fams"].append(fam)
+        else:
+            before = num_stable(self.num_hist)
+            self.num_pending = {"fams": [fam], "before": before, "t": time.time()} if before else None
+        self.num_hist.clear()
 
-    def expected_start(self):
-        """(開場技能, 從哪知道的)，存技能欄樣板用：這場配裝在面板填的 > 這個角色以前的 > 技能欄認出來的。
-        技能欄只認出一部分（另一格分數不到 BAR_SIM）時也用前兩個，存了樣板之後技能欄才認得出來；
-        技能欄很確定認出了前兩個沒有的系列，就照技能欄（填的或以前的可能不是這場的）"""
-        bar = self.start if self.start_from in ("bar", "offer") else None
-        proved = self.proved_start()
-        if self.start is None:  # 開場還沒定案：技能欄投票確定的格子也算（扣掉這場選到的新系列）
-            fams = self.bar_families()
-            n = len(fams) - sum(1 for p in self.picks if p.get("root"))
-            bar = fams[:n] if n > 0 else None
-        for cand, src in ((self.loadout_start, "出戰組合設定"), (self.known_start, "角色以前的")):
-            if cand and (not bar or set(bar) <= set(cand)) and set(proved) <= set(cand):
-                return list(cand), src
-        st = list(bar or self.start or [])
-        extra = [c for c in self.start_extra + proved if c not in st]
-        extra = list(dict.fromkeys(extra))
-        src = "技能欄" if bar else "角色以前的" if st else ""
-        if extra:  # 填的/以前的跟出卡對不上：至少有出卡證明的那幾個
-            st += extra
-            src = f"{src}＋出卡" if src else "出卡"
-        return (st, src) if st else (None, "")
-
-    def _learn_start(self, slots, icons):
-        """開場技能的那幾格（技能欄最前面 len(開場) 格）也存成技能欄樣板：選卡畫面的大圖示跟欄上的
-        不像（閃電雲在欄上只有 0.45~0.58），沒有欄樣板的話開場技能永遠過不了 BAR_SIM，每場都只能用以前的補。
-        每個系列一場存一張，兩種情況會存：
-          1. 某格第一名剛好是開場技能之一、而且分數不夠好（0.4~0.75）
-          2. 某格被認成同場另一個開場技能（或認不出來）而且分數不高（< BAR_SIM），其他開場的格子都對到開場技能、
-             只剩一個開場技能沒對到 → 這格就是它（2026-12-10 使用者要求；閃電網在欄上可能被認成長得像的閃電雲）"""
-        if self.start is None and self.bar_frames < START_FRAMES:
-            return  # 開場技能還沒定案：先多看幾張、等技能欄投票，別只憑一張畫面的第一名就存
-        exp, src = self.expected_start()
-        if not exp or icons is None:
+    def _check_num(self, final=False):
+        """選了 X 的升級卡、回到戰鬥後只有一格的升級次數變了 → 那格是 X（2026-12-14 使用者要求：
+        開了造型專屬特效，角色自帶的技能是造型圖示，好幾格認不出來時靠這個對格子）。
+        數字跳得比回到戰鬥晚：每張新畫面都看最近 NUM_FRAMES 張，剛好一格變了就採用；
+        超過 NUM_WAIT 秒、或 final（又選了下一張卡）還對不出來就放棄"""
+        p = self.num_pending
+        if not p:
             return
-        k = min(len(exp), len(slots), len(icons))
-        cats = [self.category(s[0]) for s in slots[:k]]
-        voted = [v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
-                 for v in self.slot_votes[:k]]
-        got = {self.tree.nodes[p["node"]].category for p in self.picks if p.get("root") and p.get("node")}
-        lit = next((j for j, v in enumerate(self.slot_lit) if not v), len(self.slot_lit))
-        # 每格對到的開場技能：技能欄投票確定的，或第一名是開場技能之一、分數不太低的
-        labels = [voted[j] or (cats[j] if cats[j] in exp and slots[j][1] >= START_LEARN_MIN else None)
-                  for j in range(k)]
-        for i, (name, sim, _gray, _bright) in enumerate(slots[:k]):
-            if self.lit_streak[i] < 3:
+        fams = p["fams"]
+        ok = len(fams) == 1 and fams[0] is not None
+        changed = num_changed(p["before"], self.num_hist) if ok and len(self.num_hist) >= NUM_FRAMES else []
+        if len(changed) != 1:
+            if changed:
+                p["last"] = changed
+            give_up = time.time() - p["t"] > NUM_WAIT or (final and len(self.num_hist) >= NUM_FRAMES) \
+                or (not ok and len(self.num_hist) >= NUM_FRAMES)
+            if give_up:
+                self.num_pending = None
+                if ok and p.get("last"):
+                    print(f"[state] 選了 {fams[0]} 的升級卡，升級次數變了第 "
+                          f"{'、'.join(str(i + 1) for i in p['last'])} 格，對不出來")
+            return
+        self.num_pending = None
+        i, fam = changed[0], fams[0]
+        old = self.slot_known.get(i)
+        other = next((j for j, f in self.slot_known.items() if f == fam and j != i), None)
+        if old == fam:
+            return
+        if old or other is not None:
+            print(f"[state] 升級次數說第 {i + 1} 格是 {fam}，跟之前的（{old or f'第 {other + 1} 格'}）不合，不採用")
+            return
+        self._drop_wrong_vote(i, fam)
+        self.slot_known[i] = fam
+        self.slot_votes[i] = Counter({fam: BAR_VOTES})
+        if fam not in self.state.families:
+            self.state.add_family(fam)
+        print(f"[state] 選了 {fam} 的升級卡，技能欄第 {i + 1} 格的升級次數變了 → 第 {i + 1} 格是 {fam}")
+
+    def _drop_wrong_vote(self, i, fam):
+        """第 i 格之前被投票認成別的系列（造型圖示被認錯，例：沙暴的紫玫瑰被認成隕石 0.60），升級次數證明是 fam：
+        那個系列沒有別的證據（不是這場選到的、沒出過它的升級卡、別格沒投它）就從這場的系列和開場技能拿掉"""
+        v = self.slot_votes[i]
+        prev = v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
+        if not prev or prev == fam or prev in self._got() or prev in self.offer_proof:
+            return
+        if any(j != i and w and w.most_common(1)[0][0] == prev and w.most_common(1)[0][1] >= BAR_VOTES
+               for j, w in enumerate(self.slot_votes)):
+            return
+        if prev in self.state.families:
+            self.state.families.remove(prev)
+        if self.start and prev in self.start:
+            self.start = list(dict.fromkeys(fam if c == prev else c for c in self.start))
+            print(f"[run ] 開場技能修正：第 {i + 1} 格是 {fam}，不是 {prev} → {'+'.join(self.start)}")
+        print(f"[state] 技能欄第 {i + 1} 格之前認成 {prev}，升級次數證明是 {fam}，這場拿掉 {prev}")
+
+    def _tpl_char(self, cat):
+        """開場技能的技能欄樣板存哪個角色的資料夾：角色自帶的存角色專屬的（造型圖示只有角色自帶的技能有），
+        飾品給的存一般的。面板沒標哪些是角色自帶的就全算角色的；不知道角色回傳 None（一般的）"""
+        if not self.char:
+            return None
+        try:
+            own = self.own()
+        except Exception:
+            own = None
+        return self.char if own is None or cat in own else None
+
+    def _learn_known(self, slots, icons):
+        """升級次數對出來的格子（slot_known）存成技能欄樣板：選了它的升級卡、只有那格數字變，一定是它。
+        那格穩定亮著（不在冷卻）、認得不夠好（< 0.75）才存，每個系列一場一張。
+        這場選到的系列存一般的；開場技能裡角色自帶的存角色專屬的（_tpl_char）"""
+        if icons is None or not self.slot_known:
+            return
+        got = self._got()
+        for i, fam in self.slot_known.items():
+            if fam in self.tpl_learned or i >= len(slots) or i >= len(icons) or self.lit_streak[i] < 3:
                 continue
-            cat = cats[i]
-            # 第一名是開場技能，但另一格才是它（例：閃電網那格被認成同場的閃電雲）→ 當成認錯。
-            # 投票確定的格子一律是正主；都沒投票就比同樣認成它的格子，分數差不到 START_DUP_GAP 就先不存
-            dup = False
-            if cat in exp and voted[i] != cat:
-                if any(j != i and voted[j] == cat for j in range(k)):
-                    dup = True
-                else:
-                    rival = max((slots[j][1] for j in range(k) if j != i and cats[j] == cat), default=None)
-                    if rival is not None and rival >= sim + START_DUP_GAP:
-                        dup = True
-                    elif rival is not None and rival > sim - START_DUP_GAP:
-                        continue  # 分不出哪格才是它，等分數差距夠大
-            if cat in exp and not dup:
-                if cat in self.start_learned or sim < START_LEARN_MIN:
-                    continue
-                self.start_learned.add(cat)
-                if sim >= 0.75:
-                    continue  # 已經認得很好
-                why = f"相似度 {sim:.2f}"
-            else:
-                if sim >= BAR_SIM or cat in got or voted[i] in got or i >= lit - len(got):
-                    continue  # 很像別的系列（開場技能可能記錯）/ 是這場選到的技能 / 不在開場那幾格
-                if (cat is not None and cat not in exp) or (voted[i] and voted[i] not in exp):
-                    continue  # 第一名/投票是開場以外的系列：可能是預期的開場記錯（換了飾品、面板沒改），不存
-                others = [labels[j] for j in range(k) if j != i]
-                if not all(c in exp for c in others):
-                    continue  # 其他開場的格子還沒全部對到開場技能，分不出這格是哪個
-                left = set(exp) - set(others)
-                if len(left) != 1:
-                    continue
-                cat = left.pop()
-                if cat in self.start_learned:
-                    continue
-                self.start_learned.add(cat)
-                why = f"認成 {name or '?'} {sim:.2f}，開場技能（{src}）只剩它沒對到"
-            if len(localdata.icon_files("_bar", f"{cat}_*.png")) >= BAR_MAX_TPL:
+            self.tpl_learned.add(fam)
+            name, sim = slots[i][0], slots[i][1]
+            if self.category(name) == fam and sim >= 0.75:
+                continue  # 已經認得很好
+            ch = None if fam in got else self._tpl_char(fam)
+            if len(localdata.icon_files(bar_sub(ch), f"{fam}_*.png")) >= BAR_MAX_TPL:
                 continue  # 樣板夠多了
             if self.on_learn:
-                self.on_learn(cat, icons[i])
-            print(f"[state] 技能欄第 {i + 1} 格是開場技能 {cat}（{why}），存成技能欄樣板")
+                self.on_learn(fam, icons[i], ch)
+            what = "剛選的" if fam in got else "開場技能"
+            where = f"角色 {ch} 的" if ch else ""
+            print(f"[state] 技能欄第 {i + 1} 格是{what} {fam}（升級次數對出來的，原本認成 {name or '?'} {sim:.2f}），"
+                  f"存成{where}技能欄樣板")
 
     # ---------- 選卡 ----------
     def node_of(self, card):
@@ -674,7 +739,9 @@ class RunState:
                     o["score"] = round(float(sc), 3)
         _append(DECISIONS, {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "run": self.run_id, "mode": self.mode(), "state": snap,
                             "options": opts, "chosen": i, "by": by, "how": how})
-        if i is None:
+        if i is None:  # 不知道選了哪張：升級次數變了也分不出是哪張卡
+            self.num_pending = None
+            self.num_hist.clear()
             return
         c = cards[i]
         nid = c.get("node")
@@ -683,11 +750,7 @@ class RunState:
             self.pick_frame = self.bar_frames  # 開場技能還沒定：選完卡回到戰鬥後再看幾張技能欄（_resolve_start）
             if self.bar_frames < START_FRAMES:
                 print(f"[run ] 第一次選卡時技能欄才看了 {self.bar_frames} 張，選完再看 {START_FRAMES} 張才定開場技能")
-        self.pending_learn = None
-        if root and self.bar_frames >= 10:  # 新系列會出現在技能欄第一個空格（之前一直沒亮過的那格）
-            idx = next((j for j, v in enumerate(self.slot_lit) if not v), None)
-            if idx is not None and not any(self.slot_lit[idx:]):
-                self.pending_learn = (self.tree.nodes[nid].category, idx, time.time() + LEARN_WAIT)
+        self._num_pick(nid, root)
         if nid:
             self.state.take(nid)
         self.picks.append({"id": c.get("id", ""), "node": nid, "root": root, "by": by})

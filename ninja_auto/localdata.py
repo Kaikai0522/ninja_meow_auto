@@ -331,6 +331,22 @@ def pending_aliases():
     return out
 
 
+def _move_bar_dirs(mapping):
+    """角色編號合併了：本機的角色專屬技能欄樣板 local/skills/_bar/<舊編號>/ 搬到新編號（刪掉的角色不動）"""
+    import shutil
+    for old, new in mapping.items():
+        src = LOCAL_SKILLS / "_bar" / old
+        if not new or new == old or not src.is_dir():
+            continue
+        dst = LOCAL_SKILLS / "_bar" / new
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in src.glob("*.png"):
+            if not (dst / p.name).exists():
+                shutil.move(str(p), str(dst / p.name))
+        if not any(src.iterdir()):
+            src.rmdir()
+
+
 def apply_aliases(say=print):
     """作者在共用 aliases.json 合併／刪掉的編號：本機的出現次數併過去、本機的那份拿掉、紀錄檔改寫。
     可以重跑（套用完才記進 local/aliases_applied.json；改寫紀錄檔重跑也一樣，舊編號已經不在了）"""
@@ -350,6 +366,8 @@ def apply_aliases(say=print):
             if o and new and not o.get(REMOVED):
                 add_stats(over.setdefault(new, {}), o)
         write_json(st.local_index, over)
+        if folder == "characters":
+            _move_bar_dirs(todo)
         mapping.update(todo)
         done.setdefault(folder, []).extend(todo)
     if mapping:
