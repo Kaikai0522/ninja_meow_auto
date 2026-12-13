@@ -20,6 +20,7 @@ Windows 關機/登出途中新開的程式會啟動失敗，跳「應用程式�
 - **殘影過濾 `GhostFilter`**（2026-12-09 回報）：有人的 Google Play 遊戲，WGC 每 0.1 秒在現在的畫面（結算）和幾分鐘前的 Loading 之間跳，Loading 那張每次逐像素相同。戰鬥判定一直切換、結算等不到連續 2 秒 3 星而 90 秒逾時。不開工具只用 Discord 直播（也是 WGC）一樣閃，使用者自己看正常，原因是 Windows 的 MPO（見下一點），工具這邊先把舊畫面濾掉。回呼裡每 4 像素取樣算 CRC，同一張在 3 秒內「隔著別張又回來」3 次、且沒有別張也回來 2 次以上，就當殘影丟掉；認定後 3 秒內還出現就繼續擋。回報的 180 張截圖只漏過剛開始的 3 張；正常動畫、兩張交替、靜止畫面都不丟；本機 8 秒 197 張丟 0 張。限制：真實畫面完全靜止又夾著殘影時分不出誰是殘影，就都不擋。
   - **原因：Windows 的 MPO（多平面疊加）**。MPO 開著時，DWM 可以把 crosvm 的 DirectComposition 交換鏈直接升到顯示卡的疊加層，由螢幕硬體直接顯示，DWM 不再把它合成進視窗畫面。使用者在螢幕上看到的是疊加層，所以正常；WGC（這個工具、Discord、OBS 視窗擷取）拿的是 DWM 的畫面，會在新畫面和「升到疊加層那一刻 DWM 最後合成的那張」之間交替，所以殘影是某個時間點凍住的畫面（回報裡一次是 Loading，一次是 Wave 7）。關掉 MPO，DWM 每格都自己合成，擷取就正常。**根治（使用者自己改，工具不動系統設定）**：登錄檔 `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\Dwm` 新增 DWORD（32 位元）`OverlayTestMode` = 5，重新開機（專案根目錄附了 `修正截圖閃爍/修正閃爍（關閉MPO）.reg`、`還原MPO.reg`，UTF-16 LE + BOM、CRLF，regedit 才讀得懂；**定案**（2026-12-09）：使用者說這是例外情況，不放進面板，只用 .reg 檔＋日誌提示＋通知＋README；解法來自 [Reddit](https://www.reddit.com/r/googleplay/comments/1qryv03/desktop_google_play_games_flickering_on_discord/)）。
   - 佐證：作者電腦（RTX 4070 Ti SUPER、驅動 610.88）主螢幕 dxdiag 寫 MPO MaxPlanes 4，但登錄檔早就設了 `OverlayTestMode=5`，所以一直重現不出來。[NVIDIA 論壇](https://www.nvidia.com/en-us/geforce/forums/geforce-graphics-cards/5/591636/google-play-games-on-pc-crosvmvulkan-window-flick/)的 RTX 5080 回報換成內顯就好，也符合（內顯不把這種畫面升到疊加層）。crosvm 繪圖程序載入 `vulkan-1`/`nvoglv64` + `d3d11`/`dcomp`：Vulkan 畫、D3D11 + DirectComposition 呈現。
+  - 一次認定裡濾掉 `LOG_DROPS`（3）張才寫日誌：靜止畫面（例如選卡停手、等使用者自己選）偶爾被誤判、只濾掉 1 張，日誌寫出來使用者會以為又出錯（2026-12-14）。
   - 一次認定裡濾掉 `NOTIFY_DROPS`（10）張時（每個程序一次，`GhostFilter.hinted`）跳 `notify`「截圖會閃爍」（2026-12-10 使用者要求：有閃爍要通知，不能只寫日誌）。不是一認定就通知：同一天關了 MPO 的電腦在選卡畫面誤判一次（靜止畫面剛好回來 3 次，只濾掉 1 張、畫面沒閃），跳了通知；真的殘影每 0.1 秒夾一次，1～2 秒就到 10 張。通知內容：沒設 `OverlayTestMode=5` 就寫「雙擊 .reg 檔、重新開機」（日誌也印），已經關了 MPO 還閃就請使用者出錯時按「回報問題」。問題回報「環境.txt」寫顯示卡、驅動、crosvm 用哪張卡（`bugreport.gpu_info`）和 MPO 有沒有關（`bugreport.mpo_state`）。
 - WGC 開不起來（沒裝、系統不支援、3 秒沒送畫面）才退回下面的 PrintWindow。
 - 退回時：`PrintWindow(PW_RENDERFULLCONTENT)` 擷取標題含 `win_title` 的頂層視窗底下 class `CROSVM_*` 的子視窗 = 只有遊戲畫面（頂層視窗含 Google Play 的標題列/側欄）。被蓋住也抓得到，最小化抓不到。
@@ -33,7 +34,7 @@ Windows 關機/登出途中新開的程式會啟動失敗，跳「應用程式�
 - **`Window.tap` 每下加 ±3 像素隨機偏移且跟上一下不同，別拿掉**：使用者從工作列把遊戲叫到前景再切走後，按在跟上一下完全相同的位置會沒反應（選卡三個位置固定，所以整場點不到、看起來在狂點左上角）；按在旁邊幾像素就點到、之後恢復。只先 MOUSEMOVE 到旁邊再按回原位、不送啟用訊息、按久一點、WM_MOUSEACTIVATE、送給 subWin 都沒用。上一下可能是別的程序點的，所以用隨機。重現：SetForegroundWindow 遊戲頂層視窗（先送 Alt）→ 切回原視窗 → 在選卡畫面點跟上一下相同的座標。
 - **選卡只點一下**：0.15 秒內連點兩下會讓同一組卡一直選不到。太早點（卡片還在進場）只是沒反應，主迴圈 0.8 秒後看到卡還在會再點；快速路徑也要等卡片停住（`settled`）才點（不等時一場 35 次有 15 次第一下沒吃到）。
 - **點了沒反應要重點**（使用者 2026-12-08）：背景點擊送出去不知道遊戲有沒有吃到，每個點擊都要看下一張畫面有沒有變、沒變就再點。選卡、轉盤、大廳進入關門、結算確認（主迴圈每 3 秒重按，到 `advance_timeout` 才停）、「?」的開/關、Boss 說明框、配裝選單都有；只點一下就不管的流程會卡在那個畫面（2026-12-08 第 193 關卡在「?」）。
-- 同一組卡點了 `card_max_tries`（3）次還在就停手並通知，印出 `Window.diag()`（游標/前景/視窗位置）。
+- 同一組卡點了 `card_max_tries`（4）次還在就停手並通知，印出 `Window.diag()`（游標/前景/視窗位置）。重點要越隔越久（`CARD_RETRY_GAPS`：第 1 下照 `after_tap_delay`，之後 1.5、3、5 秒，約 10 秒才通知）：2026-12-14 使用者從工作列把遊戲叫到前景後，接下來 1～2 秒的點擊都沒反應（隨機偏移也沒用），原本每 0.8 秒重點、1.6 秒就點完 3 下跳通知。選卡時遊戲停住，等久一點沒關係。
 - 拖曳用按住拖曳的滑鼠訊息。
 
 ### 時間與門檻

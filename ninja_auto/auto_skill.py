@@ -169,6 +169,9 @@ class Minimized(RuntimeError):
     """遊戲視窗被最小化：抓不到畫面"""
 
 
+CARD_RETRY_GAPS = (1.5, 3.0, 5.0)  # 同一組卡第 2、3、4 下之後各等幾秒再看有沒有選到
+
+
 class GhostFilter:
     """
     擋掉 WGC 夾在新畫面中間反覆送來的「凍結舊畫面」。
@@ -184,6 +187,8 @@ class GhostFilter:
     # 一次認定裡濾掉這麼多張才通知：真的殘影每 0.1 秒夾一次，1～2 秒就到；
     # 2026-12-10 關了 MPO 的電腦在選卡畫面誤判一次（同一張剛好回來 3 次，只濾掉 1 張），不該跳通知
     NOTIFY_DROPS = 10
+    # 濾掉這麼多張才寫日誌：靜止畫面（例如選卡等你手動選）偶爾會被誤判、只濾掉 1 張，不用讓人以為出問題了
+    LOG_DROPS = 3
     hinted = False  # 這個程序已經提示過怎麼根治
 
     def __init__(self):
@@ -213,14 +218,15 @@ class GhostFilter:
             hot = [k for k, n in back.items() if n >= self.RETURNS and others(k) < 2]
             ghost = hot[0] if hot else None
         if ghost != self.ghost:
-            if ghost is not None:
-                print("[win ] 擷取到的畫面一直夾著同一張舊畫面，先把它濾掉")
-            elif self.dropped:
-                print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
+            if ghost is None and self.dropped:
+                if self.dropped >= self.LOG_DROPS:
+                    print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
                 self.dropped = 0
             self.ghost = ghost
         if key == self.ghost:
             self.dropped += 1
+            if self.dropped == self.LOG_DROPS:
+                print("[win ] 擷取到的畫面一直夾著同一張舊畫面，先把它濾掉")
             if self.dropped == self.NOTIFY_DROPS:
                 self._hint()
             return False
@@ -2369,7 +2375,7 @@ def run(cfg, adv_flag=False):
                 how, msg = "fallback", f"→ 沒有技能樹資料也不在優先清單（{fb}），"
             key = tuple(c["name"] for c in cards)
             tap_key, tap_n = key, (tap_n + 1 if key == tap_key else 1)
-            max_tries = cfg.get("card_max_tries", 3)
+            max_tries = cfg.get("card_max_tries", 4)
             if tap_n > max_tries:
                 # 2026-12-03 Google Play 版整場點擊都跑到左上角，同一組卡狂點 18 次。點不到就別再點，通知使用者
                 if tap_n == max_tries + 1:
@@ -2394,7 +2400,11 @@ def run(cfg, adv_flag=False):
                     c["node"] = c.get("node") or rs.node_of(c)  # 新卡點完才有 id
                 rs.on_pick(cards, i, "auto", how, before, [o[0] for o in out] if how == "context" else None)
             seen = 0
-            time.sleep(max(0.0, cfg.get("after_tap_delay", 0.8) - (time.time() - t_tap)))
+            # 沒吃到就隔久一點再點（2026-12-14：從工作列把遊戲叫到前景後，接下來 1～2 秒的點擊都沒反應，
+            # 原本每 0.8 秒重點，3 下在 1.6 秒內點完就停手通知）。選卡時遊戲是停住的，等久一點沒關係：
+            # 第 1 下照 after_tap_delay，之後 1.5、3、5 秒，第 4 下後再 5 秒還在才停手通知（約 10 秒）
+            gap = cfg.get("after_tap_delay", 0.8) if tap_n == 1 else CARD_RETRY_GAPS[min(tap_n - 2, len(CARD_RETRY_GAPS) - 1)]
+            time.sleep(max(0.0, gap - (time.time() - t_tap)))
             continue
 
         if kind == "wheel":  # 轉盤一出現就按下方跳過/確認，不等動畫
