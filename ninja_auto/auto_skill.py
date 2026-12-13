@@ -218,7 +218,7 @@ class GhostFilter:
             hot = [k for k, n in back.items() if n >= self.RETURNS and others(k) < 2]
             ghost = hot[0] if hot else None
         if ghost != self.ghost:
-            if ghost is None and self.dropped:
+            if self.dropped:  # 殘影沒了，或直接換成另一張（每張各自算張數、各自寫日誌）
                 if self.dropped >= self.LOG_DROPS:
                     print(f"[win ] 舊畫面沒再出現（濾掉了 {self.dropped} 張）")
                 self.dropped = 0
@@ -1546,6 +1546,7 @@ def run(cfg, adv_flag=False):
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
     tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
+    tap_ids, tap_sig, retry_at = (), None, 0.0  # 上一下點的卡片 id、卡面、這組卡最早幾點可以再點
     ult = UltTrigger()  # 角色大招：選到大招卡、Boss 在場且怪到近處（或防壁剩一半以下）才放，一場一次
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
     lobby = {}                     # 最近一次讀到的大廳資訊
@@ -2256,6 +2257,12 @@ def run(cfg, adv_flag=False):
                 # （2026-12-03 一場 35 次選卡有 15 次要 1 秒後重點）。等卡片停住再點，只多約 0.3 秒
                 time.sleep(cfg.get("interval", 0.05))
                 continue
+            # 同一組卡重點要隔一陣子（CARD_RETRY_GAPS），等的時候不睡、繼續看畫面：你自己選了卡就馬上接著處理戰鬥
+            # （只比卡面：這時沒認出的圖示還是「?」，系列名跟點的時候不一定一樣）
+            if now_t < retry_at and tap_sig is not None and tap_sig.shape == sig.shape \
+                    and float(np.abs(sig - tap_sig).mean()) < cfg.get("settle_diff", 3):
+                time.sleep(cfg.get("interval", 0.05))
+                continue
             if confirm_more and any(c["name"] == "?" for c in cards):
                 time.sleep(cfg.get("interval", 0.05))
                 continue
@@ -2373,8 +2380,11 @@ def run(cfg, adv_flag=False):
                 else:
                     fb, i = "全部都是不要，選最左邊", 0
                 how, msg = "fallback", f"→ 沒有技能樹資料也不在優先清單（{fb}），"
-            key = tuple(c["name"] for c in cards)
-            tap_key, tap_n = key, (tap_n + 1 if key == tap_key else 1)
+            key, ids = tuple(c["name"] for c in cards), tuple(c.get("id") for c in cards)
+            # 系列名一樣、卡片 id 也一樣才算同一組（連兩組卡可能系列都一樣、卡不一樣）；
+            # 新卡第一下時還沒有 id（點完才存），沒有 id 的那格不比
+            same = key == tap_key and all(a is None or b is None or a == b for a, b in zip(ids, tap_ids))
+            tap_key, tap_ids, tap_n = key, ids, (tap_n + 1 if same else 1)
             max_tries = cfg.get("card_max_tries", 4)
             if tap_n > max_tries:
                 # 2026-12-03 Google Play 版整場點擊都跑到左上角，同一組卡狂點 18 次。點不到就別再點，通知使用者
@@ -2402,9 +2412,11 @@ def run(cfg, adv_flag=False):
             seen = 0
             # 沒吃到就隔久一點再點（2026-12-14：從工作列把遊戲叫到前景後，接下來 1～2 秒的點擊都沒反應，
             # 原本每 0.8 秒重點，3 下在 1.6 秒內點完就停手通知）。選卡時遊戲是停住的，等久一點沒關係：
-            # 第 1 下照 after_tap_delay，之後 1.5、3、5 秒，第 4 下後再 5 秒還在才停手通知（約 10 秒）
-            gap = cfg.get("after_tap_delay", 0.8) if tap_n == 1 else CARD_RETRY_GAPS[min(tap_n - 2, len(CARD_RETRY_GAPS) - 1)]
-            time.sleep(max(0.0, gap - (time.time() - t_tap)))
+            # 第 1 下照 after_tap_delay，之後 1.5、3、5 秒，第 4 下後再 5 秒還在才停手通知（約 10 秒）。
+            # 第 1 下照舊睡 after_tap_delay；之後的間隔不睡，記下時間由上面的檢查擋著
+            tap_sig = sig
+            retry_at = t_tap + (0.0 if tap_n == 1 else CARD_RETRY_GAPS[min(tap_n - 2, len(CARD_RETRY_GAPS) - 1)])
+            time.sleep(max(0.0, cfg.get("after_tap_delay", 0.8) - (time.time() - t_tap)))
             continue
 
         if kind == "wheel":  # 轉盤一出現就按下方跳過/確認，不等動畫
