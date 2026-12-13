@@ -687,6 +687,49 @@ def family_by_title(c, det, tree=None):
     return fam, p, kind
 
 
+TITLE_FIX_MIN = 0.9  # 標題對節點要這麼像才拿來推翻圖示（「跳躍沙異」0.75，寧可不改）
+
+
+def fix_family_by_title(c, det, tree, title=None):
+    """圖示認出的系列跟標題對到的系列不一樣 → 以標題為準，圖示存成那個系列的參考圖（skills/系列_N.png），下次直接認得。
+    遊戲「套用造型專屬特效」開著時，角色自帶技能的**部分**卡片換成造型圖示（2026-12-14 p0002：跳躍沙暴變紫玫瑰，
+    同系列的增幅沙暴傷害、重量炸彈還是炸彈）。沒到門檻的會走 family_by_title，但造型圖示可能剛好像別的系列
+    （同一朵玫瑰在技能欄被認成 隕石 0.60），過了門檻就認錯系列。
+    只在資料庫還沒有這張卡（要讀字對節點）時才看，不多花時間。title = 已經讀好的標題（沒給就讀）。
+    不改的：tree.family_by_title 故意不認的（合成卡、跨系列卡、同名卡）、暗紫的合成/進化卡（圖示是自己的）、
+    圖示名稱就是節點名稱的、標題對節點不夠像的（「獲得X」直接看 X 是不是系列名）。
+    改了回傳 (原本的系列, 新系列, 圖示檔路徑)，沒改回傳 None"""
+    name = c.get("name") or ""
+    if tree is None or name.startswith("?"):
+        return None
+    try:
+        import cards as cardsmod
+        if title is None:
+            title = cardsmod.ocr_title(c["card"])
+        if not title:
+            return None
+        fam = tree.family_by_title(title)
+        if not fam or fam == name or tree.category_of(fam) == tree.category_of(name):
+            return None
+        if not re.match(r"^獲?得", title):
+            nid, sc = tree.match_card("", title)
+            node = tree.nodes.get(nid)
+            if node is None or sc < TITLE_FIX_MIN or title_family(node.name) == name:
+                return None
+        if cardsmod.is_evolve_card(c["card"]):
+            return None
+    except Exception as e:
+        print(f"[warn] 用卡片標題檢查系列失敗：{e}")
+        return None
+    p = localdata.new_icon_path(fam)
+    imwrite(p, c["icon"])
+    ref = (fam, norm_icon(c["icon"]))
+    det.lib.append(ref)
+    det.bar_lib.append(ref)
+    c["name"] = fam
+    return name, fam, p
+
+
 LOG = ROOT / "logs" / "picks.csv"
 
 
@@ -801,8 +844,20 @@ class MirrorPicker:
                 else:
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
+            found = None
+            if db is not None and tree is not None and not c["name"].startswith("?"):
+                try:  # 資料庫沒有（同系列找不到）的卡才讀標題看圖示有沒有認錯系列（造型圖示，見 fix_family_by_title）
+                    found = db.lookup(c["card"], c["name"])
+                    fix = None if found[0] else fix_family_by_title(c, det, tree)
+                    if fix:
+                        found = None
+                        print(f"[new ] 陰陽之鏡：圖示認成 {fix[0]}（{score:.2f}），標題是 {fix[1]} 系列 → 改成 {fix[1]}，"
+                              f"圖示存成 {fix[2].relative_to(ROOT)}")
+                except Exception as e:
+                    found = None
+                    print(f"[warn] 陰陽之鏡卡片查詢失敗：{e}")
             try:
-                cid, new = db.observe(c["card"], c["name"], c["icon"], tree=tree) if db is not None else (None, False)
+                cid, new = db.observe(c["card"], c["name"], c["icon"], found=found, tree=tree) if db is not None else (None, False)
             except Exception as e:
                 cid, new = None, False
                 print(f"[warn] 陰陽之鏡卡片存檔失敗：{e}")
@@ -2156,6 +2211,22 @@ def run(cfg, adv_flag=False):
                 if fresh:
                     import cards as cardsmod
                     for c, lab in zip(fresh, pool.map(lambda c: cardsmod.ocr_label(c["card"]), fresh)):
+                        fix = fix_family_by_title(c, det, rs.tree, lab["title"])
+                        if fix:
+                            print(f"[new ] 「{lab['title']}」的圖示認成 {fix[0]}（{c['score']:.2f}），標題是 {fix[1]} 系列"
+                                  f"（造型圖示？）→ 改成 {fix[1]}，圖示存成參考圖 {fix[2].relative_to(ROOT)}")
+                            names = [f"{x['name']}({x['score']:.2f})" for x in cards]
+                            if det.db is not None:  # 資料庫可能本來就有這張（存在對的系列底下）：用對的系列再查一次
+                                j = next(j for j, x in enumerate(cards) if x is c)
+                                try:
+                                    found[j] = det.db.lookup(c["card"], c["name"])
+                                except Exception as e:
+                                    print(f"[warn] 卡片查詢失敗：{e}")
+                                if found[j] is not None and found[j][0]:
+                                    c["id"] = found[j][0]
+                                    c["node"] = rs.node_of(c)
+                                    if c["node"]:
+                                        continue
                         nid, sc = rs.tree.match_card(c["name"], lab["title"], lab["desc"], lab["level"])
                         nid = c["node"] = rs.state.step(nid) if nid and rs.active else nid
                         print(f"[new ] 第一次出現的卡「{lab['title'] or c['name']}」→ "
