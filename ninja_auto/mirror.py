@@ -88,7 +88,7 @@ def rank_teams(cfg, element, usable=None):
     ok = loadouts.allowed(cfg)
     out, unknown = [], []
     for slot in range(1, SLOTS + 1):
-        if usable is not None and slot not in usable or slot not in ok:
+        if (usable is not None and slot not in usable) or slot not in ok:
             continue
         els = slot_elements(cfg, slot)
         if els is None:
@@ -429,7 +429,10 @@ class Controller:
             print(f"[鏡  ] {el}鏡可用、但「出戰組合」頁尚未標示角色技能的組：{unknown}（不會選；要使用請到「出戰組合」頁按「選技能」標示角色自帶技能）")
         if not ranked:
             import loadouts
-            off = sorted(u for u in usable if u not in loadouts.allowed(self.cfg))
+            # 只算開啟後會被選上的組（有這個遁的技能，或還沒標技能）
+            fits, unlabeled = rank_teams(dict(self.cfg or {}, loadout_auto=None), el, usable)
+            ok = loadouts.allowed(self.cfg)
+            off = [s for s, _ in fits if s not in ok] + [s for s in unlabeled if s not in ok]
             why = []
             if unknown:
                 why.append(f"第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能")
