@@ -433,8 +433,8 @@ class Controller:
             why = []
             if unknown:
                 why.append(f"第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能")
-            if off:
-                why.append(f"第 {off} 組已關閉「可換成這組」")
+            if off:  # 有組只是被關掉「可換成這組」
+                why.append("請到「出戰組合」頁面開啟")
             plan.finish(el, "沒有能用的隊伍" + (f"（{'；'.join(why)}）" if why else ""))
             self._back(dev, raw, s, f"{el}鏡")
             return None
