@@ -80,12 +80,15 @@ def slot_elements(cfg, slot):
 def rank_teams(cfg, element, usable=None):
     """打 element（「水遁」）可以用的隊伍，照要選的順序：[(第幾組, "主"/"副"), ...]。
     usable = 畫面上沒有禁止符號的組（None = 不知道，全部當可以用）。
+    「出戰組合」頁關掉「可換成這組」的組不選（跟任務換配裝同一份 loadout_auto）。
     回傳 (排好的清單, 沒填角色技能、所以沒列進來的組)"""
+    import loadouts
     e = element_char(element)
     pri = {s: i for i, s in enumerate(_order(cfg))}
+    ok = loadouts.allowed(cfg)
     out, unknown = [], []
     for slot in range(1, SLOTS + 1):
-        if usable is not None and slot not in usable:
+        if usable is not None and slot not in usable or slot not in ok:
             continue
         els = slot_elements(cfg, slot)
         if els is None:
@@ -425,7 +428,14 @@ class Controller:
             self.warned.add(el)
             print(f"[鏡  ] {el}鏡可用、但「出戰組合」頁尚未標示角色技能的組：{unknown}（不會選；要使用請到「出戰組合」頁按「選技能」標示角色自帶技能）")
         if not ranked:
-            plan.finish(el, "沒有能用的隊伍" + (f"（第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能）" if unknown else ""))
+            import loadouts
+            off = sorted(u for u in usable if u not in loadouts.allowed(self.cfg))
+            why = []
+            if unknown:
+                why.append(f"第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能")
+            if off:
+                why.append(f"第 {off} 組已關閉「可換成這組」")
+            plan.finish(el, "沒有能用的隊伍" + (f"（{'；'.join(why)}）" if why else ""))
             self._back(dev, raw, s, f"{el}鏡")
             return None
         slot, how = ranked[0]
@@ -492,6 +502,10 @@ def _selftest():
     assert rank_teams(cfg, "風遁")[0] == [(2, "主")]
     assert rank_teams(cfg, "水遁", usable={2, 7})[0] == [(2, "副")]
     assert rank_teams(cfg, "火遁") == ([], [1, 3, 5, 6, 7, 8, 9, 10])
+    off4 = dict(cfg, loadout_auto=[1, 2, 3, 5])  # 第 4 組關掉「可換成這組」
+    assert rank_teams(off4, "水遁")[0] == [(2, "副")]
+    assert rank_teams(off4, "雷遁")[0] == []
+    assert rank_teams(off4, "火遁") == ([], [1, 3, 5])
     p = Plan({"mirror_elements": ["火遁", "水遁", "雷遁"]})
     assert p.next({"水遁", "雷遁"}) == "水遁" and "火遁" in p.done
     assert not p.lost(3) and not p.lost(3) and p.lost(3)
