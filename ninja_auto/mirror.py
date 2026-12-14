@@ -130,7 +130,8 @@ def _read(s, box):
 def page(s):
     """陰陽之鏡的頁面（s = 寬 1440）：("element", "水遁") 屬性頁 /("select", None) 屬性選擇頁 /
     ("trial", None) 試煉頁 / None。用 RapidOCR 讀標題，每個 0.1 秒，只在不是戰鬥、認不出來的畫面才讀"""
-    m = re.search(r"([秘火風雷水土])遁鏡", _read(s, PAGE_TITLE))
+    # 標題不一定是「X遁鏡」：火遁是「火焰鏡」（2026-12-14 實機），只看第一個字
+    m = re.search(r"([秘火風雷水土]).?鏡", _read(s, PAGE_TITLE))
     if m:
         return "element", m.group(1) + "遁"
     if "陰陽之鏡" in _read(s, SELECT_TITLE):
