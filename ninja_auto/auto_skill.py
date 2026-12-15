@@ -1102,7 +1102,7 @@ class UltTrigger:
     """角色大招一場只能放一次，留到值得的時候（使用者 2026-12-14 定）：
     - 能不能放：這場選到角色大招卡，而且頭像按鈕的光環亮著（ult_ring：光環要比外側和頭像亮，紫色泡泡不算）。
       不知道這場選了什麼（沒追蹤狀態、程式啟動時已在戰鬥中、你自己選過卡）就只看光環。
-    - 什麼時候放：防壁掉到一半以下（ULT_WALL）→ 馬上放；Boss 在場（看到 WARNING 到 Boss 轉盤，或最後一波）
+    - 什麼時候放：防壁掉到一半以下（ULT_WALL）→ 馬上放；Boss 在場（看到 WARNING 到 Boss 轉盤／陰陽之鏡這波清光，或最後一波）
       而且指定的技能（射程短的，例如月光線）變灰 = 出手了、怪到近處了 → 放。
       直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
       （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
@@ -1119,16 +1119,18 @@ class UltTrigger:
     def _new_run(self):
         self.slot_skill = [Counter() for _ in range(5)]  # 每格亮著時認到的技能（投票）
         self.watch = None  # (技能, 第幾格) / "none" = 欄上沒有 / None = 還不知道
-        self.boss = False  # Boss 在場：看到 WARNING 到 Boss 轉盤
+        self.boss = False  # Boss 在場：看到 WARNING 到 Boss 轉盤（陰陽之鏡是到這波清光的 4 選 2）
         self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張光環不見、這場放完了
         self.said = set()  # 這場說過的日誌（每種一次）
 
     def pause(self, kind=None):
-        """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；轉盤 = Boss 被打倒了"""
+        """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；
+        轉盤、陰陽之鏡的 4 選 2 = Boss 被打倒了"""
         self.streak = self.wall_streak = 0
         if kind in ("lobby", "result", "fail", "clear"):
             self._new_run()
-        elif kind == "wheel" and self.boss:
+        elif kind in ("wheel", "mcards") and self.boss:
+            # 陰陽之鏡沒有 Boss 轉盤：4 選 2 只在開場和每波清光後出現，清光 = 這波的 Boss 也死了
             self.boss = False
             print("[ult ] Boss 被打倒了，角色大招留到下一隻 Boss")
 
