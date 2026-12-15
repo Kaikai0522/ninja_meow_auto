@@ -91,6 +91,11 @@ BLANK_PAUSE = 0.65            # 左上角暫停鈕分數到這個就不點空白
 RESET_LOAD = 90               # 換日「通知」按確認後遊戲重新載入（實機 32 秒到標題畫面），這段時間認不出畫面不通知、不按返回
 LOBBY_SETTLE = 15            # 回到大廳最多等幾秒讓關卡號碼讀得到，超過就不看「?」直接進關
 FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷畫面有沒有整個變暗
+# analyze 的戰鬥捷徑：screen_lit ≥ 這個值才算畫面亮著（正常戰鬥 0.31~0.51，見 NUM_LIT 的紀錄）。
+# 2026-12-15 911 張截圖（含 540 寬的 recent_shots）：通過戰鬥判定又沒有橘色按鈕的任務失敗（成長的TIP 暗幕）、
+# 3 選 1、轉盤都是 0；加了捷徑後 911 張分類結果跟改前相同。
+# 刻意不用面板的 ult_lit_min：這個門檻影響畫面分類對不對，不讓使用者調
+FIGHT_LIT = 0.2
 
 _ult_rr = np.hypot(*np.mgrid[-ULT_OUT[1]:ULT_OUT[1] + 1, -ULT_OUT[1]:ULT_OUT[1] + 1])  # 到按鈕中心的距離
 _ff_disc = np.zeros((2 * FF_R, 2 * FF_R), np.uint8)
@@ -274,7 +279,8 @@ class Window:
         self.last_tap = None  # 上一下點的視窗座標（見 tap）
         self.wgc = None        # Windows Graphics Capture 的 (擷取的頂層視窗, CaptureControl)
         self.wgc_failed = False  # 開不起來（沒裝套件、系統不支援）就一直用 PrintWindow
-        self.wgc_frame = None  # 最新一張遊戲畫面（已切成遊戲子視窗那塊，BGR）
+        self.wgc_frame = None  # 最新一張遊戲畫面（已切成遊戲子視窗那塊，BGR）；只有主迴圈的執行緒寫
+        self.wgc_raw = None    # WGC 剛送來、還沒縮放的那張（見 _wgc_start）
         self.wgc_t = 0.0
         import threading
         self.wgc_lock = threading.Lock()
@@ -402,12 +408,16 @@ class Window:
                 return
             if w < 100 or h < 100 or x < -1 or y < -1 or x + w > fw + 1 or y + h > fh + 1:
                 return  # 視窗正在改大小：畫面跟視窗位置對不上，等下一張
-            # 切出遊戲那塊並放大回視窗內容區大小（點擊座標就是截圖座標，不用換算）
-            m = np.float32([[w / cw, 0, x], [0, h / ch, y]])
-            img = cv2.warpAffine(buf[..., :3], m, (cw, ch), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                                 borderMode=cv2.BORDER_REPLICATE)
+            # 這裡只把遊戲那塊（外加 1 像素，線性內插要用到）複製下來，縮放留到主迴圈要拿時才做（_wgc_scale）：
+            # 戰鬥中 WGC 每秒送約 23 張，主迴圈只拿 6～8 張，每張都縮放會白吃約 0.8 個核心（2026-12-16 實測）。
+            # 用 cvtColor 去掉第 4 個通道（1.7 ms）；numpy 的 buf[..., :3].copy() 要 19 ms，直接拿它縮放要 27～33 ms
+            x0, y0 = max(0, int(np.floor(x)) - 1), max(0, int(np.floor(y)) - 1)
+            x1, y1 = min(fw, int(np.ceil(x + w)) + 2), min(fh, int(np.ceil(y + h)) + 2)
+            crop = cv2.cvtColor(buf[y0:y1, x0:x1], cv2.COLOR_BGRA2BGR)
+            # 放大回視窗內容區大小（點擊座標就是截圖座標，不用換算）
+            m = np.float32([[w / cw, 0, x - x0], [0, h / ch, y - y0]])
             with self.wgc_lock:
-                self.wgc_frame, self.wgc_t = img, time.time()
+                self.wgc_raw, self.wgc_t = (crop, m, (cw, ch)), time.time()
 
         @cap.event
         def on_closed():
@@ -415,7 +425,7 @@ class Window:
                 self.wgc = None
 
         with self.wgc_lock:
-            self.wgc_frame = None
+            self.wgc_frame = self.wgc_raw = None
         self.wgc = (top, None)
         self.wgc = (top, cap.start_free_threaded())
 
@@ -426,6 +436,18 @@ class Window:
             except Exception:
                 pass
         self.wgc = None
+
+    def _wgc_scale(self):
+        """WGC 有送新畫面來就現在縮放；沒有新的就回傳上一張縮好的（畫面沒變時 WGC 不送）。
+        只能從單一執行緒呼叫（現在 screencap 都在主迴圈的執行緒）：wgc_frame 在鎖外寫，
+        兩個執行緒同時進來時，沒搶到 wgc_raw 的那個會拿到上一張舊畫面"""
+        with self.wgc_lock:
+            raw, self.wgc_raw = self.wgc_raw, None
+        if raw is not None:
+            crop, m, size = raw
+            self.wgc_frame = cv2.warpAffine(crop, m, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                            borderMode=cv2.BORDER_REPLICATE)
+        return self.wgc_frame
 
     def _wgc_grab(self):
         """WGC 最新一張畫面；開不起來就回傳 None（改用 PrintWindow）。
@@ -443,8 +465,7 @@ class Window:
             print("[win ] 用 Windows Graphics Capture 截圖")
         t0 = time.time()
         while True:
-            with self.wgc_lock:
-                img = self.wgc_frame
+            img = self._wgc_scale()
             if img is not None:
                 return img
             if time.time() - t0 > 3:
@@ -1401,6 +1422,13 @@ class Detector:
             return {"kind": "mcards", "battle": True, "s": s, "battle_info": "陰陽之鏡選卡（4 選 2）",
                     "confirm": (mirror.CONFIRM[0] / k, mirror.CONFIRM[1] / k)}
 
+        # 戰鬥捷徑：畫面亮著、下方沒有大顆橘色按鈕、又通過戰鬥判定，就不再認「?」（大廳／結算本來就要有橘色按鈕）。
+        # 一定要看畫面亮不亮：任務失敗的「成長的TIP」蓋著暗幕，背後的戰鬥畫面照樣通過戰鬥判定，「確認」也暗到
+        # 認不出橘色（shots/gpg/233523_fail.png、shots/shot_054358.png）。3 選 1、Boss WARNING 畫面也是暗的。
+        # 任務失敗照樣每張都認：標題剛跳出來、暗幕還沒蓋上的那一兩張可能是亮的，跳過會被當成戰鬥、可能按大招
+        fight = self.battle(small) if btn is None and screen_lit(s) >= FIGHT_LIT else None
+        fast = fight is not None and fight[0]
+
         # 2. 任務失敗（標題「任務失敗...」，2026-12-02 樣本 1.0、其他畫面 ≤ 0.2）
         g = cv2.cvtColor(small[int(ssh * .03):int(ssh * .2)], cv2.COLOR_BGR2GRAY)
         r = cv2.matchTemplate(g, self.fail, cv2.TM_CCOEFF_NORMED, mask=self.fail_mask)
@@ -1408,7 +1436,7 @@ class Detector:
             return {"kind": "fail", "battle": False, "battle_info": "任務失敗", "s": s}
 
         # 3. 關卡「?」畫面（「出現妖魔」標題；底部也有橘色確認，要在大廳/結算之前認）
-        lay = self.stage.info_layout(s) if self.stage is not None else None
+        lay = self.stage.info_layout(s) if self.stage is not None and not fast else None
         if lay is not None:
             return {"kind": "stage_info", "battle": False, "s": s, "battle_info": "關卡資訊（?）",
                     "tap": (lay["confirm"][0] / k, lay["confirm"][1] / k)}
@@ -1430,7 +1458,7 @@ class Detector:
             return {"kind": "result", "battle": False, "tap": tap, "stars": lit, "s": s,
                     "battle_info": "結算畫面"}
 
-        in_battle, info, pause = self.battle(small)
+        in_battle, info, pause = fight or self.battle(small)
         if not in_battle:  # 不在戰鬥畫面就什麼都不點
             return {"kind": None, "battle": False, "battle_info": info, "pause": pause}
 
