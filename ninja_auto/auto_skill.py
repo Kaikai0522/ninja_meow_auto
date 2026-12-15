@@ -2720,12 +2720,9 @@ def main():
         print("已存:", p)
     else:
         # 只允許一個主迴圈：兩個同時跑會搶截圖、重複點擊、互相蓋掉卡片資料庫
-        import socket
-        lock = socket.socket()
-        try:
-            lock.bind(("127.0.0.1", 8799))
-        except OSError:
-            print("已經有另一個自動選技能視窗在執行，請先關掉它再開。")
+        import mainlock
+        if not mainlock.acquire():
+            print("已有另一個自動選技能在執行中，請先在該面板按「停止」；找不到該面板請重新開機。")
             return
         try:
             run(cfg, a.advance)

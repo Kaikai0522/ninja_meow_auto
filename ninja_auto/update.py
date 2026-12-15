@@ -43,6 +43,7 @@ import zipfile
 from pathlib import Path
 
 import localdata
+import mainlock
 from localdata import blob_sha, file_sha, same_file, write_atomic
 
 ROOT = Path(__file__).resolve().parent          # ninja_auto/
@@ -63,7 +64,7 @@ UPSTREAM_WINS = ["ninja_auto/data/skill_tree.json"]
 LEGACY_PENDING = "pending.json"   # 舊版更新的備份資料夾裡有這個 = 還沒合併回去
 SKIPPED = "skipped.json"
 EXIT_LATEST = 3                   # 已經是最新版（面板看到 0 才重新開啟）
-MAIN_LOCK, PICKER_PORT = 8799, 8765   # auto_skill.py 綁的鎖、picker.py 的網頁
+PICKER_PORT = 8765   # picker.py 的網頁
 NO_WINDOW = 0x08000000
 CHILD_ENV = "NINJA_UPDATE_CHILD"      # _resume_new 開的子程式：再看到 VERSION 比 tag 舊就報錯，不再重裝
 
@@ -615,13 +616,8 @@ def check():
 
 def busy():
     """面板以外還有自動選技能或模擬選卡在跑：它們會寫本機資料、紀錄檔、config.json"""
-    lock = socket.socket()
-    try:
-        lock.bind(("127.0.0.1", MAIN_LOCK))  # 跟 auto_skill.py 同一個鎖
-    except OSError:
+    if mainlock.held():  # 跟 auto_skill.py 同一個鎖
         return "自動選技能"
-    finally:
-        lock.close()
     try:
         socket.create_connection(("127.0.0.1", PICKER_PORT), timeout=0.5).close()
         return "模擬選卡"

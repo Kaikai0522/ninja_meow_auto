@@ -49,6 +49,7 @@
 | `mirror.py` | 陰陽之鏡：試煉 → 屬性選擇（開放的屬性）→ 屬性頁（挑隊伍、入場）、4 選 2 畫面、要打的屬性和連輸次數 |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
+| `mainlock.py` | 只允許一個主迴圈的鎖（具名 mutex）；`update.py` 用它查主迴圈是否在跑 |
 | `update.py` | 面板「更新」：比 `VERSION` 和 GitHub Release、備份、換新版、`--resume`；`update_legacy.py` 只接手舊版更新做到一半的 |
 | `release.py`、`collect.py` | 作者用：發佈新版；把問題回報 zip 裡別人的 `local/` 收進共用資料 |
 | `bugreport.py` | 問題回報：`logs/run.log`、`logs/recent_shots/`、打包 zip、GitHub issue 網址 |
@@ -72,7 +73,7 @@
 
 - **回覆一律用繁體中文**：包含工作中途的進度短句、工具呼叫前的說明、最後的總結。程式碼識別字和檔名保持原樣。
 - **使用者的遊戲在跑**：實機點擊會影響使用者正在玩的那一場。離線驗證優先用 `--test` 和 `shots/` 的截圖。改跟時間有關的流程（大廳、「?」、進關、換配裝）要自己用實機跑一遍、確認最後停在對的畫面和資料才算完成，不要讓使用者一步步回報 bug（假裝置重播測不出版面差異和時間問題）。做法見 [stage.md](docs/dev/stage.md)：先 `--shot` 看目前畫面、備份 `local/` 和 `config.json`，使用者停在大廳、不在戰鬥中才點；除非使用者要求，別按「進入關門」（耗體力、會開戰鬥）。
-- **只能有一個主迴圈**：兩個會搶截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈綁 127.0.0.1:8799 當鎖，第二個直接退出。背景任務停掉後確認 python 子程序真的結束了。
+- **只能有一個主迴圈**：兩個會搶截圖、重複點擊、互相蓋掉卡片資料庫，所以主迴圈拿 Windows 具名 mutex 當鎖（`mainlock.py`），第二個直接退出。不要改回綁網路埠：別的軟體占用或 Hyper-V 保留那個埠時會誤判成已在執行（2026-12-15 回報）。背景任務停掉後確認 python 子程序真的結束了。
 - **`config.json` 會被熱更新**：執行中的腳本看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能之前先備份、測完還原；測試模擬選卡會寫 `logs/sim*` 和 config 的 `brain_weights`/`brain_taste`，測完刪掉/還原。
 - **存檔一律寫 `local/`**（`localdata.Store`、`new_icon_path`）：`cards/`、`monsters/`、`characters/`、`skills/` 是共用資料，程式只讀，寫進去 git 使用者 `git pull` 會衝突、更新會蓋掉。改卡片用 `CardDB.merge/delete/merge_duplicates`（同步改寫紀錄檔的舊 id），見 [cards.md](docs/dev/cards.md#資料庫維護)。
 - **個人資料不進版本庫**：`config.json`（含學到的偏好）、`logs/`（含模擬選卡的回答、`picks.csv`）、`shots/`、`local/`。其餘資料都進版本庫，新環境直接能用。
