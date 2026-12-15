@@ -108,7 +108,10 @@ ADVANCED = [
     ("num", "ult_lit_min", "畫面亮度門檻", 0.2, {"lo": 0.05, "hi": 0.5, "step": 0.05}, "畫面變暗時不施放大招"),
     ("num", "result_wait", "結算畫面等待秒數", 6, {"lo": 1, "hi": 30, "step": 1}, ""),
 ]
-STATS = (("pick", "選技能"), ("spin", "轉盤"), ("ult", "角色大招"), ("clear", "3星通關"))
+# 狀態頁四格，從按「開始」算起。照 runstate 每場開始／結束印的 [run ] 紀錄算，每種打法（含陰陽之鏡、手動）都一樣
+# （2026-12-15 使用者要求：取代選技能／轉盤／角色大招次數；以前 3 星只認「一直進入最新一關」的紀錄，重複打同一關算不到）
+STATS = (("enter", "進入次數"), ("clear", "通關次數"), ("star3", "3星次數"), ("fail", "失敗次數"))
+RUN_END = re.compile(r"這場結束：(?:結算 (\S+) 星|(任務成功)|(任務失敗))")
 SCALE = 1.0  # 顯示縮放（Panel 啟動時量）
 
 
@@ -2149,11 +2152,19 @@ class Panel(tk.Tk):
         m = re.match(r"\[(\S+?)\s*\]\s*(.*)", line)
         tag, msg = (m.group(1), m.group(2)) if m else ("", line)
         tapped_ult = tag == "ult" and "→ 放角色大招" in msg  # 其他 [ult ] 是說明（這場看哪個技能、Boss 出現…）
-        if tag in ("pick", "spin") or tapped_ult:
-            self.counts[tag] += 1
-        if tag == "auto" and "3 星通關" in msg:
-            self.counts["clear"] += 1
-        self._refresh_counts()
+        if tag == "run":
+            end = RUN_END.match(msg)
+            if msg.startswith("新的一場"):
+                self.counts["enter"] += 1
+            elif end:
+                stars, _, lost = end.groups()
+                if lost:
+                    self.counts["fail"] += 1
+                else:  # 結算畫面一定是通關（至少 1 星）；陰陽之鏡只有任務成功、沒有星數
+                    self.counts["clear"] += 1
+                    if stars and stars.isdigit() and int(stars) >= 3:
+                        self.counts["star3"] += 1
+            self._refresh_counts()
         if tag == "pick" and msg.startswith("陰陽之鏡") and "→ 選 " in msg:
             # 4 選 2：列出每張卡的分數（第一輪、4 張都還在時打的）和選了哪兩張，加上第一張的前兩個理由；
             # 第二輪（當作拿了第一張再重算）只在原始紀錄裡
