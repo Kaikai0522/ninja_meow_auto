@@ -1722,6 +1722,22 @@ def run(cfg, adv_flag=False):
                     if reset[0] == "通知":
                         reset_t = time.time()
         loading = bool(reset_t) and time.time() - reset_t < RESET_LOAD
+        # 飯糰（體力）不夠：按「進入關門」跳「恢復飯糰」視窗。以前認不出來，按叉叉 → 再按進入關門 → 又跳出來，
+        # 繞到 advance_timeout 才停（2026-12-16 使用者回報）。現在按叉叉關掉、通知、結束（使用者選的）。
+        # 「不自動進關」不管：可能是使用者自己按「+」打開的
+        if not kind and not battle and not on_main and not reset and nav is not None and mode != "manual" \
+                and nav.stamina_popup(navigate.scaled(screen)):
+            try:
+                act = nav.leave(dev, screen)
+                if act:
+                    print(f"[nav ] 「恢復飯糰」視窗：{act[1]}")
+            except Exception as e:
+                print(f"[warn] 關閉「恢復飯糰」視窗失敗：{e}")
+            if rs is not None:
+                rs.finish()
+            notify("忍者喵喵：飯糰不足", "飯糰不足，無法進入關卡，已停止")
+            print("[auto] 飯糰不足，無法進入關卡，已停止")
+            return
         # 陰陽之鏡的頁面（試煉、屬性選擇、屬性頁）主迴圈的分類認不出來，交給 mirror.Controller：
         # 認得就算「認得的畫面」，不會被當成迷路去按返回鍵
         mirror_page = False

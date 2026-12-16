@@ -60,6 +60,10 @@ NOTICE_CENTER_TOL = 60
 # 灰階樣板：標題畫面 0.83~1.00（淡到最暗那張 0.44，等下一張），其他 76 張截圖 ≤ 0.34
 TITLE_AREA = (1700, 2500, 100, 1340)
 TITLE_TH = 0.7
+# 飯糰（體力）不夠時按「進入關門」跳的「恢復飯糰」視窗（看廣告 ×5／藍貓石 ×15，右上叉叉）。灰階標題樣板量自
+# Google Play 版實機（2026-12-16，751×1335）：這個視窗 ≥ 0.97，其他 245 張截圖 ≤ 0.41
+STAMINA_AREA = (500, 1500, 300, 1140)
+STAMINA_TH = 0.85
 
 
 def _imread(p):
@@ -111,6 +115,7 @@ class Navigator:
         self.notice_title_tpl = _imread(TPL / "notice_title.png")
         self.notice_ok_tpl = _imread(TPL / "notice_ok.png")
         self.title_tpl = _imread(TPL / "tap_to_start.png")
+        self.stamina_tpl = _imread(TPL / "stamina_title.png")
 
     # ---------- 認畫面 ----------
     def nav_score(self, s):
@@ -168,6 +173,14 @@ class Navigator:
                 if v >= TITLE_TH:
                     return "標題", (x0 + lx + self.title_tpl.shape[1] // 2, y0 + ly + self.title_tpl.shape[0] // 2)
         return None
+
+    def stamina_popup(self, s):
+        """飯糰不夠的「恢復飯糰」視窗。s = scaled 後的畫面"""
+        if self.stamina_tpl is None:
+            return False
+        y0, y1, x0, x1 = STAMINA_AREA
+        gray = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        return _best(gray, self.stamina_tpl) >= STAMINA_TH
 
     def _notice_ok(self, gray):
         """「通知」視窗（只有正中間一顆確認）的確認鈕中心 (x, y)，不是就回 None"""
