@@ -44,7 +44,8 @@ CHARS = LOGS / "characters.json"
 RUNSHOTS = LOGS / "runshots"
 RUNSHOT_W = 720      # 證據截圖縮成這個寬（jpg 約 60 KB）
 RUNSHOT_MAX = 4000   # 最多留幾張（約 250 MB），舊的先刪
-REC_V = 2            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
+REC_V = 3            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
+#                      3 = 2026-12-17 傷害量照技能欄格子對系列（end.damage 的 slot），不再記 icon/sim
 TIMELINE_GAP = 60    # 波數沒變時，戰鬥進度至少隔幾秒記一筆
 
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
@@ -289,10 +290,10 @@ class RunState:
         print(f"[run ] 這場結束：{res}，選了 {len(self.picks)} 張；系列 {'、'.join(self.state.families) or '?'}")
         dmg = (rec.get("end") or {}).get("damage")
         if dmg:
-            print("[run ] 忍術傷害量：" + "、".join(f"{d['family'] or d['icon'] or '?'} Lv.{d['lv']} {d['dmg']:,}" for d in dmg))
+            print("[run ] 忍術傷害量：" + "、".join(f"{d['family'] or '?'} Lv.{d['lv']} {d['dmg']:,}" for d in dmg))
 
     def _train_fields(self):
-        """runs.jsonl 給之後訓練選卡模型的欄位（REC_V 2）。欄位說明見 docs/dev/brain.md 的「每場紀錄」"""
+        """runs.jsonl 給之後訓練選卡模型的欄位（REC_V 2 起）。欄位說明見 docs/dev/brain.md 的「每場紀錄」"""
         import loadouts
         st = self.stage or {}
         slot = st.get("slot")
@@ -306,8 +307,7 @@ class RunState:
         if self.end_info:
             end = {"wave": self.end_info.get("wave"), "damage": None}
             if self.end_info.get("damage"):
-                end["damage"] = [{"icon": d["family"], "family": self.category(d["family"]), "sim": d["sim"],
-                                  "lv": d["lv"], "dmg": d["dmg"]} for d in self.end_info["damage"]]
+                end["damage"] = self.damage_rows(self.end_info["damage"])
                 end["total"] = sum(d["dmg"] for d in self.end_info["damage"])
         last = self.live or (self.timeline[-1] if self.timeline else {})
         return {
@@ -445,6 +445,39 @@ class RunState:
             else:
                 break
         return out
+
+    def slot_family(self, i):
+        """技能欄第 i 格（0 起算）的系列：升級次數對出來的優先，再來是投票確定的；不知道回傳 None"""
+        if i in self.slot_known:
+            return self.slot_known[i]
+        v = self.slot_votes[i] if i < len(self.slot_votes) else None
+        return v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
+
+    def damage_rows(self, rows):
+        """結束畫面的忍術傷害量（battleinfo.read_damage）→ [{slot 第幾格(1 起), family, lv, dmg}, ...]。
+        列表順序跟技能欄格子一樣、而且置中排，所以「離中間幾列」加上總列數就是第幾格。總列數先用技能欄
+        有東西的格數和讀到的列數，每列都要剛好落在一格上；兩種都對得上但結果不同（例：技能欄亮過的格數
+        多算 2 格、或 5 列漏了頭尾）分不出哪個對，跟都對不上一樣 slot 記 None，寧可不記也不記錯。
+        只剩一格不知道系列、這場也剛好只剩一個有證據的系列沒對到格子 → 就是它"""
+        n_bar = max((i + 1 for i in range(len(self.slot_votes))
+                     if self.slot_lit[i] or self.slot_family(i)), default=0)
+        fits = []
+        for n in dict.fromkeys(x for x in (n_bar, len(rows)) if x >= len(rows)):
+            got = [r["pos"] + (n - 1) / 2 for r in rows]
+            ks = [round(g) for g in got]
+            if all(abs(g - k) <= 0.25 and 0 <= k < n for g, k in zip(got, ks)) and len(set(ks)) == len(ks):
+                fits.append(ks)
+        idx = fits[0] if len(fits) == 1 else [None] * len(rows)
+        fams = [self.slot_family(k) if k is not None else None for k in idx]
+        # 只用有證據的系列補（這場選到的新系列、出卡證明的開場技能）：角色以前的開場技能、投票認錯的不算
+        sure = self._got() | set(self.proved_start())
+        rest = [f for f in self.state.families if f in sure
+                and f not in {self.slot_family(i) for i in range(len(self.slot_votes))}]
+        miss = [j for j, k in enumerate(idx) if k is not None and fams[j] is None]
+        if len(miss) == 1 and len(rest) == 1:
+            fams[miss[0]] = rest[0]
+        return [{"slot": k + 1 if k is not None else None, "family": f, "lv": r["lv"], "dmg": r["dmg"]}
+                for r, k, f in zip(rows, idx, fams)]
 
     def _resolve_start(self):
         """開場技能：第一次選卡前技能欄上的系列；選卡前沒看清楚的話，用「欄上的格數 − 這場選的新系列數」"""

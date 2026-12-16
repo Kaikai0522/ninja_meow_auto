@@ -1894,7 +1894,7 @@ def run(cfg, adv_flag=False):
                     gap = END_EVERY if (rs.end_info or {}).get("damage") else END_RETRY
                     if end_n < END_MAX and time.time() - end_t >= gap:
                         end_t, end_n = time.time(), end_n + 1
-                        rs.on_end_read(battleinfo.read_end(res["s"], lambda ic: identify(ic, det.char_bar + det.bar_lib)), screen)
+                        rs.on_end_read(battleinfo.read_end(res["s"]), screen)
                 if kind == "wheel" and last_kind != "wheel":
                     rs.event("wheel")
             except Exception as e:

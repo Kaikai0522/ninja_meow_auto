@@ -4,7 +4,7 @@
 戰鬥中（read_live，約 0.1 秒，主迴圈每 LIVE_EVERY 秒讀一次）：
   上方「Wave 18/20」、下面的經過時間「04:52」（往上數）、右上「第 240 關門」／陰陽之鏡「第 46 層」
 結束畫面（read_end：結算、任務失敗、陰陽之鏡任務成功）：
-  「忍術傷害量」每一列 = 技能圖示、這場的 Lv、總傷害；任務失敗畫面上方的「Wave 8/20」（打到第幾波）
+  「忍術傷害量」每一列 = 技能圖示、這場的 Lv、總傷害（列的順序 = 技能欄格子的順序）；任務失敗畫面上方的「Wave 8/20」（打到第幾波）
   失敗時常疊一個「成長的TIP」把傷害量蓋住，按掉之後才讀得到，所以結束畫面要多讀幾次、留最完整的一次。
 
 座標以寬 1440 為準，量自 logs/result/result_1212_001119_3star.jpg（結算）、logs/recent_shots/*_fail_*.jpg、
@@ -12,6 +12,8 @@ logs/recent_shots/*_battle_*.jpg（Google Play 1344x2389，2026-12-12）。
 「忍術傷害量」標題用 OCR 在大範圍找，不寫死 y：陰陽之鏡的任務成功畫面沒有星星，版面可能上移。
 """
 import re
+
+import cv2
 
 import ocr
 
@@ -21,8 +23,12 @@ WHERE_AREA = (75, 180, 1050, 1440)   # 右上「第 240 關門」／「第 46 �
 DMG_HEAD_AREA = (300, 1700, 380, 1060)  # 找「忍術傷害量」標題的範圍（結算 y≈1083；鏡的任務成功沒有星星，還沒量過，範圍放大）
 DMG_ROWS_H = 620                     # 標題下面幾列：5 列約 105 一列（1131~1592）
 DMG_X = (380, 1060)
-DMG_ICON_DX = 56                     # 圖示中心在「Lv.4」左緣左邊這麼遠
-DMG_ICON_R = 42
+# 列表在固定高度裡置中：列的中心離標題下緣 DMG_MID ± k × DMG_PITCH（3 列 142/244/345、4 列 92~396、5 列 40~447）。
+# 量自 logs/runshots/*_end.jpg 40 張（Google Play 1344x2389，2026-12-17）
+DMG_MID = 244
+DMG_PITCH = 101.5
+DMG_NUM_X = 710  # 一列的傷害數字從這裡到 DMG_X 右緣。單獨一個「0」整塊讀常讀不到（鏡 1217-035521 的 Lv.0 兩列），
+                 # 裁這一列放大 2 倍再讀就讀得到
 
 
 def _crop(s, r):
@@ -80,10 +86,12 @@ def _lv_dmg(t):
     return None, None
 
 
-def read_damage(s, ident=None):
-    """s = 寬 1440 的結束畫面。回傳 [{"family": 系列, "sim": 圖示相似度, "lv": 這場等級, "dmg": 總傷害}, ...]
+def read_damage(s):
+    """s = 寬 1440 的結束畫面。回傳 [{"pos": 離列表中間幾列, "lv": 這場等級, "dmg": 總傷害}, ...]
     （照畫面由上往下）；沒看到「忍術傷害量」（被「成長的TIP」蓋住、還在動畫）回傳 None。
-    ident(圖示) → (名稱, 相似度)：認技能圖示（auto_skill.identify + 圖示庫），沒給就不認"""
+    列表的順序跟技能欄格子一樣，系列由 runstate 照格子對（圖示不比：結算的圖示又小又糊，
+    角色造型的冰矛曾被認成火球，2026-12-17）。pos：3 列是 -1/0/1、4 列 -1.5/-0.5/0.5/1.5，
+    有幾列沒讀到也知道讀到的是第幾列"""
     y0, y1, x0, x1 = DMG_HEAD_AREA
     head = None
     for t, (bx0, by0, bx1, by1) in ocr.read_boxes(s[y0:y1, x0:x1]):
@@ -102,32 +110,39 @@ def read_damage(s, ident=None):
         cy = ry0 + (by0 + by1) // 2
         lv, dmg = _lv_dmg(t)
         if lv is not None:
-            lvs.append((cy, lv, DMG_X[0] + bx0))
+            lvs.append((cy, lv))
             if dmg is not None:  # 陰陽之鏡的字比較擠：「Lv.15 4,745,184,204」常讀成同一段
                 nums.append((cy, dmg))
         elif re.fullmatch(r"[\d,.]{1,20}", t2) and _num(t2) is not None:
             nums.append((cy, _num(t2)))
-    rows = []
-    for cy, lv, lx in lvs:
+    found = []
+    for cy, lv in lvs:
         near = [n for n in nums if abs(n[0] - cy) < 35]
-        if not near:
+        if near:
+            found.append((cy, lv, min(near, key=lambda n: abs(n[0] - cy))[1]))
             continue
-        dmg = min(near, key=lambda n: abs(n[0] - cy))[1]
-        row = {"family": None, "sim": None, "lv": lv, "dmg": dmg}
-        if ident is not None:
-            ix, r = lx - DMG_ICON_DX, DMG_ICON_R
-            icon = s[cy - r:cy + r, ix - r:ix + r]
-            if icon.shape[:2] == (2 * r, 2 * r):
-                name, sim = ident(icon)
-                row["family"], row["sim"] = name, round(float(sim), 3)
-        rows.append(row)
+        crop = s[max(cy - 35, 0):cy + 35, DMG_NUM_X:DMG_X[1]]
+        if crop.size:
+            for t, _ in ocr.read_boxes(cv2.resize(crop, None, fx=2, fy=2)):
+                t2 = t.replace(" ", "").replace("O", "0").replace("o", "0")
+                if re.fullmatch(r"[\d,.]{1,20}", t2) and _num(t2) is not None:
+                    found.append((cy, lv, _num(t2)))
+                    break
+    # 列高：讀到兩列以上就用它們的間距（每段都要接近列高的整數倍），換解析度/版面時跟著變；不然用量好的
+    pitch = DMG_PITCH
+    gaps = [(b[0] - a[0]) for a, b in zip(found, found[1:])]
+    ks = [round(g / DMG_PITCH) for g in gaps]
+    if gaps and all(k >= 1 and abs(g / k - DMG_PITCH) < DMG_PITCH * 0.25 for g, k in zip(gaps, ks)):
+        pitch = sum(gaps) / sum(ks)
+    mid = head + DMG_MID * pitch / DMG_PITCH
+    rows = [{"pos": round((cy - mid) / pitch, 2), "lv": lv, "dmg": dmg} for cy, lv, dmg in found]
     return rows or None
 
 
-def read_end(s, ident=None):
+def read_end(s):
     """結束畫面：{"wave": [n, 共幾波] 或 None, "damage": read_damage 的結果 或 None}"""
     top = " ".join(t for t, _ in ocr.read_boxes(_crop(s, WAVE_AREA)))
-    return {"wave": _wave(top), "damage": read_damage(s, ident)}
+    return {"wave": _wave(top), "damage": read_damage(s)}
 
 
 def _selftest():
@@ -150,8 +165,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         import cv2
         import auto_skill as A
-        lib = A.load_bar_library() + A.load_library()
         for p in sys.argv[1:]:
             raw = A.imread(p)
             s = cv2.resize(raw, None, fx=1440 / raw.shape[1], fy=1440 / raw.shape[1])
-            print(p, read_live(s), read_end(s, lambda ic: A.identify(ic, lib)))
+            print(p, read_live(s), read_end(s))
