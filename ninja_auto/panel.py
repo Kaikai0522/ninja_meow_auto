@@ -57,11 +57,16 @@ SECTIONS = [
         ("check", "auto_ult", "自動施放角色大招", True, None, ""),
         ("check", "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True, None, ""),
     ]),
+    # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡、頭像按鈕亮起就按），或維持等 Boss 靠近
     ("角色大招時機", [
-        ("order", "ult_skills", "偵測哪個技能變灰", ["月光線"], None,
+        ("choice", "ult_timing", "施放時機", "wait",
+         {"opts": [("now", "可施放時立即施放"), ("wait", "等待 Boss 靠近")],
+          "notes": {"now": "選擇大招且確認有大招按鈕後立刻施放"}}, ""),
+        ("order", "ult_skills", "偵測哪個技能變灰", ["月光線"], {"parent": "ult_timing", "when": "wait"},
          "選擇射程較短的技能，該技能開始冷卻時立即施放大招"),
-        ("num", "ult_streak", "變灰確認次數", 2, {"lo": 1, "hi": 5, "step": 1}, ""),
-        ("num", "ult_cooldown", "大招最短間隔（秒）", 5, {"lo": 1, "hi": 120, "step": 1}, ""),
+        ("num", "ult_streak", "變灰確認次數", 2, {"lo": 1, "hi": 5, "step": 1, "parent": "ult_timing", "when": "wait"}, ""),
+        ("num", "ult_cooldown", "大招最短間隔（秒）", 5,
+         {"lo": 1, "hi": 120, "step": 1, "parent": "ult_timing", "when": "wait"}, ""),
     ]),
     # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
     # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；

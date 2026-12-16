@@ -1154,10 +1154,12 @@ class UltTrigger:
       直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
       （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
       整顆灰（正在發射）也算。
+      面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，能放就按。
     - 按了之後光環消失 = 放出去了，這場不再按；光環還在就隔 ult_cooldown 秒重按，最多 ULT_MAX_TAPS 次"""
 
     def __init__(self):
         self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次按的時間
+        self.ready_streak = 0            # 連續幾張光環亮（立即施放時用：一張過渡畫面亮了不算）
         self.wall_streak = 0             # 連續幾張防壁低於一半
         self.wall_full = 0.0             # 這次執行看過最滿的防壁血條比例（滿血時依解析度約 0.91 或 1.0）
         self.walls = deque(maxlen=3)     # 最近幾張的防壁讀值：取中位數更新 wall_full，一張特效讀高不算
@@ -1177,7 +1179,7 @@ class UltTrigger:
     def pause(self, kind=None, now=None):
         """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；
         轉盤、陰陽之鏡的 4 選 2 = Boss 被打倒了"""
-        self.streak = self.wall_streak = 0
+        self.streak = self.wall_streak = self.ready_streak = 0
         if kind in ("lobby", "result", "fail", "clear"):
             self._new_run()
             return
@@ -1229,6 +1231,8 @@ class UltTrigger:
         ring, contrast = res.get("ult") or (0.0, 0.0)
         ready = ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
         streak_n = cfg.get("ult_streak", 2)
+        asap = cfg.get("ult_timing", "wait") == "now"  # 面板「施放時機」選立即施放：大招卡選到、按鈕亮了就按
+        self.ready_streak = self.ready_streak + 1 if ready else 0
         if res.get("warning", 0.0) >= WARN_LINE:
             if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
                 self.bosses += 1
@@ -1253,10 +1257,12 @@ class UltTrigger:
         want = ult_skills(cfg)
         pick = next(((s, known[s] + 1) for s in want if s in known), None)  # (技能, 第幾格)
         if pick and pick != self.watch:
-            print(f"[ult ] 這場 Boss 在場時看 {pick[0]}（技能欄第 {pick[1]} 格）變灰就放角色大招")
+            if not asap:
+                print(f"[ult ] 這場 Boss 在場時看 {pick[0]}（技能欄第 {pick[1]} 格）變灰就放角色大招")
             self.watch = pick
         elif not pick and self.watch is None and len(known) >= 3:  # 欄上認出 3 格了還是沒有
-            print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，只在防壁剩一半以下時施放角色大招")
+            if not asap:
+                print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，只在防壁剩一半以下時施放角色大招")
             self.watch = "none"
         gray = slots[pick[1] - 1][2] if pick else 0.0
         # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
@@ -1282,7 +1288,11 @@ class UltTrigger:
         if not ready or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
             return None
         last_wave = self.boss_last_wave(rs)
-        if self.wall_streak >= streak_n:
+        if asap:
+            if self.ready_streak < 2:  # 選卡畫面淡入前的過渡畫面可能剛好亮一張，連 2 張才按
+                return None
+            why = "可施放時立即施放"
+        elif self.wall_streak >= streak_n:
             why = f"防壁剩 {wall / self.wall_full:.0%}"
         elif (self.boss or last_wave) and pick and self.streak >= streak_n:
             why = (f"{'Boss 在場' if self.boss else '最後一波'}，{pick[0]}（技能欄第 {pick[1]} 格）"
@@ -2583,8 +2593,10 @@ def test(cfg, path):
               + ("，可以放" if ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST else "，不能放"))
         print(f"  WARNING 字幕 {res['warning']:.2f}（≥ {WARN_LINE} 算 Boss 出現）、防壁血條 {res['wall']:.2f}")
         print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
-        want = ult_skills(cfg)
-        print(f"  放大招看的技能（照順序）：{'、'.join(want) or '（沒設定）'}")
+        asap = cfg.get("ult_timing", "wait") == "now"
+        want = [] if asap else ult_skills(cfg)
+        print("  施放時機：" + ("可施放時立即施放（不看技能變灰）" if asap
+                               else f"等待 Boss 靠近，看的技能（照順序）：{'、'.join(want) or '（沒設定）'}"))
         for i, (n, sc, cd, br) in enumerate(res["slots"]):
             hit = ICON_ALIAS.get(n, n) in want and sc >= ULT_SLOT_SIM
             mark = (" ← 看的技能" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if hit else ""
