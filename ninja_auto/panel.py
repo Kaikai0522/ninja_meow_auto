@@ -2154,9 +2154,8 @@ class Panel(tk.Tk):
         tapped_ult = tag == "ult" and "→ 放角色大招" in msg  # 其他 [ult ] 是說明（這場看哪個技能、Boss 出現…）
         if tag == "run":
             end = RUN_END.match(msg)
-            if msg.startswith("新的一場"):
+            if end:  # 進入次數跟通關／失敗一起加，進入 = 通關 + 失敗（「沒看到結果」的不算）
                 self.counts["enter"] += 1
-            elif end:
                 stars, _, lost = end.groups()
                 if lost:
                     self.counts["fail"] += 1
