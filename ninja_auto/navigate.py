@@ -40,6 +40,21 @@ SEL_PIN, SEL_OK, SEL_CLOSE = (248, 1812), (720, 1812), (1304, 592)
 CLOSE_AREA = (0, 1400, 700, 1440)    # (y0, y1, x0, x1) 找叉叉的範圍：右上半邊（視窗大小不一，叉叉不一定在最角落）
 BACK_AREA = (-360, None, 0, 420)     # 找返回鍵的範圍：左下角（y 從畫面底部算）
 CLOSE_TH = BACK_TH = 0.85
+# 樣板認不到的叉叉（各種活動視窗自己畫的：細白線、沒有圓底…）改看形狀：同一範圍裡白色、近正方形、跟畫在同框的 X 重疊度（IoU）夠高。
+# 不靠樣板，新的活動視窗不用再補圖。量自 Google Play 版實機（2026-12-17，1344×2389）：直播推銷視窗的細白叉叉 0.83~0.85、
+# 一般圓底叉叉 0.70~0.82；沒有叉叉的 1300 多張截圖（含 logs/recent_shots、runshots）≤ 0.54
+XSHAPE_TH = 0.65
+XSHAPE_SIZE = (36, 160)       # 叉叉外框邊長範圍（寬 1440 的畫面）
+# 形狀認出來的叉叉要三關都過才按（2026-12-17 使用者要求：非戰鬥畫面可能有購買後的按鈕、抽獎，寧可不按也不能誤觸）：
+# 1. 位置：中心在右上角 XSHAPE_ZONE 內。實機 6 種叉叉中心都在 x ≥ 1230、y ≤ 610；購買／抽獎鈕在中間或下方
+# 2. 孤立：外框往外 XSHAPE_GAP 倍邊長內沒有別的白色圖形（「×5」「5×」、按鈕上的字）。直播視窗旁「9999」離 0.76 倍邊長
+# 3. 畫面（扣掉最下面分頁列 XSHAPE_OCR_SKIP）用 RapidOCR 讀到 SHOP_WORDS 任一個就不按，點空白處（BLANK_TAP）也一樣。
+#    直播視窗、「刪除廣告禮包」推銷視窗（只能點空白處關）讀到的字都不含這些；「免費」不放：主畫面橫幅有「1日1次免費！」
+XSHAPE_ZONE = (1100, 1100)    # 中心 x ≥ 這個、y ≤ 這個
+XSHAPE_GAP = 0.5
+XSHAPE_OCR_SKIP = 220
+SHOP_HOLD = 5                 # 讀到購買／抽獎字樣後幾秒內不重讀（照樣不按）
+SHOP_WORDS = ("購買", "購入", "支付", "付款", "儲值", "課金", "抽", "召喚", "招募", "兌換", "取消", "$", "NT$", "¥", "￥")
 # 紅色返回鍵（換日後跳的「簽到退還禮包」頁）對灰色樣板只有 0.57，另存 back_btn2.png：該頁 1.00、沒有返回鍵的 132 張截圖 ≤ 0.72（被「獲得獎勵」蓋暗的返回鍵），灰色返回鍵 0.87（一樣是返回鍵）。
 # 都沒有再找左下角的「家」（🏠，回主畫面）：換日後遊戲自己開的活動簽到頁（Xmas Login）只有這顆（2026-12-11 使用者要求加進來，
 # 簽到格子不點）。簽到頁 1.00、其他 183 張截圖 ≤ 0.60；找的範圍跟返回鍵一樣
@@ -94,6 +109,36 @@ def _best(img, tpl):
     return float(np.nan_to_num(r, nan=-1).max())
 
 
+def _crowded(st, i, other=None):
+    """connectedComponentsWithStats 的第 i 塊外框往外 XSHAPE_GAP 倍邊長內，有沒有別的白色圖形（面積 ≥ 15，去掉雜點）。
+    other = 另一個遮罩（彩色亮字）的 stats：看那裡面的圖形"""
+    x, y, w, h = (int(v) for v in st[i][:4])
+    g = XSHAPE_GAP * max(w, h)
+    cand = st if other is None else other
+    for j in range(1, len(cand)):
+        if (other is None and j == i) or cand[j][4] < 15:
+            continue
+        x2, y2, w2, h2 = (int(v) for v in cand[j][:4])
+        if x2 < x + w + g and x2 + w2 > x - g and y2 < y + h + g and y2 + h2 > y - g:
+            return True
+    return False
+
+
+def _shop_words(s):
+    """畫面上讀得到購買／抽獎字樣就回那個字，沒有回 None；OCR 不能用也當作有（寧可不按）"""
+    try:
+        import ocr
+        h = s.shape[0]
+        # 不用 read_accurate：RapidOCR 不能用時它會改用 Windows OCR，讀不到中文就會按下去
+        r = ocr._run(s[:h - XSHAPE_OCR_SKIP] if h > 2 * XSHAPE_OCR_SKIP else s)
+    except Exception:
+        r = None
+    if r is None:
+        return "（OCR 無法使用）"
+    t = "".join(x for x, _ in r).replace(" ", "")
+    return next((w for w in SHOP_WORDS if w in t), None)
+
+
 def _ocr_num(img):
     try:
         import ocr
@@ -116,6 +161,8 @@ class Navigator:
         self.notice_ok_tpl = _imread(TPL / "notice_ok.png")
         self.title_tpl = _imread(TPL / "tap_to_start.png")
         self.stamina_tpl = _imread(TPL / "stamina_title.png")
+        self._shop_warned = None   # 上次因為購買／抽獎字樣沒按叉叉時印過的字，同一個字不重複印
+        self._shop_hit = (0.0, None)   # (時間, 字)：讀到購買／抽獎字樣記 SHOP_HOLD 秒，停在購買頁時不用每輪都跑 OCR
 
     # ---------- 認畫面 ----------
     def nav_score(self, s):
@@ -224,13 +271,68 @@ class Navigator:
         dev.tap(NAV_LOBBY[0] * k, (s.shape[0] + NAV_LOBBY[1]) * k)
         return "點下方「大廳」分頁"
 
+    @staticmethod
+    def x_shape(s):
+        """CLOSE_AREA 裡最像 X 的白色圖形：(分數, 中心 (x, y))，沒有候選回 None。s = scaled 後的畫面"""
+        y0, y1, x0, x1 = CLOSE_AREA
+        hsv = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        m = ((hsv[..., 1] <= 60) & (hsv[..., 2] >= 200)).astype(np.uint8)
+        cnt, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        # 彩色的亮字（黃色「×5」、金色價格）也算旁邊的圖形：只看白色會漏掉
+        mc = ((hsv[..., 1] >= 90) & (hsv[..., 2] >= 200)).astype(np.uint8)
+        stc = cv2.connectedComponentsWithStats(mc, connectivity=8)[2]
+        lo, hi = XSHAPE_SIZE
+        best = None
+        for i in range(1, cnt):
+            x, y, w, h, a = (int(v) for v in st[i])
+            if not (lo <= w <= hi and lo <= h <= hi and 0.8 <= w / h <= 1.25 and 0.12 <= a / (w * h) <= 0.6):
+                continue
+            if x0 + x + w // 2 < XSHAPE_ZONE[0] or y0 + y + h // 2 > XSHAPE_ZONE[1] or _crowded(st, i) or _crowded(st, i, stc):
+                continue
+            comp = (lab[y:y + h, x:x + w] == i).astype(np.uint8)
+            t = max(2, round(a / (2 * np.hypot(w, h))))   # 線的粗細：面積 ≈ 兩條對角線長 × 粗細
+            r = t // 2
+            ideal = np.zeros_like(comp)
+            cv2.line(ideal, (r, r), (w - 1 - r, h - 1 - r), 1, t)
+            cv2.line(ideal, (w - 1 - r, r), (r, h - 1 - r), 1, t)
+            iou = int((comp & ideal).sum()) / int((comp | ideal).sum())
+            if best is None or iou > best[0]:
+                best = (iou, (x0 + x + w // 2, y0 + y + h // 2))
+        return best
+
+    def _shop(self, s):
+        """_shop_words，讀到的話記 SHOP_HOLD 秒。只記「有」：沒讀到的每次要按之前都重讀，不會拿舊結果就按"""
+        t, w = self._shop_hit
+        if w is not None and time.time() - t < SHOP_HOLD:
+            return w
+        w = _shop_words(s)
+        self._shop_hit = (time.time(), w)
+        if w is None:
+            self._shop_warned = None   # 離開購買頁了：下次再遇到同一個字也要印
+        return w
+
     def exit_button(self, s):
-        """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵" / "家", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面"""
+        """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵" / "家", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面。
+        叉叉先比樣板，比不到再看形狀（x_shape），都在返回鍵之前：視窗疊在頁面上，後面的返回鍵按不到"""
         gray = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
-        for name, tpl, (y0, y1, x0, x1), th in (("叉叉", self.close_tpl, CLOSE_AREA, CLOSE_TH),
-                                                ("返回鍵", self.back_tpl, BACK_AREA, BACK_TH),
-                                                ("返回鍵", self.back2_tpl, BACK_AREA, BACK_TH),
-                                                ("家", self.home_tpl, BACK_AREA, HOME_TH)):
+        hit = self._match(gray, (("叉叉", self.close_tpl, CLOSE_AREA, CLOSE_TH),))
+        if hit:
+            return hit
+        xs = self.x_shape(s)
+        if xs and xs[0] >= XSHAPE_TH:
+            w = self._shop(s)
+            if w is None:
+                return "叉叉", xs[1], float(xs[0])
+            if w != self._shop_warned:
+                self._shop_warned = w
+                print(f"[nav ] 畫面上有「{w}」，可能是購買或抽獎頁面，不點擊叉叉")
+        return self._match(gray, (("返回鍵", self.back_tpl, BACK_AREA, BACK_TH),
+                                  ("返回鍵", self.back2_tpl, BACK_AREA, BACK_TH),
+                                  ("家", self.home_tpl, BACK_AREA, HOME_TH)))
+
+    @staticmethod
+    def _match(gray, items):
+        for name, tpl, (y0, y1, x0, x1), th in items:
             if tpl is None:
                 continue
             y0 = y0 if y0 >= 0 else gray.shape[0] + y0
@@ -251,6 +353,12 @@ class Navigator:
         hit = self.exit_button(s)
         if not hit:
             if not blank:
+                return None
+            w = self._shop(s)   # 購買／抽獎畫面上空白處也不點（BLANK_TAP 可能剛好是按鈕）
+            if w is not None:
+                if w != self._shop_warned:
+                    self._shop_warned = w
+                    print(f"[nav ] 為避免誤觸購買／抽獎（畫面上有「{w}」），不點擊空白處")
                 return None
             dev.tap(BLANK_TAP[0] * k, BLANK_TAP[1] * k)
             return True, "點空白處關閉"

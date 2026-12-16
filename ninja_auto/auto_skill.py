@@ -64,6 +64,9 @@ ULT_WALL = 0.5                # 防壁掉到這次執行看過最滿的幾成以
 # Boss 出現時畫面中間的 WARNING 字幕：上下兩條橫跨畫面的紅線，兩條都要有（2026-12-14 三張 WARNING 較弱那條 0.46~0.69，
 # 前後的戰鬥畫面 ≤ 0.12、其他畫面一條最高 0.23）。上下兩半的分界 WARN_MID
 WARN_BAND, WARN_MID, WARN_LINE = (1050, 1500), 1275, 0.35
+WARN_GAP = 8                  # WARNING 字幕會連續好幾張：上次看到隔這麼多秒以上才算新的一隻 Boss
+WHEEL_GAP = 5                 # 轉盤前後的過場可能被判成戰鬥畫面：上次看到轉盤後這麼多秒內再出現的轉盤算同一個
+BOSS_MAX = {"task": 2, "mirror": 1}  # 場上最多幾隻 Boss（一般關一關 2 隻、陰陽之鏡每波 1 隻），WARNING 誤判不會一直往上加
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
 BAR_R = 55                    # 技能欄圖示半徑
 # 每格右下的這場升級次數（白字，0 次沒有字）：相對格子中心的框 (x0, y0, x1, y1)，只看圖示圓外（距中心 ≥ NUM_R），
@@ -651,13 +654,55 @@ def save_unknown(icon, card=None):
 _TITLE_TREE = []
 
 
-def title_family(title):
+def title_family(title, ult=False):
     """技能樹找不到的卡，用標題當系列名（= skills/ 的圖示檔名）。去掉括號（大招卡「天照」）和空白；
-    太短、有不能當檔名的字、或不是中文開頭（OCR 讀到雜訊）就回傳 None"""
+    太短、有不能當檔名的字、或不是中文/英文字母開頭（OCR 讀到雜訊）就回傳 None。
+    英文開頭的要至少 4 個英文字母，轉成小寫；ult = 卡面是角色大招卡，才跟 _ult 裡已有的名稱比（_known_ult_name）
+    （2026-12-17 新角色的大招卡標題是英文「Shower of holy light」，以前只收中文開頭，沒記成大招）"""
     t = re.sub(r"[\s「」『』【】]", "", title or "")
-    if len(t) < 2 or re.search(r'[\\/:*?"<>|_]', t) or not re.match(r"[一-鿿]", t):
+    if len(t) < 2 or re.search(r'[\\/:*?"<>|_]', t):
         return None
-    return t
+    if re.match(r"[一-鿿]", t):
+        return t
+    if not re.match(r"[A-Za-z]", t) or len(re.findall(r"[A-Za-z]", t)) < 4:
+        return None
+    # 英文標題一律小寫：OCR 每次大小寫、空白位置不一樣（「Shower ofholy」「Showerof holy」「Shower of Holy」），
+    # 先跟 _ult 裡已有的英文名稱比，夠像就用那個名稱，免得同一張大招卡分成好幾個系列
+    t = t.lower()
+    spaced = bool(re.search(r"[A-Za-z]\s+[A-Za-z]", title))
+    known = _known_ult_name(t, fuzzy=not spaced) if ult else None
+    if known:
+        return known
+    # 新的名稱：原標題要有空白分開的英文單字，OCR 把中文讀成的英文雜訊（「IIIl」）不收，進 _unknown 之後還能修正
+    return t if spaced else None
+
+
+ULT_NAME_SIM = 0.85  # 標題沒讀到空白時，跟 _ult 裡已有名稱（都轉小寫）的相似度到這個就算同一個大招
+ULT_PREFIX_MIN = 8   # 標題第二行被頭像擋住只讀到一半（「Showerofholy」對「showerofholyli」）：前綴相同至少這麼多字才算同一個
+
+
+def _known_ult_name(t, fuzzy=False):
+    """_ult 裡跟英文標題 t（小寫）同一個的已有英文名稱（照檔名原本的大小寫），沒有回 None。
+    一樣（不分大小寫）或其中一個是另一個的前綴（至少 ULT_PREFIX_MIN 字）才算；fuzzy（標題沒讀到空白，OCR 讀得亂）
+    再用相似度 ULT_NAME_SIM 比。讀得完整的標題不用相似度：holynight 對 holylight 也有 0.89，會把不同角色的大招合在一起"""
+    import difflib
+    try:
+        names = {f.stem.split("_")[0] for f in localdata.icon_files(ULT)}
+    except OSError:
+        return None
+    names = [n for n in names if re.match(r"[A-Za-z]", n)]
+    for n in names:
+        lo = n.lower()
+        if lo == t or (min(len(lo), len(t)) >= ULT_PREFIX_MIN and (lo.startswith(t) or t.startswith(lo))):
+            return n
+    if not fuzzy:
+        return None
+    best, sc = None, 0.0
+    for n in names:
+        v = difflib.SequenceMatcher(None, t, n.lower()).ratio()
+        if v > sc:
+            best, sc = n, v
+    return best if sc >= ULT_NAME_SIM else None
 
 
 def is_ult_card(card):
@@ -688,6 +733,7 @@ def family_by_title(c, det, tree=None):
             return None, None, None
         import cards as cardsmod
         title = cardsmod.ocr_title(c["card"])
+        ult = False
         nid = tree.match_card("", title)[0] if title and not re.match(r"^獲?得", title) else None
         node = tree.nodes.get(nid)
         if node is not None and cardsmod.is_evolve_card(c["card"]):
@@ -701,13 +747,14 @@ def family_by_title(c, det, tree=None):
             # 下次圖示就認得、資料庫也不會掛著 ?unknown。對得到節點但 family_by_title 故意不認的
             # （藍灰的合成卡、跨系列卡、好幾個系列同名的卡）照舊存到 _unknown，免得存成錯的系列
             if not fam and not re.match(r"^獲?得", title or "") and nid is None:
-                fam, kind = title_family(title), "title"
+                ult = is_ult_card(c["card"])
+                fam, kind = title_family(title, ult), "title"
     except Exception as e:
         print(f"[warn] 用卡片標題找系列失敗：{e}")
         return None, None, None
     if not fam:
         return None, None, None
-    p = localdata.new_icon_path(fam, ULT if kind == "title" and is_ult_card(c["card"]) else "")
+    p = localdata.new_icon_path(fam, ULT if kind == "title" and ult else "")
     imwrite(p, c["icon"])
     if p.parent.name == ULT:  # 大招清單最多每秒看一次資料夾，剛存的要馬上算進去
         try:
@@ -1119,20 +1166,38 @@ class UltTrigger:
     def _new_run(self):
         self.slot_skill = [Counter() for _ in range(5)]  # 每格亮著時認到的技能（投票）
         self.watch = None  # (技能, 第幾格) / "none" = 欄上沒有 / None = 還不知道
-        self.boss = False  # Boss 在場：看到 WARNING 到 Boss 轉盤（陰陽之鏡是到這波清光的 4 選 2）
+        # 場上幾隻 Boss：看到一次 WARNING +1、出現一次轉盤 −1（陰陽之鏡這波清光的 4 選 2 歸零）。
+        # 上一隻還沒打死下一隻就會出現（使用者 2026-12-17），只記有沒有的話，第一個轉盤就把第二隻也當成打倒了
+        self.bosses = 0
+        self.warn_t = float("-inf")  # 上次看到 WARNING 的時間
+        self.wheel_t = float("-inf")  # 上次看到轉盤的時間：同一個轉盤會連續好幾張，只扣一次
         self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張光環不見、這場放完了
         self.said = set()  # 這場說過的日誌（每種一次）
 
-    def pause(self, kind=None):
+    def pause(self, kind=None, now=None):
         """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；
         轉盤、陰陽之鏡的 4 選 2 = Boss 被打倒了"""
         self.streak = self.wall_streak = 0
         if kind in ("lobby", "result", "fail", "clear"):
             self._new_run()
-        elif kind in ("wheel", "mcards") and self.boss:
+            return
+        if kind == "wheel":
+            now = time.time() if now is None else now
+            if self.bosses and now - self.wheel_t > WHEEL_GAP:
+                self.bosses -= 1
+                print("[ult ] Boss 已被擊倒，" + (f"場上還有 {self.bosses} 隻 Boss" if self.bosses
+                                                 else "角色大招留到下一隻 Boss"))
+            self.wheel_t = now
+            return
+        if kind == "mcards" and self.bosses:
             # 陰陽之鏡沒有 Boss 轉盤：4 選 2 只在開場和每波清光後出現，清光 = 這波的 Boss 也死了
-            self.boss = False
-            print("[ult ] Boss 被打倒了，角色大招留到下一隻 Boss")
+            self.bosses = 0
+            print("[ult ] Boss 已被擊倒，角色大招留到下一隻 Boss")
+
+    @property
+    def boss(self):
+        """Boss 在場"""
+        return self.bosses > 0
 
     def _say(self, key, msg):
         if key not in self.said:
@@ -1164,9 +1229,11 @@ class UltTrigger:
         ring, contrast = res.get("ult") or (0.0, 0.0)
         ready = ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
         streak_n = cfg.get("ult_streak", 2)
-        if res.get("warning", 0.0) >= WARN_LINE and not self.boss:
-            self.boss = True
-            print("[ult ] Boss 出現了（WARNING）")
+        if res.get("warning", 0.0) >= WARN_LINE:
+            if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
+                self.bosses += 1
+                print("[ult ] Boss 出現（WARNING）" + (f"，場上 {self.bosses} 隻 Boss" if self.bosses > 1 else ""))
+            self.warn_t = now
         wall = res.get("wall")
         if wall is not None and lit >= cfg.get("ult_lit_min", 0.2):
             self.walls.append(wall)
