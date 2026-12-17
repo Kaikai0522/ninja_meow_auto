@@ -57,6 +57,12 @@ AD_START = 15                 # 點了 AD 按鈕幾秒內沒進廣告就當作�
 AD_MAX = 150                    # 進廣告（或上次按「▶|」）後最多等幾秒沒結束就放棄（不硬按 ✕，請使用者看）
 CONTINUE = ("點擊螢幕繼續", "點擊畫面繼續")
 MAX_ADS = 12                    # 一次最多看幾支（防無限循環）
+# 卡住就重開遊戲（2026-12-18 使用者要求：協作者遇到沒有喇叭、完全卡死的廣告，只能重開）。
+# 啟動網址從開始功能表「Google Play Games」資料夾裡的遊戲捷徑（.lnk 裡存的是網址）讀，讀不到用這個（量自 yiyunrin 的電腦）
+GAME_URI = "googleplaygames://launch/?id=com.cookapps.catshinobi&lid=1&pid=1"
+RESTART_MAX = 2                 # 一次看廣告最多重開幾次（同一格一直卡住就停止並通知）
+CLOSE_WAIT = 5                  # 送關閉視窗後等幾秒，還在就結束程序（實測 WM_CLOSE 關不掉遊戲，都是靠結束程序）
+BOOT_WAIT = 240                 # 重新啟動後最多等幾秒回到主畫面
 
 
 def scaled(raw):
@@ -79,6 +85,27 @@ def _find(boxes, words):
 
 def _center(b):
     return (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+
+
+def game_uri(title):
+    """遊戲的 googleplaygames:// 啟動網址：開始功能表捷徑名稱含 title 的那個，讀不到回 GAME_URI"""
+    import os
+    for base in (os.environ.get("APPDATA"), os.environ.get("ProgramData")):
+        d = Path(base or "") / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Google Play Games"
+        try:
+            links = [p for p in d.glob("*.lnk") if title in p.stem]
+        except OSError:
+            continue
+        for p in links:
+            try:
+                b = p.read_bytes()
+            except OSError:
+                continue
+            for text in (b.decode("utf-16-le", "ignore"), b.decode("latin-1")):
+                m = re.search(r"googleplaygames://launch/\?[^\x00\s\"]+", text)
+                if m:
+                    return m.group(0)
+    return GAME_URI
 
 
 class AdRunner:
@@ -360,6 +387,86 @@ class AdRunner:
             time.sleep(1)
         return "stuck"
 
+    # ---------- 卡住時重開遊戲 ----------
+    def close_game(self):
+        """關掉遊戲視窗：先送 WM_CLOSE，CLOSE_WAIT 秒還在就結束那個程序（crosvm）。回傳有沒有關掉"""
+        import ctypes
+        import subprocess
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        try:
+            self.dev._hwnd()
+        except Exception:
+            return True   # 已經沒有遊戲視窗
+        top = self.dev.top
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(top, ctypes.byref(pid))
+        u.PostMessageW(top, 0x0010, 0, 0)   # WM_CLOSE
+        t0 = time.time()
+        while time.time() - t0 < CLOSE_WAIT:
+            time.sleep(1)
+            if not u.IsWindow(top):
+                return True
+        if not pid.value:
+            return False
+        self.log("[ad  ] 遊戲視窗沒有關閉，結束遊戲程序")
+        subprocess.run(["taskkill", "/PID", str(pid.value), "/T", "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        time.sleep(3)
+        return not u.IsWindow(top)
+
+    def wait_main(self):
+        """重新啟動後等到主畫面：標題畫面按 TAP TO START、換日通知按確認、推銷／活動視窗用 Navigator.leave（有購買字樣不點）"""
+        t0, last_leave = time.time(), 0.0
+        while time.time() - t0 < BOOT_WAIT:
+            time.sleep(2)
+            try:
+                raw = self.dev.screencap()   # 遊戲還沒開好時找不到視窗／全黑：RuntimeError
+            except RuntimeError:
+                continue
+            s = scaled(raw)
+            if self.nav.is_main(s):
+                time.sleep(2)   # 主畫面剛出現常再跳活動視窗，等一下再看一次
+                try:
+                    raw = self.dev.screencap()
+                except RuntimeError:
+                    continue
+                s2 = scaled(raw)
+                if self.nav.is_main(s2) and not self.nav.exit_button(s2):
+                    return True
+                s = s2
+            hit = self.nav.reset_screen(s)
+            if hit:
+                self.log(f"[ad  ] {self.nav.pass_reset(self.dev, raw, hit)}")
+                continue
+            # 載入中（Loading、黑畫面）別亂點：開遊戲 30 秒後才開始關視窗，每次隔 3 秒
+            if time.time() - t0 > 30 and time.time() - last_leave > 3:
+                r = self.nav.leave(self.dev, raw, blank=time.time() - t0 > 90)
+                if r:
+                    last_leave = time.time()
+                    self.log(f"[ad  ] 關閉彈出視窗：{r[1]}")
+        return False
+
+    def restart_game(self):
+        """關掉遊戲、用 googleplaygames:// 重新啟動、等到主畫面。回傳成功與否"""
+        import os
+        uri = game_uri(getattr(self.dev, "title", "") or "忍者喵喵")
+        self.log("[ad  ] 廣告卡住，重新啟動遊戲")
+        if not self.close_game():
+            self.log("[warn] 關不掉遊戲視窗")
+            return False
+        time.sleep(3)
+        try:
+            os.startfile(uri)
+        except OSError as e:
+            self.log(f"[warn] 無法啟動遊戲（{uri}）：{e}")
+            return False
+        if not self.wait_main():
+            self.log(f"[warn] 重新啟動遊戲後 {BOOT_WAIT} 秒內沒有回到主畫面")
+            return False
+        self.log("[ad  ] 遊戲已重新啟動")
+        return True
+
     # ---------- 全部 ----------
     def run(self):
         import ocr
@@ -370,6 +477,7 @@ class AdRunner:
             self.log("[warn] 找不到交易所：請停在遊戲主畫面再按開始")
             return False
         failed = set()
+        restarts = 0
         for tab in TABS:
             if not self.open_tab(tab):
                 self.log(f"[warn] 找不到「{tab}」分頁")
@@ -398,8 +506,12 @@ class AdRunner:
                     self.log("[warn] 領完獎勵後沒有回到交易所，已停止。請到遊戲畫面確認")
                     return False
                 else:
-                    # 2026-12-17 使用者要求：卡住就停、通知使用者，不自己亂點（實測一種 Google「Ad 1 of 2」影片在背景會停住，
-                    # 使用者點畫面暫停再播放幾次才跑完出現叉叉；送 Esc 沒用）。之後怎麼自動處理還沒決定
+                    # 卡住（沒有 ✕、沒有喇叭、送 Esc 也沒用）：2026-12-18 使用者要求重開遊戲再接著看；
+                    # 重開 RESTART_MAX 次還卡住（或重開失敗）才照 2026-12-17 的做法停止並通知
+                    if restarts < RESTART_MAX:
+                        restarts += 1
+                        if self.restart_game() and self.to_exchange() and self.open_tab(tab):
+                            continue
                     self.log(f"[warn] 廣告超過 {AD_MAX} 秒沒有結束或關不掉，已停止。請到遊戲畫面確認")
                     if self.notify:
                         self.notify("看廣告已停止", f"廣告超過 {AD_MAX} 秒未結束，請到遊戲中確認。")
@@ -421,4 +533,8 @@ if __name__ == "__main__":
     if not mainlock.acquire():  # 跟主迴圈同一把鎖：兩個同時點遊戲會打架
         print("[warn] 自動選技能執行中，請先停止")
         sys.exit(1)
-    run(auto_skill.make_device({}))
+    dev = auto_skill.make_device({})
+    if "--restart" in sys.argv:   # 只測重開遊戲：關掉 → 重新啟動 → 等到主畫面
+        print("結果：", AdRunner(dev).restart_game())
+    else:
+        run(dev)
