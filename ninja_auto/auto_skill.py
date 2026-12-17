@@ -124,7 +124,7 @@ def load_config():
 
 PLAY_MODES = ("manual", "once", "latest", "repeat")
 MODE_NAMES = {"manual": "不自動進關", "once": "只進入一次", "latest": "一直進入最新一關", "repeat": "重複進入同一關",
-              "mirror": "陰陽之鏡"}
+              "mirror": "陰陽之鏡", "ads": "看廣告"}
 FAIL_OK = (720, 2358)  # 任務失敗畫面的「確認」（上面常疊一個「成長的TIP」，第一下先關掉它）
 
 
@@ -151,11 +151,12 @@ def play_mode(cfg):
 
 
 def run_mode(cfg, adv_flag=False):
-    """這次主迴圈要做什麼：面板「打法」選陰陽之鏡（play_target = mirror）→ "mirror"，其他照 play_mode。
-    --advance 一定是打任務的最新一關"""
+    """這次主迴圈要做什麼：面板「打法」選陰陽之鏡（play_target = mirror）→ "mirror"、看廣告（ads）→ "ads"，
+    其他照 play_mode。--advance 一定是打任務的最新一關"""
     if adv_flag:
         return "latest"
-    return "mirror" if cfg.get("play_target") == "mirror" else play_mode(cfg)
+    t = cfg.get("play_target")
+    return t if t in ("mirror", "ads") else play_mode(cfg)
 
 
 def latest_partial(cfg):
@@ -1638,6 +1639,11 @@ def run(cfg, adv_flag=False):
              "mirror": f"：{' → '.join(mirror.wanted(cfg)) or '（尚未選擇屬性）'}，同一關重複嘗試 {cfg.get('mirror_retry', 3)} 次後換下一個屬性"
              }.get(mode0, "")
     print(f"[init] 模式：{MODE_NAMES[mode0]}{extra}")
+    if mode0 == "ads":  # 看廣告：雜貨店 → 交易所的廣告看一遍就結束（見 ads.py）
+        import ads
+        from bugreport import RecordingDevice
+        ads.run(RecordingDevice(dev, "看廣告", gap=2.0), notify=notify)
+        return
     try:  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做；只在主迴圈做，--test 之類的不動資料）
         import cards as cardmod
         cardmod.merge_mirror()
@@ -1755,6 +1761,8 @@ def run(cfg, adv_flag=False):
         if kind is not None:  # 角色大招：換一場要重來、轉盤 = Boss 被打倒了（後面處理選卡、轉盤會 continue，先告訴它）
             ult.pause(kind)
         mode = run_mode(cfg, adv_flag)
+        if mode == "ads":  # 執行中才改成看廣告：看廣告只在按開始時跑，這次先照「不自動進關」
+            mode = "manual"
         if mode == "mirror" and mctl is None:  # 執行中把打法改成陰陽之鏡
             mctl = mirror.Controller(cfg, nav)
         # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
