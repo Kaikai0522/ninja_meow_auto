@@ -10,7 +10,8 @@ from pathlib import Path
 
 PATH = Path(__file__).resolve().parent / "logs" / "ads_today.json"
 RESET_HOUR = 4
-PLACES = ("exchange", "rice", "gacha", "research", "workshop", "fortune")
+PLACES = ("exchange", "rice", "gacha", "research", "workshop", "fortune",
+          "double")   # double = 任務結算畫面的「獲得2倍!」（主迴圈打任務時看，「開始看廣告」不看）
 
 
 def game_day(t=None):

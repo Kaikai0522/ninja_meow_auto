@@ -185,6 +185,26 @@ def lobby_rice(dev):
     return 0.0 if (r.done or nxt) else time.time() + RICE_RETRY
 
 
+def double_due(cfg, mode):
+    """結算畫面要不要按「獲得2倍!」看廣告：面板「看廣告」頁「任務獎勵 2 倍」有開（預設關）、會自動進關、
+    今天還有剩（logs/ads_today.json 沒記過也算有）。任務失敗不看（2026-12-19 協作者：失敗獎勵少）"""
+    if not cfg.get("ads_double") or mode not in ("once", "latest", "repeat"):
+        return False
+    import adstate
+    return adstate.load()["double"]["left"] != 0
+
+
+def result_double(dev):
+    """在結算畫面看一支「獲得2倍!」廣告，看完回到結算畫面（按鈕消失、「確認」移到正中間）。
+    回傳 AdRunner.do_double 的結果（"restarted" = 廣告卡住重開了遊戲，結算畫面沒了）"""
+    import ads
+    try:
+        return ads.AdRunner(dev, print, notify).do_double()
+    except ads.Stop as e:
+        print(f"[warn] {e}")
+        return False
+
+
 def latest_partial(cfg):
     """一直打最新一關、沒 3 星但通關時：next 打下一關／retry 重打這關／stop 停下來"""
     v = cfg.get("latest_partial")
@@ -1661,7 +1681,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
         import ads
         import adstate
         from bugreport import RecordingDevice
-        places = [p for p in adstate.PLACES if cfg.get(f"ads_{p}", True)]
+        # 任務獎勵 2 倍（double）是打任務時在結算畫面看的，不在這裡
+        places = [p for p in adstate.PLACES if p in ads.ORDER and cfg.get(f"ads_{p}", True)]
         print(f"[init] 模式：看廣告（{'、'.join(ads.PLACE_NAMES[p] for p in places) or '未勾選任何地方'}）")
         ads.run(RecordingDevice(dev, "看廣告", gap=2.0), places, notify=notify)
         return
@@ -1685,6 +1706,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     print(f"[init] 模式：{'自動選技能' if auto_pick else '不點技能卡（你自己選）'}")
     last_kind, seen, handled = None, 0, False
     rice_skip = 0.0  # 「任務」頁面看飯糰廣告沒看成：這個時間前不再試
+    double_tried = False  # 這個結算畫面已經試過「獲得2倍!」（看完、沒按鈕、沒播都不再試，回到戰鬥或「任務」頁面才清掉）
     info_close_t, info_close_n = 0.0, 0  # 讀完「?」按確認的時間／次數（沒關掉要重按）
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
@@ -2150,6 +2172,36 @@ def run(cfg, adv_flag=False, ads_flag=False):
             notify("忍者喵喵：自動通關未達成", msg + "，已停止")
             print(f"[auto] {msg}")
             phase = "halted"
+
+        # 任務獎勵 2 倍：星數定案（任務成功）後、按確認之前看一支廣告。看完回到同一個結算畫面，星數重新等一次
+        if battle or kind == "lobby":
+            double_tried = False
+        if kind == "result" and result_settled and not double_tried and double_due(cfg, mode):
+            double_tried = True
+            if result_double(dev) == "restarted" and advance and phase == "battle":
+                # 廣告卡住、重開了遊戲：結算畫面沒了（任務獎勵已經領了），照這場星數當作按過確認，
+                # 不然一直等不到結算畫面，advance_timeout 後被當成卡住停掉
+                save_result(stars)
+                print(f"[auto] 本場 {stars} 星；觀看加倍廣告時重新啟動遊戲，視為已按確認")
+                if mode == "repeat":
+                    repeat_done += 1
+                    if repeat_done >= repeat_n:
+                        finish_repeat(f" {stars} 星")
+                        return
+                elif not go_on:
+                    halt(f"本場僅 {stars} 星")
+                elif three_star:
+                    retry_stage = None
+                elif latest_partial(cfg) == "retry":
+                    if played_stage is None:
+                        halt(f"本場 {stars} 星，已選「重新進入這關」，但無法讀取剛進入的關卡號碼")
+                    else:
+                        retry_stage = played_stage
+                if phase != "halted":
+                    phase = "to_lobby"
+            phase_t = last_tap_t = last_battle_t = time.time()   # 看廣告的 1～3 分鐘不算卡住
+            result_since, star_hist, seen = None, [], 0
+            continue
 
         if advance and battle:
             if phase != "battle":

@@ -43,8 +43,11 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
 # 作坊、每日運勢 2026-12-19 使用者選的文字
 ADS_PLACES = (("exchange", "交易所", "每日幸運商店、每日商店"), ("rice", "飯糰", "每次 +5"),
               ("gacha", "抽獎單抽", "忍者、飾品"), ("research", "忍術研究", "貓賀秘傳書"),
-              ("workshop", "作坊", "生產立即完成"), ("fortune", "每日運勢", "隨機能力加成"))
-RICE_PER_DAY = 6
+              ("workshop", "作坊", "生產立即完成"), ("fortune", "每日運勢", "隨機能力加成"),
+              # 2026-12-19 協作者要求、選的文字：打任務（自動進關）時在結算畫面看，「開始看廣告」不看；預設關
+              ("double", "任務獎勵 2 倍", "任務成功時自動觀看"))
+ADS_OFF = ("double",)   # 預設關的地方
+PER_DAY = {"rice": 6, "double": 5}   # 卡片顯示「看了幾次／每天幾次」的地方
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
               "init": C["hint"], "win": C["hint"], "cfg": C["hint"], "run": "#8DD5A4", "state": C["hint"],
@@ -2041,7 +2044,7 @@ class Panel(tk.Tk):
             box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else g, 0), pady=(0, g))
             line = tk.Frame(box.inner, bg=C["card"])
             line.pack(fill="x")
-            self._switch(line, title, bool(self.cfg.get(f"ads_{key}", True)),
+            self._switch(line, title, bool(self.cfg.get(f"ads_{key}", key not in ADS_OFF)),
                          lambda on, k=key: self._save(f"ads_{k}", on))
             for w in line.winfo_children():   # 標題用粗體（_switch 建的文字）
                 if isinstance(w, tk.Label):
@@ -2063,11 +2066,11 @@ class Panel(tk.Tk):
         for key, lab in self.ads_status.items():
             v = day[key]
             done, left, nxt = v["done"], v["left"], v["next"]
-            if key == "rice" and left is not None:
+            if key in PER_DAY and left is not None:
                 if left == 0:
                     text, fg = "今日已完成", C["ok"]
                 else:
-                    text = f"{RICE_PER_DAY - left}／{RICE_PER_DAY}"
+                    text = f"{PER_DAY[key] - left}／{PER_DAY[key]}"
                     if nxt and nxt > now:
                         text += f"・下次 {time.strftime('%H:%M', time.localtime(nxt))}"
                     fg = C["text"]

@@ -161,6 +161,10 @@ FORTUNES = (("健康運", "健康"), ("金錢運", "金錢"), ("學業運", "學
             ("願望運", "願望"), ("事業運", "事業"), ("移動運", "移動"))
 FORTUNE_BTN_WAIT = 8            # 打開神社視窗後「查看運勢」／「觀看廣告重抽」要過幾秒才浮出來（實測約 4 秒）
 GACHA_RESULT_WAIT = 30          # 廣告單抽領完獎勵後最多再等幾秒回到卡池（抽卡動畫、結果畫面還沒實機看過）
+# 任務結算畫面左下的「AD 獲得2倍! (5/5)」（2026-12-19 協作者要求，打任務時自動看；751×1335 實機量）
+RESULT_TITLE = (150, 350, 300, 1140)    # 上方「任務成功!」（y≈240）
+DOUBLE_AREA = (2250, 2470, 40, 1400)    # 最下面一排按鈕（「獲得2倍!(5/5)」y≈2360，右邊「確認」）
+DOUBLE_RE = re.compile(r"2倍.*?(\d+)/(\d+)")
 
 
 def x_marks(s):
@@ -320,6 +324,7 @@ class AdRunner:
         self.taps = []      # 此工具每次按的時間（學使用者點法用，只留最近的）
         self.restarts = 0   # 這次看廣告重開過幾次遊戲
         self.done = 0
+        self.k = None       # 截圖縮成寬 1440 的比例（cap 算）
         self.home = self.is_exchange   # 廣告結束會回到的畫面（看哪裡的廣告就換成那裡的判斷）
 
     # ---------- 截圖、點擊 ----------
@@ -349,6 +354,8 @@ class AdRunner:
     def tap(self, x, y, wait=1.2):
         self.tapped = time.time()   # 學使用者點法用：使用者按了之後此工具又按過，廣告結束就不算使用者關的
         self.taps = self.taps[-50:] + [self.tapped]
+        if self.k is None:   # 還沒截過圖（「任務」頁面看飯糰廣告一開始就點）：先截一張算比例
+            self.cap()
         self.dev.tap(x * self.k, y * self.k)
         time.sleep(wait)
 
@@ -1418,6 +1425,52 @@ class AdRunner:
                 continue
             self.close_fortune()
             return
+
+    # ---------- 任務獎勵 2 倍（結算畫面，每天 5 次；主迴圈打任務時看，不在「開始看廣告」裡） ----------
+    def is_result(self, s):
+        """任務結算畫面（上方「任務成功!」）。只看上半部：AdMob 廣告中下半截停著舊畫面"""
+        y0, y1, x0, x1 = RESULT_TITLE
+        return _find(_boxes(s[y0:y1, x0:x1]), ("任務成功",)) is not None
+
+    @staticmethod
+    def double_btn(s):
+        """結算畫面的「獲得2倍!(5/5)」：(x, y, 今天還剩幾次)；剩餘次數讀不到是 None，沒有這顆按鈕回 None"""
+        y0, y1, x0, x1 = DOUBLE_AREA
+        for t, b in _boxes(s[y0:y1, x0:x1], y0, x0):
+            tt = t.replace(" ", "")
+            if "2倍" in tt:
+                m = DOUBLE_RE.search(tt)
+                return (*_center(b), int(m.group(1)) if m else None)
+        return None
+
+    def do_double(self):
+        """在任務結算畫面按「獲得2倍!」看一支廣告（2026-12-19 實機：先跳確認視窗，看完直接回結算畫面、
+        獎勵數量變 2 倍、按鈕消失，沒有「點擊螢幕繼續」）。回傳有沒有看完；廣告卡住重開了遊戲回 "restarted"
+        （結算畫面沒了，主迴圈要當作按過確認）"""
+        s = self.cap()
+        if not self.is_result(s):
+            return False
+        b = self.double_btn(s)
+        if b is None:
+            self.log("[ad  ] 結算畫面沒有「獲得2倍!」按鈕")
+            return False
+        x, y, left = b
+        if left == 0:
+            self.log("[ad  ] 任務獎勵 2 倍：今天的廣告次數已用完")
+            adstate.update("double", left=0)
+            return False
+        self.log(f"[ad  ] 任務獎勵 2 倍：觀看廣告（今天剩 {left if left is not None else '?'} 次）")
+        self.home = self.is_result
+        r = self.watch(x, y)
+        if r != "ok":
+            # 卡住重開遊戲後不再回結算畫面（任務獎勵已經領了），交給主迴圈
+            return "restarted" if self._ad_failed(r, "結算畫面") else False
+        if self.double_btn(self.cap()) is not None:   # 按鈕還在：廣告提早關了，沒拿到加倍
+            self.log("[warn] 廣告關掉了，但「獲得2倍!」按鈕還在（可能沒拿到加倍）")
+            return False
+        self.done += 1
+        adstate.update("double", add=1, left=None if left is None else left - 1)
+        return True
 
     # ---------- 全部 ----------
     def run(self, places=adstate.PLACES):
