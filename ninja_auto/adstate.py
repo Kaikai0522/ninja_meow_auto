@@ -2,7 +2,8 @@
 
 遊戲每天 04:00 換日（docs/game_guide.md），換日前的進度不算今天的。每個地點存：
   done = 這次看了幾支（同一天累加）、left = 最後一次在遊戲裡看到的剩餘次數（None = 今天還沒看過那個地點）、
-  next = 飯糰下次可以看的時間（epoch 秒，冷卻 5 分鐘）
+  next = 飯糰下次可以看的時間（epoch 秒，冷卻 5 分鐘）、
+  zeros = 連續幾次在遊戲裡看到剩 0 次（看不到 AD 按鈕）
 """
 import json
 import time
@@ -29,8 +30,14 @@ def load():
         d = {"day": game_day()}
     for p in PLACES:
         v = d.get(p)
-        d[p] = {"done": 0, "left": None, "next": None, **(v if isinstance(v, dict) else {})}
+        d[p] = {"done": 0, "left": None, "next": None, "zeros": 0, **(v if isinstance(v, dict) else {})}
     return d
+
+
+def finished(v):
+    """這個地點今天確定看完了，「開始看廣告」不用再去：剩 0 次，而且今天在那裡看過廣告、或連續兩次都看到剩 0 次
+    （只看到一次可能是 AD 圖示比不到、OCR 讀錯，再去確認一次）"""
+    return v["left"] == 0 and (v["done"] > 0 or v["zeros"] >= 2)
 
 
 def update(place, **kw):
@@ -38,6 +45,8 @@ def update(place, **kw):
     d = load()
     add = kw.pop("add", 0)
     d[place]["done"] += add
+    if "left" in kw:
+        d[place]["zeros"] = d[place]["zeros"] + 1 if kw["left"] == 0 else 0
     d[place].update(kw)
     d["updated"] = time.time()
     try:

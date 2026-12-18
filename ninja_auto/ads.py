@@ -1005,10 +1005,11 @@ class AdRunner:
         self.home = self.is_exchange
         failed = set()
         again = {}   # 看完回來同一格還是 AD 按鈕（沒拿到獎勵）的次數
-        n0 = self.done
+        n0, unchecked = self.done, False
         for tab in TABS:
             if not self.open_tab(tab):
                 self.log(f"[warn] 找不到「{tab}」分頁")
+                unchecked = True
                 continue
             self.log(f"[ad  ] 「{tab}」")
             while self.done < MAX_ADS:
@@ -1043,7 +1044,10 @@ class AdRunner:
                     failed.add((tab, x // 60, y // 60))
                 elif not (self.to_exchange() and self.open_tab(tab)):
                     raise Stop("重新啟動遊戲後找不到交易所，已停止")
-        adstate.update("exchange", left=len(failed))   # 點了沒播的（同一天之後可能看得到）
+            else:
+                unchecked = True   # 到了一次最多看幾支（MAX_ADS），後面還沒看
+        # left = 點了沒播的（同一天之後可能看得到）；有分頁沒看完記 None（今天尚未確認），下次「開始看廣告」才會再來
+        adstate.update("exchange", left=None if unchecked else len(failed))
         self.log(f"[ad  ] 交易所：看了 {self.done - n0} 支" if self.done > n0 else "[ad  ] 交易所：沒有可以看的廣告")
 
     # ---------- 飯糰（大廳上方，每天 6 次、冷卻 5 分鐘） ----------
@@ -1202,7 +1206,7 @@ class AdRunner:
                 self.log("[warn] 回不到主畫面，略過抽獎")
                 return
             self.main_tab("抽獎")
-            seen, restarted = [], False
+            seen, restarted, unchecked = [], False, False
             for _ in range(GACHA_MAX):
                 s = self.cap()
                 title = self.gacha_title(s)
@@ -1230,9 +1234,13 @@ class AdRunner:
                         else:
                             left += 1
                 self.tap(*GACHA_NEXT, 2.0)
+            else:
+                unchecked = True   # 沒繞回看過的卡池：可能還有沒看到的
             if not restarted:
                 break
-        adstate.update("gacha", left=left)
+        else:
+            unchecked = True   # 兩次都卡住重開：卡住那個卡池之後的都還沒看
+        adstate.update("gacha", left=None if unchecked else left)
         n = self.done - n0
         self.log(f"[ad  ] 抽獎：看了 {n} 支" if n else "[ad  ] 抽獎：沒有可以看的廣告單抽")
 
@@ -1306,7 +1314,7 @@ class AdRunner:
                 self.log("[warn] 打不開「作坊」頁面，略過作坊")
                 return
             self.home = self.is_workshop
-            restarted, scrolls = False, 0
+            restarted, scrolls, unchecked = False, 0, False
             for _ in range(WORKSHOP_MAX):
                 btns = [p for p in self.workshop_ads(s) if (scrolls, p[1] // 100) not in failed]
                 if not btns:
@@ -1330,9 +1338,13 @@ class AdRunner:
                 else:
                     failed.add((scrolls, y // 100))
                 s = self.cap()
+            else:
+                unchecked = True
             if not restarted:
                 break
-        adstate.update("workshop", left=len(failed))
+        else:
+            unchecked = True   # 兩次都卡住重開：後面的作坊還沒找
+        adstate.update("workshop", left=None if unchecked else len(failed))
         n = self.done - n0
         self.log(f"[ad  ] 作坊：看了 {n} 支" if n else "[ad  ] 作坊：沒有可以看的廣告")
 
@@ -1483,8 +1495,18 @@ class AdRunner:
         if not order:
             self.log("[warn] 沒有勾選要看廣告的地方")
             return False
-        try:
+        # 今天已完成的（ads_today.json 的 left = 0，面板卡片顯示「今日已完成」）不再走過去；04:00 換日歸零
+        day, now = adstate.load(), time.time()
+        done = [p for p in order if adstate.finished(day[p])]
+        if done:
+            self.log(f"[ad  ] 今日已完成，略過：{'、'.join(PLACE_NAMES[p] for p in done)}")
+        order = [p for p in order if p not in done]
+        nxt = day["rice"]["next"] if "rice" in order else None
+        if nxt and nxt > now + RICE_SOON:   # 飯糰還在冷卻：先不去，最後照冷卻時間決定要不要等
+            order.remove("rice")
+        else:
             nxt = None
+        try:
             for p in order:
                 if p == "rice":
                     nxt = self.do_rice()
@@ -1493,6 +1515,7 @@ class AdRunner:
             # 2026-12-18 擁有者：不乾等冷卻（等的時候不能打任務），剩下的交給「回到任務頁面時觀看飯糰廣告」
             while nxt and nxt - time.time() <= RICE_SOON:
                 time.sleep(max(0.0, nxt - time.time()) + 3)
+                order.append("rice")   # 有動到遊戲畫面，最後要回主畫面
                 nxt = self.do_rice()
             if nxt:
                 left = adstate.load()["rice"]["left"]
@@ -1501,7 +1524,8 @@ class AdRunner:
         except Stop as e:
             self.log(f"[warn] {e}")
             return False
-        self.to_main()
+        if order:   # 全部略過時沒動過遊戲畫面，不用回主畫面
+            self.to_main()
         self.log(f"[ad  ] 完成：看了 {self.done} 支廣告" if self.done else "[ad  ] 沒有可以看的廣告")
         return True
 
