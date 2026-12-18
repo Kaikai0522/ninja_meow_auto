@@ -124,7 +124,7 @@ def load_config():
 
 PLAY_MODES = ("manual", "once", "latest", "repeat")
 MODE_NAMES = {"manual": "不自動進關", "once": "只進入一次", "latest": "一直進入最新一關", "repeat": "重複進入同一關",
-              "mirror": "陰陽之鏡", "ads": "看廣告"}
+              "mirror": "陰陽之鏡"}
 FAIL_OK = (720, 2358)  # 任務失敗畫面的「確認」（上面常疊一個「成長的TIP」，第一下先關掉它）
 
 
@@ -151,12 +151,38 @@ def play_mode(cfg):
 
 
 def run_mode(cfg, adv_flag=False):
-    """這次主迴圈要做什麼：面板「打法」選陰陽之鏡（play_target = mirror）→ "mirror"、看廣告（ads）→ "ads"，
-    其他照 play_mode。--advance 一定是打任務的最新一關"""
+    """這次主迴圈要做什麼：面板「打法」選陰陽之鏡（play_target = mirror）→ "mirror"，其他照 play_mode。
+    --advance 一定是打任務的最新一關。看廣告不在這裡（面板「看廣告」頁的按鈕用 --ads 啟動；
+    舊版「模式」的 play_target = ads 照任務）"""
     if adv_flag:
         return "latest"
-    t = cfg.get("play_target")
-    return t if t in ("mirror", "ads") else play_mode(cfg)
+    return "mirror" if cfg.get("play_target") == "mirror" else play_mode(cfg)
+
+
+RICE_RETRY = 600   # 「任務」頁面看飯糰廣告沒看成（打不開視窗、沒開始播、卡住）後幾秒內不再試
+
+
+def rice_due(cfg, mode, skip_until):
+    """打任務時回到「任務」頁面要不要先看一支飯糰廣告：面板「回到任務頁面時觀看飯糰廣告」有開、會自動進關、
+    今天還有剩（logs/ads_today.json 沒記過也算有）、冷卻好了（2026-12-18 擁有者要求，取代看廣告時乾等冷卻）"""
+    if not cfg.get("ads_rice_in_task") or mode not in ("once", "latest", "repeat") or time.time() < skip_until:
+        return False
+    import adstate
+    r = adstate.load()["rice"]
+    return r["left"] != 0 and (r["next"] is None or r["next"] <= time.time())
+
+
+def lobby_rice(dev):
+    """在「任務」頁面看一支飯糰廣告（點上方飯糰 → 恢復飯糰視窗 → AD 免費 → 關視窗）。回傳之後幾點前不要再試"""
+    import ads
+    r = ads.AdRunner(dev, print, notify)
+    try:
+        nxt = r.do_rice(lobby=True)
+    except ads.Stop as e:
+        print(f"[warn] {e}")
+        return time.time() + RICE_RETRY
+    # 看了、或讀到冷卻時間（ads_today.json 記了下次時間）就照那個；打不開、沒播的過一陣子再試
+    return 0.0 if (r.done or nxt) else time.time() + RICE_RETRY
 
 
 def latest_partial(cfg):
@@ -1623,7 +1649,7 @@ def setup_state(cfg, det):
 
 
 # ---------- 主程式 ----------
-def run(cfg, adv_flag=False):
+def run(cfg, adv_flag=False, ads_flag=False):
     dev = track_taps(make_device(cfg))
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
@@ -1631,6 +1657,14 @@ def run(cfg, adv_flag=False):
     live_t, end_t, end_n, end_first_t = 0.0, 0.0, 0, 0.0  # 訓練資料：上次讀戰鬥進度／結束畫面的時間、這個結束畫面讀了幾次
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(3)  # 三張卡平行查 id（OpenCV 運算會釋放 GIL）
+    if ads_flag:  # 看廣告：面板「看廣告」頁勾選的地方看完就結束（見 ads.py）
+        import ads
+        import adstate
+        from bugreport import RecordingDevice
+        places = [p for p in adstate.PLACES if cfg.get(f"ads_{p}", True)]
+        print(f"[init] 模式：看廣告（{'、'.join(ads.PLACE_NAMES[p] for p in places) or '未勾選任何地方'}）")
+        ads.run(RecordingDevice(dev, "看廣告", gap=2.0), places, notify=notify)
+        return
     mode0 = run_mode(cfg, adv_flag)
     extra = {"latest": {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星時重新進入至 3 星",
                         "stop": "，未達 3 星時停止"}[latest_partial(cfg)],
@@ -1639,11 +1673,6 @@ def run(cfg, adv_flag=False):
              "mirror": f"：{' → '.join(mirror.wanted(cfg)) or '（尚未選擇屬性）'}，同一關重複嘗試 {cfg.get('mirror_retry', 3)} 次後換下一個屬性"
              }.get(mode0, "")
     print(f"[init] 模式：{MODE_NAMES[mode0]}{extra}")
-    if mode0 == "ads":  # 看廣告：雜貨店 → 交易所的廣告看一遍就結束（見 ads.py）
-        import ads
-        from bugreport import RecordingDevice
-        ads.run(RecordingDevice(dev, "看廣告", gap=2.0), notify=notify)
-        return
     try:  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做；只在主迴圈做，--test 之類的不動資料）
         import cards as cardmod
         cardmod.merge_mirror()
@@ -1655,6 +1684,7 @@ def run(cfg, adv_flag=False):
     print(f"[init] 已載入 {len(det.lib)} 個技能圖示，優先順序：{cfg['priority']}")
     print(f"[init] 模式：{'自動選技能' if auto_pick else '不點技能卡（你自己選）'}")
     last_kind, seen, handled = None, 0, False
+    rice_skip = 0.0  # 「任務」頁面看飯糰廣告沒看成：這個時間前不再試
     info_close_t, info_close_n = 0.0, 0  # 讀完「?」按確認的時間／次數（沒關掉要重按）
     shown_battle, flip = None, 0
     prev_sig, prev_sig_t, cards_since = None, 0.0, 0.0
@@ -1761,8 +1791,6 @@ def run(cfg, adv_flag=False):
         if kind is not None:  # 角色大招：換一場要重來、轉盤 = Boss 被打倒了（後面處理選卡、轉盤會 continue，先告訴它）
             ult.pause(kind)
         mode = run_mode(cfg, adv_flag)
-        if mode == "ads":  # 執行中才改成看廣告：看廣告只在按開始時跑，這次先照「不自動進關」
-            mode = "manual"
         if mode == "mirror" and mctl is None:  # 執行中把打法改成陰陽之鏡
             mctl = mirror.Controller(cfg, nav)
         # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
@@ -2244,6 +2272,11 @@ def run(cfg, adv_flag=False):
                 goal_wait_t = goal_wait_t or now
                 if now - goal_wait_t > timeout:
                     halt(f"在「任務」頁面 {timeout} 秒仍無法讀取關卡號碼，無法確認是否為第 {goal[1]} 關，暫不進關")
+            elif kind == "lobby" and stable and phase != "entering" and rice_due(cfg, mode, rice_skip):
+                print("[auto] 「任務」頁面 → 飯糰廣告可以看了，先觀看飯糰廣告")
+                rice_skip = lobby_rice(dev)
+                tapped = True
+                phase_t = last_tap_t = last_battle_t = time.time()   # 看廣告的 1～3 分鐘不算卡住
             elif kind == "lobby" and stable and want_info:
                 st = lobby["stage"]
                 info_tries[st] = info_tries.get(st, 0) + 1
@@ -2836,6 +2869,7 @@ def main():
     ap.add_argument("--loadouts", action="store_true", help="在「任務」頁面打開出戰組合選單，讀取全部出戰組合名稱（第幾組）")
     ap.add_argument("--advance", action="store_true",
                     help="這次用「一直進入最新一關」模式（面板「模式」也可以選）")
+    ap.add_argument("--ads", action="store_true", help="看廣告領獎勵（面板「看廣告」頁勾選的地方），看完結束")
     a = ap.parse_args()
     cfg = load_config()
     if a.levels:
@@ -2858,7 +2892,7 @@ def main():
             print("已有另一個自動選技能在執行中，請先在該面板按「停止」；找不到該面板請重新開機。")
             return
         try:
-            run(cfg, a.advance)
+            run(cfg, a.advance, a.ads)
         except KeyboardInterrupt:
             print("\n已停止")
 

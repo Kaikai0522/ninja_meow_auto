@@ -23,6 +23,7 @@ import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
 
+import adstate
 import bugreport
 import localdata
 import update as updater
@@ -38,6 +39,10 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
          go="#A8C7FA", go_hi="#BCD3FB", go_fg="#062E6F", stop="#FFB4AB", stop_hi="#FFC9C3", stop_fg="#690005",
          run="#8DD5A4", ok="#8DD5A4", err="#FFB4AB", warn="#F5D58A", idle="#8E9099",
          log_bg="#0C0E13", track="#33353A", chip="#2A2D33", line="#4A4E57", knob_on="#062E6F", knob_off="#8E9099")
+# 「看廣告」頁的四個地方（順序 = 卡片順序；ads.py 看的順序是飯糰先看）：(設定 ads_<key>, 標題, 獎勵)，2026-12-18 擁有者選的文字
+ADS_PLACES = (("exchange", "交易所", "每日幸運商店、每日商店"), ("rice", "飯糰", "每次 +5"),
+              ("gacha", "抽獎單抽", "忍者、飾品"), ("research", "忍術研究", "貓賀秘傳書"))
+RICE_PER_DAY = 6
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
               "init": C["hint"], "win": C["hint"], "cfg": C["hint"], "run": "#8DD5A4", "state": C["hint"],
@@ -56,6 +61,9 @@ SECTIONS = [
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動施放角色大招", True, None, ""),
         ("check", "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True, None, ""),
+        # 2026-12-18 擁有者要求：飯糰冷卻 5 分鐘，「看廣告」不再乾等，改成打任務時回到「任務」頁面、冷卻好了就看一支
+        # （預設關；擁有者要放在這裡）。只在自動進關時看，「不自動進關」、陰陽之鏡不看
+        ("check", "ads_rice_in_task", "回到任務頁面時觀看飯糰廣告", False, None, ""),
     ]),
     # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡、頭像按鈕亮起就按），或維持等 Boss 靠近
     ("角色大招時機", [
@@ -73,9 +81,8 @@ SECTIONS = [
     # 上層的 "notes" = 沒有子選項的值要顯示的一行短說明（子選項區高度固定，換選項時版面不跳）
     # 2026-12-11 使用者要求：先選「任務／陰陽之鏡」，再顯示各自的設定（子選項可以再有子選項）
     ("模式", [
-        # 2026-12-17 使用者要求：「看廣告」= 按開始後把雜貨店 → 交易所的廣告看一遍就停（ads.py）
-        ("choice", "play_target", "", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡"), ("ads", "看廣告")],
-                                               "notes": {"ads": "看完交易所所有可看的廣告後停止"}}, ""),
+        # 看廣告 2026-12-18 改成獨立的「看廣告」頁（擁有者要求另外一顆按鈕開始），不在這裡
+        ("choice", "play_target", "", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡")]}, ""),
         ("choice", "play_mode", "進關", "once",
          {"opts": [("manual", "不自動進關"), ("once", "只進入一次"), ("latest", "一直進入最新一關"), ("repeat", "重複進入同一關")],
           "wrap": 2, "notes": {"manual": "手動進關，只自動選卡、跳過轉盤、施放大招", "once": "進入「任務」頁面目前顯示的關卡，完成後停止"},
@@ -439,6 +446,9 @@ class Panel(tk.Tk):
         self.bind_all("<Button-1>", self._blur, add="+")  # 點輸入框以外的地方 = 輸入完了
         threading.excepthook = lambda a: self._panel_error(a.exc_type, a.exc_value, a.exc_traceback)
         self.cfg = load_cfg()
+        if self.cfg.get("play_target") == "ads":  # 舊版「模式」選了看廣告（2026-12-18 搬到「看廣告」頁）→ 任務
+            self.cfg["play_target"] = "task"
+            save_keys({"play_target": "task"})
         try:  # 上次調的字大小（建元件前先設好，開視窗時就是那個大小）
             set_zoom(min(ZOOMS, key=lambda z: abs(z - float(self.cfg.get("ui_zoom", 1.0)))))
         except (TypeError, ValueError):
@@ -491,12 +501,15 @@ class Panel(tk.Tk):
         self.main = main = tk.Frame(self, bg=C["bg"], padx=d(24), pady=d(20))
         main.pack(side="left", fill="both", expand=True)
         self.page, self.nav = {}, {}
-        for name in ("狀態", "設定", "選技能", "出戰組合", "Boss", "進階設定"):
+        self.page_head = {}
+        for name in ("狀態", "設定", "看廣告", "選技能", "出戰組合", "Boss", "進階設定"):
             self.nav[name] = Btn(rail, name, "nav", lambda n=name: self.show_page(n), padx=18, pady=8, width=150,
                                  anchor="w")
             self.nav[name].pack(anchor="w", pady=(0, d(4)))
             self.page[name] = p = tk.Frame(main, bg=C["bg"])
-            tk.Label(p, text=name, bg=C["bg"], fg=C["text"], font=F(18)).pack(anchor="w", pady=(0, g))
+            self.page_head[name] = head = tk.Frame(p, bg=C["bg"])   # 頁名（右邊可以放這頁的按鈕）
+            head.pack(fill="x", pady=(0, g))
+            tk.Label(head, text=name, bg=C["bg"], fg=C["text"], font=F(18)).pack(side="left")
         # 導覽列下方：每頁都用得到的工具，一樣大小、有外框的按鈕（回報問題以前藏在紀錄框角落，找不到）
         tools = tk.Frame(rail, bg=C["rail"])
         tools.pack(side="bottom", fill="x")
@@ -541,6 +554,8 @@ class Panel(tk.Tk):
         self.saved = tk.Label(self.page["設定"], text="更動會立刻套用", bg=C["bg"], fg=C["hint"],
                               font=F(9))
         self.saved.pack(anchor="w")
+
+        self._ads_page(self.page["看廣告"])
 
         # 選技能：選技能方式 + 兩個要使用者按的工具
         self.tools, self.tool_busy = {}, set()
@@ -2007,6 +2022,62 @@ class Panel(tk.Tk):
         var.set(str(x))
         self._save(key, x)
 
+    # ---------- 看廣告 ----------
+    def _ads_page(self, page):
+        """右上「開始看廣告」+ 四個地方各一張卡片（開關、獎勵、今日進度，進度讀 logs/ads_today.json）。
+        2026-12-18 擁有者選的版面（導覽列一頁）和文字"""
+        g = d(GAP)
+        self.ads_btn = Btn(self.page_head["看廣告"], "▶  開始看廣告", "go", lambda: self._toggle_run(ads=True),
+                           font=F(11, "bold"), padx=18, pady=8, r=14)
+        self.ads_btn.pack(side="right")
+        grid = tk.Frame(page, bg=C["bg"])
+        grid.pack(fill="x")
+        self.ads_status = {}
+        for i, (key, title, note) in enumerate(ADS_PLACES):
+            grid.columnconfigure(i % 2, weight=1, uniform="ads")
+            box = Box(grid)
+            box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else g, 0), pady=(0, g))
+            line = tk.Frame(box.inner, bg=C["card"])
+            line.pack(fill="x")
+            self._switch(line, title, bool(self.cfg.get(f"ads_{key}", True)),
+                         lambda on, k=key: self._save(f"ads_{k}", on))
+            for w in line.winfo_children():   # 標題用粗體（_switch 建的文字）
+                if isinstance(w, tk.Label):
+                    w.configure(font=F(11, "bold"))
+            tk.Label(box.inner, text=note, bg=C["card"], fg=C["hint"], font=F(9), anchor="w").pack(fill="x")
+            st = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=F(10), anchor="w")
+            st.pack(fill="x", pady=(d(6), 0))
+            self.ads_status[key] = st
+        self._refresh_ads()
+
+    def _refresh_ads(self):
+        if not getattr(self, "ads_status", None):
+            return
+        try:
+            day = adstate.load()
+        except Exception:
+            return
+        now = time.time()
+        for key, lab in self.ads_status.items():
+            v = day[key]
+            done, left, nxt = v["done"], v["left"], v["next"]
+            if key == "rice" and left is not None:
+                if left == 0:
+                    text, fg = "今日已完成", C["ok"]
+                else:
+                    text = f"{RICE_PER_DAY - left}／{RICE_PER_DAY}"
+                    if nxt and nxt > now:
+                        text += f"・下次 {time.strftime('%H:%M', time.localtime(nxt))}"
+                    fg = C["text"]
+            elif left == 0:
+                text, fg = "今日已完成", C["ok"]
+            elif done:
+                text, fg = f"今日 {done} 支", C["text"]
+            else:
+                text, fg = "今日尚未確認", C["hint"]
+            if lab.cget("text") != text:
+                lab.configure(text=text, fg=fg)
+
     def _save(self, key, value):
         try:
             if load_cfg().get(key) == value:
@@ -2026,7 +2097,8 @@ class Panel(tk.Tk):
         return subprocess.Popen([python_exe(), "-u", *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
 
-    def _toggle_run(self):
+    def _toggle_run(self, ads=False):
+        """ads = 「看廣告」頁的按鈕（auto_skill.py --ads）；執行中兩顆按鈕都是停止"""
         if self.proc and self.proc.poll() is None:
             self._append("[sys ] 停止中…")
             self.stopping = True
@@ -2038,7 +2110,7 @@ class Panel(tk.Tk):
             cfg = load_cfg()
         except (OSError, ValueError):
             cfg = {}
-        if cfg.get("play_target") == "mirror" and not cfg.get("mirror_elements"):  # 陰陽之鏡一定要選屬性
+        if not ads and cfg.get("play_target") == "mirror" and not cfg.get("mirror_elements"):  # 陰陽之鏡一定要選屬性
             self.show_page("設定")
             self.set_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.set_top)
             return
@@ -2046,7 +2118,7 @@ class Panel(tk.Tk):
         self._refresh_counts()
         self.stopping = False
         self.prompted.discard("主迴圈")
-        self.proc = self._spawn("auto_skill.py", capture=True)
+        self.proc = self._spawn("auto_skill.py", *(["--ads"] if ads else []), capture=True)
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         self._append(f"[sys ] {time.strftime('%H:%M:%S')} 開始")
         self._set_running(True)
@@ -2106,6 +2178,7 @@ class Panel(tk.Tk):
 
     def _set_running(self, on, error=None):
         self.run_btn.set("■  停止" if on else "▶  開始", "stop" if on else "go")
+        self.ads_btn.set("■  停止" if on else "▶  開始看廣告", "stop" if on else "go")
         if on:
             self.started = time.time()
             self._paint_dot(C["run"])
@@ -2150,6 +2223,7 @@ class Panel(tk.Tk):
         if time.time() - getattr(self, "checked", 0) > 3:  # 開始前檢查：別頁改了設定、主迴圈存了新圖示
             self.checked = time.time()
             self._refresh_checks()
+            self._refresh_ads()
         if self.started:
             s = int(time.time() - self.started)
             self.clock.configure(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
@@ -2198,7 +2272,7 @@ class Panel(tk.Tk):
                     line = f"[pick] {' / '.join(cards)}  →  {best[0] or chosen.group(1)}" + (f"（{best[2]}）" if best[2] else "")
         now = {"pick": "已選擇技能卡：" + msg.split("選 ")[-1].split("[")[0] if "選 " in msg else msg,
                "spin": "已跳過Boss轉盤", "ult": "已施放角色大招" if tapped_ult else ""}.get(tag, msg)  # 其他 [ult ] 只進日誌，不改狀態列
-        if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn", "鏡") and now:
+        if tag in ("stat", "auto", "pick", "spin", "ult", "通知", "warn", "鏡", "ad") and now:
             fg = C["err"] if tag == "通知" else C["warn"] if tag == "warn" else C["hint"]
             self.now.configure(text=("⚠ " if fg != C["hint"] else "") + now, fg=fg)
         self._append(line, tag)

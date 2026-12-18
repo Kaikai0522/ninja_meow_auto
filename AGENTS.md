@@ -17,7 +17,7 @@
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | [docs/dev/stage.md](docs/dev/stage.md) |
 | 使用者看得到的文字（面板、網頁、通知） | [docs/dev/wording.md](docs/dev/wording.md) |
 | Google Play 視窗的截圖和點擊 | [docs/dev/device.md](docs/dev/device.md) |
-| 看廣告領獎勵（模式「看廣告」、交易所） | [docs/dev/ads.md](docs/dev/ads.md) |
+| 看廣告領獎勵（面板「看廣告」頁：交易所、飯糰、抽獎單抽、忍術研究） | [docs/dev/ads.md](docs/dev/ads.md) |
 | OCR 引擎、讀字速度、字形修正 | [docs/dev/ocr.md](docs/dev/ocr.md) |
 
 文件裡標 **定案** 的是擁有者明確要求、或試過別的做法失敗後定下的，改之前先問。跟協作者對話時要改定案，先告訴他這是定案，問過擁有者同意才 push，commit 訊息寫出改了哪條、為什麼。
@@ -26,7 +26,7 @@
 
 - `start.bat` → `launch.py`（準備專案根目錄的 `.venv`）→ `panel.py`（控制面板）。面板在背景跑主迴圈和模擬選卡，不開主控台視窗。
 - 指令都在 `ninja_auto/` 裡執行，模組用相對 import：
-  - `python auto_skill.py`：主迴圈。`--test 圖.png` 離線辨識、`--shot` 截圖到 `shots/`、`--stats` 統計、`--advance` 強制自動通關、`--levels` 讀忍術等級、`--loadouts` 讀配裝名稱。
+  - `python auto_skill.py`：主迴圈。`--test 圖.png` 離線辨識、`--shot` 截圖到 `shots/`、`--stats` 統計、`--advance` 強制自動通關、`--ads` 看廣告、`--levels` 讀忍術等級、`--loadouts` 讀配裝名稱。
   - `python picker.py`：模擬選卡網頁（127.0.0.1:8765）；測試用 `--no-browser --port 8766`。
   - `python sim.py`：檢查模擬出卡分布。`python tree.py --update / --check / --selftest`：重抓技能樹、看卡片對應、自我測試。
 
@@ -48,7 +48,8 @@
 | `loadouts.py` | 依這關 Boss 換大廳配裝 |
 | `navigate.py` | 走到要打的關卡：主畫面分頁 → 大廳「任務」、選關視窗 |
 | `mirror.py` | 陰陽之鏡：試煉 → 屬性選擇（開放的屬性）→ 屬性頁（挑隊伍、入場）、4 選 2 畫面、要打的屬性和連輸次數 |
-| `ads.py` | 看廣告：雜貨店 → 交易所，把有 AD 圖示的按鈕看一遍、關廣告、領獎勵 |
+| `ads.py` | 看廣告：交易所、飯糰、抽獎單抽、忍術研究，找 AD 按鈕、關廣告、領獎勵 |
+| `adstate.py` | 看廣告的今日進度 `logs/ads_today.json`（面板「看廣告」頁讀，只用標準函式庫） |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 每個技能的 Lv，存 `config.json` 的 `skill_levels` |
 | `ocr.py` | 兩種 OCR，見下方 |
 | `mainlock.py` | 只允許一個主迴圈的鎖（具名 mutex）；`update.py` 用它查主迴圈是否在跑 |
