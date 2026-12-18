@@ -10,7 +10,7 @@ from pathlib import Path
 
 PATH = Path(__file__).resolve().parent / "logs" / "ads_today.json"
 RESET_HOUR = 4
-PLACES = ("exchange", "rice", "gacha", "research")
+PLACES = ("exchange", "rice", "gacha", "research", "workshop", "fortune")
 
 
 def game_day(t=None):

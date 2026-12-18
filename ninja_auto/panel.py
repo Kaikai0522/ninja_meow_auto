@@ -39,9 +39,11 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
          go="#A8C7FA", go_hi="#BCD3FB", go_fg="#062E6F", stop="#FFB4AB", stop_hi="#FFC9C3", stop_fg="#690005",
          run="#8DD5A4", ok="#8DD5A4", err="#FFB4AB", warn="#F5D58A", idle="#8E9099",
          log_bg="#0C0E13", track="#33353A", chip="#2A2D33", line="#4A4E57", knob_on="#062E6F", knob_off="#8E9099")
-# 「看廣告」頁的四個地方（順序 = 卡片順序；ads.py 看的順序是飯糰先看）：(設定 ads_<key>, 標題, 獎勵)，2026-12-18 擁有者選的文字
+# 「看廣告」頁的地方（順序 = 卡片順序；ads.py 看的順序是飯糰先看）：(設定 ads_<key>, 標題, 獎勵)，2026-12-18 擁有者選的文字；
+# 作坊、每日運勢 2026-12-19 使用者選的文字
 ADS_PLACES = (("exchange", "交易所", "每日幸運商店、每日商店"), ("rice", "飯糰", "每次 +5"),
-              ("gacha", "抽獎單抽", "忍者、飾品"), ("research", "忍術研究", "貓賀秘傳書"))
+              ("gacha", "抽獎單抽", "忍者、飾品"), ("research", "忍術研究", "貓賀秘傳書"),
+              ("workshop", "作坊", "生產立即完成"), ("fortune", "每日運勢", "隨機能力加成"))
 RICE_PER_DAY = 6
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
@@ -2024,7 +2026,7 @@ class Panel(tk.Tk):
 
     # ---------- 看廣告 ----------
     def _ads_page(self, page):
-        """右上「開始看廣告」+ 四個地方各一張卡片（開關、獎勵、今日進度，進度讀 logs/ads_today.json）。
+        """右上「開始看廣告」+ 每個地方一張卡片（開關、獎勵、今日進度，進度讀 logs/ads_today.json）。
         2026-12-18 擁有者選的版面（導覽列一頁）和文字"""
         g = d(GAP)
         self.ads_btn = Btn(self.page_head["看廣告"], "▶  開始看廣告", "go", lambda: self._toggle_run(ads=True),

@@ -1,7 +1,8 @@
 """看廣告領獎勵。交易所：主畫面 → 雜貨店 → 交易所，把「每日幸運商店」「每日商店」裡有 AD 圖示的按鈕都看一遍。
 
 面板「看廣告」頁按「開始看廣告」（auto_skill.py --ads），勾選的地方看完就結束：交易所、飯糰（大廳上方，每天 6 次、
-冷卻 5 分鐘）、抽獎每個卡池的廣告單抽、貓莊園 → 忍術 → 忍術研究（2026-12-18 擁有者加的三個地方）。
+冷卻 5 分鐘）、抽獎每個卡池的廣告單抽、貓莊園 → 忍術 → 忍術研究（2026-12-18 擁有者加的三個地方）、
+貓莊園 → 作坊、大廳右邊的每日運勢（2026-12-19 使用者加的）。
 量自 Google Play 版實機（2026-12-17，751×1335 → 寬 1440），樣本流程：
   點紫色「▶AD 1/1」→ 廣告（AdMob）。WGC 和 PrintWindow 都截不到影片（上半黑、下半停在點之前的商店畫面，
   所以廣告中商店的 AD 按鈕還「看得到」，不能拿來判斷）。5 秒左右右上角出現圓形 ✕（提早關會沒有獎勵，不按），
@@ -12,6 +13,7 @@
 - 交易所其他按鈕是用藍貓石／金幣買東西，只點比得到 AD 圖示的按鈕；每日商店最下面的「重置」（看廣告重置品項）不點。
 - 抽獎左下那顆沒廣告時是「1 次／紅貓石 70」：比得到 AD 圖示才按，按之前再截一張確認；旁邊用抽獎券的兩顆不點。
   飯糰只按左邊那張的「免費」（右邊是 60 藍貓石），忍術研究只按「觀看廣告」（旁邊橘色「忍術研究」會用掉貓賀秘傳書）。
+  作坊只按 AD 圖示和看完後亮起來的「領取」（「升級」會用掉藍貓石）；每日運勢只按「查看運勢」，結果卡的「觀看廣告重抽」不按。
 詳細見 docs/dev/ads.md。
 """
 import re
@@ -113,8 +115,9 @@ SKIP_TH = 0.8
 SKIP_GREY_TH = 0.85
 HELP_WAIT = 60                  # 超過 AD_MAX 先通知使用者手動關（2026-12-18 擁有者選 60 秒），等不到才重開遊戲
 # 其他看廣告的地方（2026-12-18 擁有者要求，面板「看廣告」頁勾選）。量自擁有者電腦 1344×2389 視窗（寬 1440 座標）
-ORDER = ("rice", "exchange", "gacha", "research")   # 飯糰先看：冷卻 5 分鐘，等的時候看別的
-PLACE_NAMES = {"exchange": "交易所", "rice": "飯糰", "gacha": "抽獎單抽", "research": "忍術研究"}
+ORDER = ("rice", "fortune", "exchange", "gacha", "research", "workshop")   # 飯糰先看：冷卻 5 分鐘，等的時候看別的
+PLACE_NAMES = {"exchange": "交易所", "rice": "飯糰", "gacha": "抽獎單抽", "research": "忍術研究",
+               "workshop": "作坊", "fortune": "每日運勢"}
 MAIN_TABS = {"雜貨店": 180, "忍者": 440, "大廳": 725, "貓莊園": 1000, "抽獎": 1285}   # 主畫面分頁的 x
 MAIN_TAB_Y = -110               # 分頁的 y（從畫面底部算，同 SHOP_TAB）
 RICE_BTN = (560, 68)            # 大廳分頁上方的飯糰數量 → 「恢復飯糰」視窗
@@ -136,6 +139,22 @@ GACHA_AD_AREA = (2060, 2210, 120, 620)  # 左下「1 次」按鈕下半（AD 圖
 GACHA_BTN = (310, 2090)         # 左下「1 次」按鈕
 GACHA_NEXT = (1350, 1420)       # 右邊 »：換下一個卡池（2026-12-18 共 6 個，按到第 7 次繞回第一個）
 GACHA_MAX = 10
+# 作坊（貓莊園 → 下方子分頁「作坊」，2026-12-19 量自 751×1335）：鑄幣廠、飾品作坊、精煉石作坊上下排，頁面可以往下捲。
+# 有廣告的作坊在「領取」左邊多一顆紫色 AD 按鈕（圖示約 115 像素，樣板 1.55 倍 0.96），看完正在做的那格立刻完成、AD 按鈕消失
+FARM_WORKSHOP = (720, -340)     # 貓莊園下方子分頁「作坊」（y 從畫面底部算）
+WORKSHOP_TITLE = (100, 260, 450, 1000)   # 上方標題「作坊」（y≈180；子分頁也叫「作坊」但在下面）
+WORKSHOP_AREA = (280, 2010)     # 找 AD 圖示的範圍（y）：再下面的按鈕被子分頁列蓋住一半，按了沒反應（實測），要先捲上來
+WORKSHOP_SCALES = (1.5, 1.55, 1.6)
+WORKSHOP_MAX = 6
+# 每日運勢（大廳右邊一排圖示裡的「每日運勢」，2026-12-19 量自 751×1335）：神社視窗，紫色「查看運勢」（AD 圖示約 155 像素，
+# 樣板 2.1 倍 0.95）→ 確認視窗 → 廣告 → 結果卡（例：願望運 小吉、致命率▲3%），下面「觀看廣告重抽」**不按**（2026-12-19 使用者選不重抽）。
+# 今天看過了再開是只有結果卡、沒有按鈕
+FORTUNE_ROOF = (500, 950, 300, 1140)   # 神社屋頂（樣板 fortune_roof.png：這個視窗 ≥ 0.997，其他畫面 ≤ 0.64）
+FORTUNE_TH = 0.85
+FORTUNE_BTN_AREA = (1900, 2110, 380, 1080)   # 「查看運勢」按鈕（y≈2005）
+FORTUNE_SCALES = (2.0, 2.1, 2.2)
+FORTUNE_CLOSE = (1307, 760)     # 還沒看：神社視窗右上 ✕
+FORTUNE_RESULT_CLOSE = (1280, 908)   # 結果卡右上 ✕（一下就回大廳）
 GACHA_RESULT_WAIT = 30          # 廣告單抽領完獎勵後最多再等幾秒回到卡池（抽卡動畫、結果畫面還沒實機看過）
 
 
@@ -279,6 +298,10 @@ class AdRunner:
         self.nav = navigate.Navigator()
         p = ROOT / "templates" / "ad_icon.png"
         self.icon = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
+        p = ROOT / "templates" / "ad_icon_dark.png"   # 深藍底按鈕上的 AD 圖示（每日商店藍貓石「AD 免費」，同大小）
+        self.icon_dark = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
+        p = ROOT / "templates" / "fortune_roof.png"   # 每日運勢視窗的神社屋頂
+        self.fortune_tpl = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
         p = ROOT / "templates" / "ad_next.png"
         self.next_tpl = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
         p = ROOT / "templates" / "ad_sound.png"
@@ -438,13 +461,17 @@ class AdRunner:
     @staticmethod
     def confirm_btn(s, boxes=None):
         """有些 AD 按鈕（每日商店的「重置」）先跳「觀看廣告」確認視窗：標題和按鈕都叫「觀看廣告」，只回橘色按鈕那個的中心。
-        下面常疊「刪除廣告」推銷（300 紅貓石，也是橘色按鈕），所以一定要文字完全等於「觀看廣告」"""
-        for t, b in (_boxes(s) if boxes is None else boxes):
-            if t.replace(" ", "") != "觀看廣告":
-                continue
+        下面常疊「刪除廣告」推銷（300 紅貓石，也是橘色按鈕），所以一定要文字完全等於「觀看廣告」。
+        上方的標題也要看得到（按鈕上面約 900 像素）：有種廣告只蓋住畫面上面一段，下面停著確認視窗的舊畫面，
+        只看按鈕會在廣告播放中一直按「確認」（2026-12-19 實測按了 3 次，點在廣告上）"""
+        hits = [b for t, b in (_boxes(s) if boxes is None else boxes) if t.replace(" ", "") == "觀看廣告"]
+        for b in hits:
             x0, y0, x1, y1 = b
             hsv = cv2.cvtColor(s[y0:y1, max(0, x0 - 40):x0 + 1], cv2.COLOR_BGR2HSV).reshape(-1, 3).mean(0)
-            if 8 <= hsv[0] <= 30 and hsv[1] >= 150 and hsv[2] >= 200:   # 實測 19/210/255；標題是深藍底 115/163/88
+            if not (8 <= hsv[0] <= 30 and hsv[1] >= 150 and hsv[2] >= 200):   # 實測 19/210/255；標題是深藍底 115/163/88
+                continue
+            cx = (x0 + x1) // 2
+            if any(600 <= y0 - t[1] <= 1200 and abs((t[0] + t[2]) // 2 - cx) <= 200 for t in hits if t is not b):
                 return _center(b)
         return None
 
@@ -507,16 +534,19 @@ class AdRunner:
         """畫面上的 AD 按鈕中心 [(x, y, 分數)]，由上往下、由左往右"""
         y0, y1, x0, x1 = GRID_AREA
         g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        r = cv2.matchTemplate(g, self.icon, cv2.TM_CCOEFF_NORMED)
-        r = np.nan_to_num(r, nan=-1)
-        th, tw = self.icon.shape
         out = []
-        while True:
-            _, v, _, (x, y) = cv2.minMaxLoc(r)
-            if v < AD_TH:
-                break
-            out.append((x0 + x + tw // 2, y0 + y + th // 2, float(v)))
-            cv2.rectangle(r, (x - tw, y - th), (x + tw, y + th), -1, -1)
+        # 灰底樣板（紫色按鈕）＋深藍底樣板（每日商店藍貓石的「AD 免費」：灰底樣板只有 0.70，2026-12-19 使用者回報沒看）
+        for tpl in (self.icon, self.icon_dark):
+            r = np.nan_to_num(cv2.matchTemplate(g, tpl, cv2.TM_CCOEFF_NORMED), nan=-1)
+            th, tw = tpl.shape
+            while True:
+                _, v, _, (x, y) = cv2.minMaxLoc(r)
+                if v < AD_TH:
+                    break
+                cx, cy = x0 + x + tw // 2, y0 + y + th // 2
+                if all(abs(cx - a) > tw or abs(cy - b) > th for a, b, _ in out):   # 兩種樣板比到同一顆只留一個
+                    out.append((cx, cy, float(v)))
+                cv2.rectangle(r, (x - tw, y - th), (x + tw, y + th), -1, -1)
         keep = []
         for x, y, v in out:
             top = max(0, y - SKIP_ABOVE)
@@ -526,9 +556,15 @@ class AdRunner:
             keep.append((x, y, v))
         return sorted(keep, key=lambda p: (p[1] // 50, p[0]))
 
+    @staticmethod
+    def btn_text(s, x, y):
+        """AD 圖示 (x, y) 那顆按鈕上的字（「免費」「1/1」…），比對看完前後有沒有變"""
+        return "".join(t.replace(" ", "") for t, _ in _boxes(s[max(0, y - 50):y + 50, max(0, x - 60):x + 300]))
+
     # ---------- 走到交易所 ----------
     def to_exchange(self):
-        for _ in range(8):
+        miss = 0
+        for _ in range(10):
             s = self.cap()
             if self.is_exchange(s):
                 return True
@@ -549,7 +585,13 @@ class AdRunner:
             # 其他頁面：按返回鍵回主畫面（只按返回鍵，不按叉叉、不點空白處）
             hit = self._back(s)
             if not hit:
-                return False
+                # 重開遊戲後點「雜貨店」，頁面還在載入、左側分類欄還沒出來（2026-12-19 實測）：等一下再看，連續 3 次才放棄
+                miss += 1
+                if miss >= 3:
+                    return False
+                time.sleep(2)
+                continue
+            miss = 0
             self.log("[ad  ] 按返回鍵回主畫面")
             self.tap(*hit, 2.0)
         return False
@@ -875,6 +917,9 @@ class AdRunner:
             if c:
                 self.tap(*c)
                 continue
+            if self.is_fortune(s):   # 每日運勢視窗沒有返回鍵：按 ✕（結果卡的「觀看廣告重抽」不按）
+                self.tap(*(FORTUNE_CLOSE if self.fortune_ad(s) else FORTUNE_RESULT_CLOSE), 2.0)
+                continue
             hit = self._back(s)
             if not hit:
                 return False
@@ -947,6 +992,7 @@ class AdRunner:
             return
         self.home = self.is_exchange
         failed = set()
+        again = {}   # 看完回來同一格還是 AD 按鈕（沒拿到獎勵）的次數
         n0 = self.done
         for tab in TABS:
             if not self.open_tab(tab):
@@ -961,14 +1007,26 @@ class AdRunner:
                 if not btns:
                     break
                 x, y, _ = btns[0]
+                label = self.btn_text(s, x, y)
                 self.log(f"[ad  ] 觀看廣告（剩 {len(btns)} 個）")
                 r = self.watch(x, y)
                 if r == "ok":
-                    self.done += 1
-                    adstate.update("exchange", add=1)
                     if not self.is_exchange(self.cap()):
                         self.to_exchange()
                     self.open_tab(tab)
+                    key = (tab, x // 60, y // 60)
+                    s2 = self.cap()
+                    if (any(abs(bx - x) < 60 and abs(by - y) < 60 for bx, by, _ in self.ad_buttons(s2))
+                            and self.btn_text(s2, x, y) == label):   # 字變了（例：「AD 1/3」→「AD 2/3」）就是有看到
+                        # 同一格還是 AD 按鈕：廣告提早關了，沒拿到獎勵（2026-12-19 實測：兩段影片的廣告，
+                        # 中間黑畫面的圓形 ✕ 按了就回交易所、藍貓石還是「免費」）。不算一支，再看一次，同一格最多 2 次
+                        again[key] = again.get(key, 0) + 1
+                        self.log("[warn] 廣告關掉了但沒拿到獎勵" + ("，再看一次" if again[key] < 2 else "，略過這一格"))
+                        if again[key] >= 2:
+                            failed.add(key)
+                        continue
+                    self.done += 1
+                    adstate.update("exchange", add=1)
                 elif not self._ad_failed(r, "交易所"):
                     failed.add((tab, x // 60, y // 60))
                 elif not (self.to_exchange() and self.open_tab(tab)):
@@ -1165,6 +1223,169 @@ class AdRunner:
         adstate.update("gacha", left=left)
         n = self.done - n0
         self.log(f"[ad  ] 抽獎：看了 {n} 支" if n else "[ad  ] 抽獎：沒有可以看的廣告單抽")
+
+    # ---------- 作坊（貓莊園 → 作坊：每個作坊「領取」左邊的 AD，看完正在做的那格立刻完成） ----------
+    def is_workshop(self, s):
+        y0, y1, x0, x1 = WORKSHOP_TITLE
+        return _find(_boxes(s[y0:y1, x0:x1]), ("作坊",)) is not None
+
+    def workshop_ads(self, s):
+        """作坊頁上整顆露出來的 AD 按鈕中心 [(x, y)]，由上往下"""
+        y0, y1 = WORKSHOP_AREA
+        g = cv2.cvtColor(s[y0:y1], cv2.COLOR_BGR2GRAY)
+        out = []
+        for k in WORKSHOP_SCALES:
+            t = cv2.resize(self.icon, None, fx=k, fy=k, interpolation=cv2.INTER_LINEAR)
+            r = np.nan_to_num(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED), nan=-1)
+            th, tw = t.shape
+            while True:
+                _, v, _, (x, y) = cv2.minMaxLoc(r)
+                if v < AD_TH:
+                    break
+                cx, cy = x + tw // 2, y0 + y + th // 2
+                if all(abs(cx - a) > tw or abs(cy - b) > th for a, b in out):
+                    out.append((cx, cy))
+                cv2.rectangle(r, (x - tw, y - th), (x + tw, y + th), -1, -1)
+        return sorted(out, key=lambda p: p[1])
+
+    def collect_workshop(self, y):
+        """看完廣告後按同一列亮起來的「領取」（2026-12-19 使用者選順便領取）。灰色的（還沒做好）不按"""
+        s = self.cap()
+        for t, b in _boxes(s[y - 100:y + 100, 700:1400], y - 100, 700):
+            if t.replace(" ", "") not in ("領取", "须取", "須取"):
+                continue
+            x0, y0, x1, y1 = b
+            hsv = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV).reshape(-1, 3).mean(0)
+            if hsv[1] >= 120:   # 亮的是橘色底；還沒做好是灰色（飽和度低）
+                self.log("[ad  ] 作坊：領取")
+                self.tap(*_center(b), 1.5)
+                self.wait_home(10)   # 有獎勵視窗就按「點擊螢幕繼續」
+            return
+
+    def open_workshop(self):
+        if not self.to_main():
+            return None
+        self.main_tab("貓莊園")
+        for _ in range(2):
+            self.tap(FARM_WORKSHOP[0], self.cap().shape[0] + FARM_WORKSHOP[1], 1.5)
+            s = self.cap()
+            if self.is_workshop(s):
+                return s
+        return None
+
+    def scroll_workshop(self):
+        """作坊頁往下捲一段，回傳捲完的截圖；捲不動（到底了）回 None"""
+        before = cv2.cvtColor(self.cap(), cv2.COLOR_BGR2GRAY)
+        k = self.k
+        self.dev.swipe(720 * k, 1800 * k, 720 * k, 900 * k, 0.6)
+        self.tapped = time.time()
+        time.sleep(1.5)
+        s = self.cap()
+        after = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
+        y0, y1 = WORKSHOP_AREA
+        diff = float(np.abs(after[y0:y1].astype(int) - before[y0:y1].astype(int)).mean())
+        return s if diff >= 8 else None
+
+    def do_workshop(self):
+        n0, failed = self.done, set()
+        for attempt in range(2):   # 卡住重開遊戲後再走一次
+            s = self.open_workshop()
+            if s is None:
+                self.log("[warn] 打不開「作坊」頁面，略過作坊")
+                return
+            self.home = self.is_workshop
+            restarted, scrolls = False, 0
+            for _ in range(WORKSHOP_MAX):
+                btns = [p for p in self.workshop_ads(s) if (scrolls, p[1] // 100) not in failed]
+                if not btns:
+                    if scrolls >= 3:
+                        break
+                    s = self.scroll_workshop()
+                    if s is None:
+                        break
+                    scrolls += 1
+                    continue
+                x, y = btns[0]
+                self.log("[ad  ] 作坊：觀看廣告")
+                r = self.watch(x, y)
+                if r == "ok":
+                    self.done += 1
+                    adstate.update("workshop", add=1)
+                    self.collect_workshop(y)
+                elif self._ad_failed(r, "作坊"):
+                    restarted = True
+                    break
+                else:
+                    failed.add((scrolls, y // 100))
+                s = self.cap()
+            if not restarted:
+                break
+        adstate.update("workshop", left=len(failed))
+        n = self.done - n0
+        self.log(f"[ad  ] 作坊：看了 {n} 支" if n else "[ad  ] 作坊：沒有可以看的廣告")
+
+    # ---------- 每日運勢（大廳右邊「每日運勢」，每天 1 次，隨機能力加成；重抽不看） ----------
+    def is_fortune(self, s):
+        y0, y1, x0, x1 = FORTUNE_ROOF
+        g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        return float(cv2.matchTemplate(g, self.fortune_tpl, cv2.TM_CCOEFF_NORMED).max()) >= FORTUNE_TH
+
+    def fortune_ad(self, s):
+        """神社視窗的「查看運勢」（左邊有 AD 圖示）中心；看過了（只剩結果卡）回 None。
+        看完結果卡下面的「觀看廣告重抽」不算：文字不一樣"""
+        y0, y1, x0, x1 = FORTUNE_BTN_AREA
+        for t, b in _boxes(s[y0:y1, x0:x1], y0, x0):
+            if t.replace(" ", "") == "查看運勢":
+                icon = (b[1] - 60, b[3] + 60, max(0, b[0] - 320), b[0] + 20)
+                if self.icon_score(s, icon, FORTUNE_SCALES) >= AD_TH:
+                    return _center(b)
+        return None
+
+    def open_fortune(self):
+        if not self.to_main():
+            return None
+        if self.nav.task_score(self.cap()) < TASK_TH:   # 不在「大廳」分頁
+            self.main_tab("大廳")
+        # OCR 常把「運」讀錯（實測「每日通勢」）
+        hit = _find(_boxes(self.cap()[700:1700, 1100:1440], 700, 1100), ("每日運", "日運勢", "日通勢", "日運势"))
+        if not hit:
+            return None
+        x, y = _center(hit[1])
+        for _ in range(2):
+            self.tap(x, y - 60, 2.0)   # 字上面的圖示
+            s = self.cap()
+            if self.is_fortune(s):
+                return s
+        return None
+
+    def close_fortune(self):
+        """結果卡（看過了）按它的 ✕ 一下就回大廳；還沒看的神社視窗按右上 ✕"""
+        pos = FORTUNE_CLOSE if self.fortune_ad(self.cap()) else FORTUNE_RESULT_CLOSE
+        self.close_popup(pos, self.is_fortune)
+
+    def do_fortune(self):
+        for _ in range(2):
+            s = self.open_fortune()
+            if s is None:
+                self.log("[warn] 打不開「每日運勢」，略過每日運勢")
+                return
+            p = self.fortune_ad(s)
+            if not p:
+                self.log("[ad  ] 每日運勢：今天已經看過")
+                adstate.update("fortune", left=0)
+                self.close_fortune()
+                return
+            self.log("[ad  ] 每日運勢：觀看廣告")
+            self.home = self.is_fortune
+            r = self.watch(*p)
+            if r == "ok":
+                self.done += 1
+                adstate.update("fortune", add=1, left=0)
+                self.close_fortune()   # 結果卡的「觀看廣告重抽」不按
+                return
+            if not self._ad_failed(r, "每日運勢"):
+                self.close_fortune()
+                return
 
     # ---------- 全部 ----------
     def run(self, places=adstate.PLACES):
