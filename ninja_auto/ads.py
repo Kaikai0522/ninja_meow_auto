@@ -130,6 +130,7 @@ RESEARCH_BTN = (280, 440, 1000, 1440)   # 貓莊園 → 忍術 右上「忍術�
 RESEARCH_SUB = (640, 800, 300, 1140)    # 忍術研究視窗的副標題「升級以下其中一種忍術」（y≈720）
 RESEARCH_AD_AREA = (1800, 2060, 60, 1380)   # 視窗下面的按鈕列（「觀看廣告」「忍術研究」，y≈1915）
 RESEARCH_CLOSE = (1303, 548)    # 視窗右上 ✕
+RESEARCH_ICON_SCALES = (1.4, 1.5, 1.6)   # 「觀看廣告」左邊的 AD 圖示約 115 像素（樣板 75）
 GACHA_TITLE = (300, 470, 40, 1000)      # 卡池標題（「Pickup特裝抽獎」y≈390）
 GACHA_AD_AREA = (2060, 2210, 120, 620)  # 左下「1 次」按鈕下半（AD 圖示＋次數；沒廣告時是紅貓石 70）
 GACHA_BTN = (310, 2090)         # 左下「1 次」按鈕
@@ -575,7 +576,10 @@ class AdRunner:
         in_ad = False
         while time.time() - t0 < AD_START:
             s = self.cap()
-            if not self.home(s):
+            # 先跳「觀看廣告」確認視窗的（抽獎「特裝忍者抽卡」2026-12-18）：視窗沒蓋到卡池標題，home 還成立，
+            # 不算進來會當成沒開始播。確認鈕交給 _watch_ad 按
+            left = not self.home(s)
+            if left or self.confirm_btn(s):
                 in_ad = True
                 break
             time.sleep(1)
@@ -584,7 +588,7 @@ class AdRunner:
         self.log("[ad  ] 廣告播放中，等待播完…")
         watcher = ClickWatcher(self.dev)
         try:
-            return self._watch_ad(t0, watcher)
+            return self._watch_ad(t0, watcher, left)
         finally:
             watcher.stop()
 
@@ -655,7 +659,8 @@ class AdRunner:
         a, b = (cv2.cvtColor(im[y0:y0 + 2 * LEARN_R, x0:x0 + 2 * LEARN_R], cv2.COLOR_BGR2GRAY) for im in (f, after))
         return float(cv2.absdiff(a, b).mean()) >= LEARN_DIFF
 
-    def _watch_ad(self, t0, watcher):
+    def _watch_ad(self, t0, watcher, left=True):
+        """left = 已經離開過 self.home 的畫面（只看到確認視窗時是 False）"""
         close_n = confirm_n = 0
         muted, seg_t = {}, {}   # 多段廣告：按過喇叭的段 → (上次按的時間, 按了幾次)、每段第一次看到的時間
         t_ad = time.time()      # 進廣告的時間：通用關閉鈕要過 GENERIC_AFTER 秒才按
@@ -743,7 +748,11 @@ class AdRunner:
                     muted[seg] = (time.time(), n)
                     self.tap(*p, 1.0)
                     continue
-            if self.home(s) and self.at_home():  # 回到原本的畫面卻沒看到獎勵視窗（可能已經點掉了）
+            if not self.home(s):
+                left = True
+            elif self.at_home():  # 回到原本的畫面卻沒看到獎勵視窗（可能已經點掉了）
+                if not left:   # 按了確認視窗卻沒離開過原本的畫面：廣告沒載入，不算看完
+                    return "no_ad"
                 self._user_closed(clicks)
                 return "ok"
             # 認得的種類都沒有：找通用的關閉鈕（記住的優先，再來是 Unity 的「▶▶|」、角落的大 ✕）。還在倒數就不按
@@ -878,13 +887,15 @@ class AdRunner:
         self.log(f"[ad  ] 點擊下方「{name}」分頁")
         self.tap(MAIN_TABS[name], self.cap().shape[0] + MAIN_TAB_Y, wait)
 
-    def icon_score(self, s, area):
-        """area 裡 AD 圖示（場記板）的最高分；各畫面的圖示大小不一樣（交易所 70 像素、抽獎約 60），縮幾種比"""
+    def icon_score(self, s, area, scales=(1.0, 0.9, 0.8)):
+        """area 裡 AD 圖示（場記板）的最高分；各畫面的圖示大小不一樣（交易所 70 像素、抽獎約 60、忍術研究約 115），
+        縮放幾種比（scales）"""
         y0, y1, x0, x1 = area
         g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
         best = -1.0
-        for k in (1.0, 0.9, 0.8):
-            t = self.icon if k == 1 else cv2.resize(self.icon, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        for k in scales:
+            t = self.icon if k == 1 else cv2.resize(self.icon, None, fx=k, fy=k,
+                                                    interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
             if t.shape[0] <= g.shape[0] and t.shape[1] <= g.shape[1]:
                 r = np.nan_to_num(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED), nan=-1)
                 best = max(best, float(r.max()))
@@ -1047,7 +1058,7 @@ class AdRunner:
     # ---------- 忍術研究（貓莊園 → 忍術，每天 1 次，給貓賀秘傳書） ----------
     def is_research(self, s):
         y0, y1, x0, x1 = RESEARCH_SUB   # 標題「忍術研究」跟貓莊園右上的按鈕同字，用副標題認
-        return _find(_boxes(s[y0:y1, x0:x1]), ("升級以下其中一種忍術",)) is not None
+        return _find(_boxes(s[y0:y1, x0:x1]), ("其中一種忍術",)) is not None   # OCR 偶爾把「升級」讀成「升极」
 
     def research_ad(self, s):
         """忍術研究視窗左下紫色「觀看廣告」（左邊有 AD 圖示）的中心，沒有（今天看過了）回 None"""
@@ -1055,7 +1066,8 @@ class AdRunner:
         for t, b in _boxes(s[y0:y1, x0:x1], y0, x0):
             if t.replace(" ", "") == "觀看廣告":
                 icon = (b[1] - 40, b[3] + 40, max(0, b[0] - 260), b[0] + 20)
-                if self.icon_score(s, icon) >= AD_TH:
+                # 這裡的 AD 圖示比交易所大（樣板放大 1.55 倍最像，0.97；原本的 0.8～1.0 倍只有 0.42，2026-12-18 誤判成看過了）
+                if self.icon_score(s, icon, RESEARCH_ICON_SCALES) >= AD_TH:
                     return _center(b)
         return None
 
