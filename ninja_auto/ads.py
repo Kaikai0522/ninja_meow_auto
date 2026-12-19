@@ -723,8 +723,12 @@ class AdRunner:
         last_key = None         # 上次按的通用關閉鈕位置
         clicks = []             # 使用者自己按的 [時間, x, y, 按下那一刻的畫面, LEARN_AFTER 秒後的畫面, 按之前的上一張截圖, 那張按後畫面的截圖時間]
         asked = False           # 超過 AD_MAX 已經通知使用者手動關
+        help_t = None           # 獎勵關閉鈕按不掉、通知使用者手動關的時間
+        gone_n = 0              # 等使用者時，連續幾張沒看到獎勵關閉鈕
         s = None
         while True:
+            if help_t is not None and time.time() - help_t >= HELP_WAIT:
+                return "stuck"
             if time.time() - t0 >= AD_MAX + (HELP_WAIT if asked else 0):
                 if asked:
                     return "stuck"
@@ -773,12 +777,25 @@ class AdRunner:
             top = _boxes(s[:AD_TOP])
             p = self.granted(s, top)
             if p:
-                if close_n >= 3:
-                    return "stuck"
-                self.log(f"[ad  ] 廣告播完（{time.time() - t0:.0f} 秒），關閉廣告")
-                close_n += 1
-                self.tap(*p, 2.5)
-                continue
+                gone_n = 0
+                if close_n < 3:
+                    self.log(f"[ad  ] 廣告播完（{time.time() - t0:.0f} 秒），關閉廣告")
+                    close_n += 1
+                    self.tap(*p, 2.5)
+                    continue
+                # 按 3 次關不掉：跟超過 AD_MAX 一樣先請使用者手動關（按了會學起來），HELP_WAIT 秒後才算卡住
+                # （2026-12-19 擁有者要求，之前直接重開遊戲）。不再按這顆，往下找其他關閉鈕（記住的優先，
+                # 上次使用者關掉的那顆這樣才按得到）
+                if help_t is None:
+                    help_t = time.time()
+                    self.log(f"[warn] 廣告已播完但無法關閉，{HELP_WAIT} 秒內未手動關閉將重新啟動遊戲")
+                    if self.notify and not asked:
+                        self.notify("廣告無法自動關閉", f"請在 {HELP_WAIT} 秒內按下廣告的關閉鈕，下次將自動按同一個按鈕。")
+                    asked = True
+            elif help_t is not None:
+                gone_n += 1
+                if gone_n >= 3:   # 連續 3 張都沒有獎勵關閉鈕（換下一段、跳到別的畫面）：不再等使用者，重新來過
+                    help_t, close_n = None, 0
             p = self.next_btn(s)
             if p:
                 # 只在進度條滿了才按：影片播到一半「▶|」就會出現（實測約 28 秒，進度條還沒滿），太早按可能拿不到獎勵
@@ -786,6 +803,7 @@ class AdRunner:
                     self.log("[ad  ] 這段廣告播完，按「▶|」")
                     self.tap(*p, 2.5)
                     t0 = time.time()   # 可能還有下一支（Ad 2 of 2），重新計時
+                    help_t, close_n = None, 0
                     continue
             seg = self.segment(s)
             if seg:
