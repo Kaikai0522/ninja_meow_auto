@@ -326,6 +326,8 @@ class AdRunner:
         self.done = 0
         self.k = None       # 截圖縮成寬 1440 的比例（cap 算）
         self.home = self.is_exchange   # 廣告結束會回到的畫面（看哪裡的廣告就換成那裡的判斷）
+        import webguard
+        self.guard = webguard.Guard(log)   # 看廣告期間（背景執行緒）馬上關掉廣告自己開的網頁
 
     # ---------- 截圖、點擊 ----------
     def cap(self):
@@ -609,7 +611,11 @@ class AdRunner:
         return False
 
     def open_tab(self, name):
-        for _ in range(3):
+        """分頁列可以左右捲：上次停在右邊的分頁（例：忍者積分商店）時，每日商店、每日幸運商店捲到左邊看不到
+        （2026-12-20 擁有者回報）。找不到就往右拖、露出左邊的分頁，拖不動（到底）就換方向；換方向前下一輪會先在原位置
+        重讀一次（OCR 偶發沒讀到時不會白白捲走），碰到底 3 次（右 → 左 → 右，整列都看過）才放棄"""
+        right, ends = True, 0
+        for _ in range(12):
             s = self.cap()
             y0, y1, x0, x1 = TAB_AREA
             # 「每日商店」是「每日幸運商店」的一部分字串之外的完整名稱：比完整字，免得點錯
@@ -617,13 +623,46 @@ class AdRunner:
             if hits:
                 self.tap(*_center(hits[0][1]), 1.5)
                 return True
-            time.sleep(1)
+            if self.scroll_tabs(s, right) is None:   # 這一邊到底了
+                ends += 1
+                if ends >= 3:
+                    return False   # 來回都找過了
+                right = not right
         return False
+
+    def scroll_tabs(self, before, right=True):
+        """拖一下分頁列（right = 手指往右，看左邊的分頁），回傳拖完的截圖；分頁列沒動（到底了）回 None"""
+        k, y0, y1 = self.k, TAB_AREA[0], TAB_AREA[1]
+        y = (y0 + y1) // 2
+        a, b = (450, 1300) if right else (1300, 450)
+        self.dev.swipe(a * k, y * k, b * k, y * k, 0.6)
+        self.tapped = time.time()
+        time.sleep(1.2)
+        s = self.cap()
+        g0 = cv2.cvtColor(before[y0:y1], cv2.COLOR_BGR2GRAY).astype(int)
+        g1 = cv2.cvtColor(s[y0:y1], cv2.COLOR_BGR2GRAY).astype(int)
+        return s if float(np.abs(g1 - g0).mean()) >= 8 else None
 
     # ---------- 看一支廣告 ----------
     def watch(self, x, y, tap=True):
         """點 (x, y) 的 AD 按鈕看完一支廣告、領完獎勵回到 self.home 的畫面。回傳 "ok" / "no_ad"（點了沒進廣告）/ "popup" / "stuck"。
         tap=False：廣告已經在播（測試接手用），不點"""
+        # 「攔截廣告網頁」（linkguard.py）裝了，網頁根本不會開，不用再看：不然 Service.log 寫了開網頁、
+        # 剛好使用者的瀏覽器標題變了（換分頁、YouTube 下一支），會被當成廣告分頁按 Ctrl+W（2026-12-20 審查）
+        import linkguard
+        try:
+            guard = not linkguard.active()
+        except Exception:
+            guard = True
+        if guard:
+            self.guard.arm()
+        try:
+            return self._watch(x, y, tap)
+        finally:
+            if guard:
+                self.guard.disarm()
+
+    def _watch(self, x, y, tap):
         if tap:
             self.tap(x, y, 1.0)
         t0 = time.time()

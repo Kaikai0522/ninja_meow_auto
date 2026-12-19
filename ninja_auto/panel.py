@@ -43,11 +43,9 @@ C = dict(bg="#111318", card="#1D2024", rail="#191C20", muted="#282A2F", hover="#
 # 作坊、每日運勢 2026-12-19 使用者選的文字
 ADS_PLACES = (("exchange", "交易所", "每日幸運商店、每日商店"), ("rice", "飯糰", "每次 +5"),
               ("gacha", "抽獎單抽", "忍者、飾品"), ("research", "忍術研究", "貓賀秘傳書"),
-              ("workshop", "作坊", "生產立即完成"), ("fortune", "每日運勢", "隨機能力加成"),
-              # 2026-12-19 協作者要求、選的文字：打任務（自動進關）時在結算畫面看，「開始看廣告」不看；預設關
-              ("double", "任務獎勵 2 倍", "任務成功時自動觀看"))
-ADS_OFF = ("double",)   # 預設關的地方
-PER_DAY = {"rice": 6, "double": 5}   # 卡片顯示「看了幾次／每天幾次」的地方
+              ("workshop", "作坊", "生產立即完成"), ("fortune", "每日運勢", "隨機能力加成"))
+# 任務獎勵 2 倍（ads_double）2026-12-20 擁有者要求移到「設定 → 自動操作」：只在打任務時看，「開始看廣告」不看
+PER_DAY = {"rice": 6}   # 卡片顯示「看了幾次／每天幾次」的地方
 LOG_COLORS = {"pick": "#A8C7FA", "spin": "#FFB68A", "ult": "#D0BCFF", "auto": "#8DD5A4", "card": "#7FD3E6",
               "new": "#7FD3E6", "sys": "#F5D58A", "warn": C["warn"], "通知": C["err"], "stat": C["hint"],
               "init": C["hint"], "win": C["hint"], "cfg": C["hint"], "run": "#8DD5A4", "state": C["hint"],
@@ -69,6 +67,9 @@ SECTIONS = [
         # 2026-12-18 擁有者要求：飯糰冷卻 5 分鐘，「看廣告」不再乾等，改成打任務時回到「任務」頁面、冷卻好了就看一支
         # （預設關；擁有者要放在這裡）。只在自動進關時看，「不自動進關」、陰陽之鏡不看
         ("check", "ads_rice_in_task", "回到任務頁面時觀看飯糰廣告", False, None, ""),
+        # 2026-12-19 協作者要求：自動進關時在結算畫面按「AD 獲得2倍!」，任務失敗不看；預設關。
+        # 原本是「看廣告」頁的卡片，2026-12-20 擁有者要求移到這裡、選的文字
+        ("check", "ads_double", "任務成功時觀看 2 倍獎勵廣告", False, None, ""),
     ]),
     # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡、頭像按鈕亮起就按），或維持等 Boss 靠近
     ("角色大招時機", [
@@ -2044,7 +2045,7 @@ class Panel(tk.Tk):
             box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else g, 0), pady=(0, g))
             line = tk.Frame(box.inner, bg=C["card"])
             line.pack(fill="x")
-            self._switch(line, title, bool(self.cfg.get(f"ads_{key}", key not in ADS_OFF)),
+            self._switch(line, title, bool(self.cfg.get(f"ads_{key}", True)),
                          lambda on, k=key: self._save(f"ads_{k}", on))
             for w in line.winfo_children():   # 標題用粗體（_switch 建的文字）
                 if isinstance(w, tk.Label):
@@ -2053,7 +2054,78 @@ class Panel(tk.Tk):
             st = tk.Label(box.inner, text="", bg=C["card"], fg=C["hint"], font=F(10), anchor="w")
             st.pack(fill="x", pady=(d(6), 0))
             self.ads_status[key] = st
+        self._link_card(page)
         self._refresh_ads()
+
+    def _link_card(self, page):
+        """「攔截廣告網頁」卡片（linkguard.py）：廣告開的 Google Play 下載頁不讓瀏覽器彈出。
+        2026-12-20 擁有者要求做成按鈕、按了先說明會影響什麼、要有解除；擁有者選的文字"""
+        box = Box(page)
+        box.pack(fill="x")
+        line = tk.Frame(box.inner, bg=C["card"])
+        line.pack(fill="x")
+        left = tk.Frame(line, bg=C["card"])
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="攔截廣告網頁", bg=C["card"], fg=C["text"], font=F(11, "bold"), anchor="w").pack(fill="x")
+        tk.Label(left, text="廣告開啟的 Google Play 下載頁不再彈出瀏覽器", bg=C["card"], fg=C["hint"], font=F(9),
+                 anchor="w").pack(fill="x")
+        self.link_status = tk.Label(left, text="", bg=C["card"], fg=C["hint"], font=F(10), anchor="w")
+        self.link_status.pack(fill="x", pady=(d(6), 0))
+        self.link_btn = Btn(line, "啟用", "go", self._link_toggle, padx=18, pady=6)
+        self.link_btn.pack(side="right", anchor="n")
+        self._link_paint()
+
+    def _link_paint(self):
+        import linkguard
+        try:
+            on = linkguard.active()   # 不用 installed()：預設瀏覽器換過或只裝好一部分時會顯示未啟用、按不到解除
+        except Exception:
+            on = False
+        self.link_status.configure(text="狀態：已啟用" if on else "狀態：未啟用", fg=C["ok"] if on else C["hint"])
+        self.link_btn.set("解除" if on else "啟用", "ghost" if on else "go")
+        self.link_on = on
+
+    def _link_toggle(self):
+        import linkguard
+        from tkinter import messagebox
+        msgs = []
+        if self.link_on:   # 解除不用再確認：還原成原本的設定
+            try:
+                ok = linkguard.uninstall(msgs.append)
+            except Exception as e:
+                ok, msgs = False, msgs + [str(e)]
+            if not ok:
+                messagebox.showerror("攔截廣告網頁", "解除失敗：\n" + "\n".join(msgs), parent=self)
+            self._link_paint()
+            return
+        win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title("攔截廣告網頁")
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text="啟用攔截廣告網頁？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
+        # 第二段紅字粗體（2026-12-20 擁有者要求）：忘了解除就刪資料夾，所有程式的連結都打不開
+        for t, fg, bold in (("啟用後，所有程式開啟的連結都會先經過此工具，只攔截 Google Play 遊戲開啟的下載頁，"
+                             "其他連結照常開啟（約慢 0.1 秒）。", C["text"], False),
+                            ("搬移或刪除此工具的資料夾前請先按「解除」，否則連結將無法開啟。", C["err"], True)):
+            tk.Label(win, text=t, bg=C["bg"], fg=fg, font=F(10, "bold") if bold else F(10), wraplength="4.6i",
+                     justify="left").pack(anchor="w", pady=(d(10), 0))
+
+        def go():
+            win.destroy()
+            try:
+                ok = linkguard.install(msgs.append)
+            except Exception as e:
+                ok, msgs[:] = False, msgs + [str(e)]
+            if not ok:
+                messagebox.showerror("攔截廣告網頁", "啟用失敗：\n" + "\n".join(msgs), parent=self)
+            self._link_paint()
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(14), 0))
+        Btn(acts, "確定啟用", "go", go, padx=18, pady=6).pack(side="right")
+        Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        self._center(win)
+        dark_titlebar(win)
+        win.grab_set()
 
     def _refresh_ads(self):
         if not getattr(self, "ads_status", None):
