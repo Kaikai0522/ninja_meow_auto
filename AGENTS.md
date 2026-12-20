@@ -49,7 +49,6 @@
 | `navigate.py` | 走到要打的關卡：主畫面分頁 → 大廳「任務」、選關視窗 |
 | `mirror.py` | 陰陽之鏡：試煉 → 屬性選擇（開放的屬性）→ 屬性頁（挑隊伍、入場）、4 選 2 畫面、要打的屬性和連輸次數 |
 | `ads.py` | 看廣告：交易所、飯糰、抽獎單抽、忍術研究，找 AD 按鈕、關廣告、領獎勵 |
-| `webguard.py` | 看廣告時馬上關掉廣告自己開的瀏覽器分頁（看 Google Play 遊戲的 Service.log，只用標準函式庫） |
 | `linkguard.py` | 從源頭擋掉廣告開的 Play 商店網頁：在 HKCU 接手預設瀏覽器的開網址指令；面板「看廣告」頁「攔截廣告網頁」的「啟用」／「解除」，或 `--install`／`--uninstall`（在 Claude 桌面版裡跑無效） |
 | `adstate.py` | 看廣告的今日進度 `logs/ads_today.json`（面板「看廣告」頁讀，只用標準函式庫） |
 | `skilllevels.py` | 讀 貓莊園 → 忍術 每個技能的 Lv，存 `config.json` 的 `skill_levels` |

@@ -326,8 +326,6 @@ class AdRunner:
         self.done = 0
         self.k = None       # 截圖縮成寬 1440 的比例（cap 算）
         self.home = self.is_exchange   # 廣告結束會回到的畫面（看哪裡的廣告就換成那裡的判斷）
-        import webguard
-        self.guard = webguard.Guard(log)   # 看廣告期間（背景執行緒）馬上關掉廣告自己開的網頁
 
     # ---------- 截圖、點擊 ----------
     def cap(self):
@@ -647,22 +645,6 @@ class AdRunner:
     def watch(self, x, y, tap=True):
         """點 (x, y) 的 AD 按鈕看完一支廣告、領完獎勵回到 self.home 的畫面。回傳 "ok" / "no_ad"（點了沒進廣告）/ "popup" / "stuck"。
         tap=False：廣告已經在播（測試接手用），不點"""
-        # 「攔截廣告網頁」（linkguard.py）裝了，網頁根本不會開，不用再看：不然 Service.log 寫了開網頁、
-        # 剛好使用者的瀏覽器標題變了（換分頁、YouTube 下一支），會被當成廣告分頁按 Ctrl+W（2026-12-20 審查）
-        import linkguard
-        try:
-            guard = not linkguard.active()
-        except Exception:
-            guard = True
-        if guard:
-            self.guard.arm()
-        try:
-            return self._watch(x, y, tap)
-        finally:
-            if guard:
-                self.guard.disarm()
-
-    def _watch(self, x, y, tap):
         if tap:
             self.tap(x, y, 1.0)
         t0 = time.time()

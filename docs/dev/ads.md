@@ -72,27 +72,22 @@
 
 點了 AD 按鈕 15 秒還在交易所（廣告沒載入）就跳過那格；一次最多看 12 支。
 
-## 廣告自己開的網頁（`webguard.py`，2026-12-20 擁有者要求）
+## 廣告自己開的網頁（2026-12-20 擁有者要求）
 
-有些廣告播到一半會自己開 Google Play 下載頁：模擬器送 GuestNavigateRequest，Google Play 遊戲的 Service.exe 交給 Windows 預設瀏覽器開、還給它搶前景的權限，瀏覽器跳到最前面打擾使用者用電腦。Service.log 每次都寫「Opening browser with URL https://play.google.com/store/apps/details?id=…」。對照 run.log（2026-12-20）：7 次有 6 次是廣告播放中此工具沒按任何東西時開的，1 次在按「▶▶\|」後 1 秒，所以改點法擋不掉；模擬器的 adb 離線（localhost:6520 offline），也不能在模擬器裡擋。擁有者要的是「不要彈出視窗」，做得到的最接近的是開出來的瞬間關掉：
+有些廣告播到一半會自己開 Google Play 下載頁：模擬器送 GuestNavigateRequest，Google Play 遊戲的 Service.exe 交給 Windows 預設瀏覽器開、還給它搶前景的權限，瀏覽器跳到最前面打擾使用者用電腦（全螢幕看影片也會被打斷）。Service.log 每次都寫「Opening browser with URL https://play.google.com/store/apps/details?id=…」。對照 run.log（2026-12-20）：7 次有 6 次是廣告播放中此工具沒按任何東西時開的，1 次在按「▶▶\|」後 1 秒，所以改點法擋不掉；模擬器的 adb 離線（localhost:6520 offline），也不能在模擬器裡擋。
 
-- `watch` 期間（加上結束後 `GRACE` 8 秒）背景執行緒每 0.05 秒看 Service.log 新寫的內容和前景視窗。
-- Service.log 寫了開網頁、前後 `WAIT` 3 秒內前景是標題剛變過的瀏覽器視窗（新分頁變成作用中，標題可能還是「未命名」或網址）就按 Ctrl+W 關**那一個分頁**、把前景還給原本的視窗。不送 WM_CLOSE：使用者其他分頁會一起關。實測（模擬 Service.log + 開 Play 網址，Chrome）：0.16 秒瀏覽器到前面、0.22 秒關掉、0.56 秒前景還回去。
-- 讀不到 Service.log 才改看標題（含「Google Play」「play.google.com」、看廣告開始時沒開著的）。
-- 有 Service.log 時也只關 Play 頁或還沒載入的空白分頁（`BLANK`：「未命名」「新分頁」「New Tab」…）；「攔截廣告網頁」（`linkguard.py`）啟用時整個不跑。不然網頁已被攔掉、剛好使用者換分頁或 YouTube 換下一支（標題變了），會被當成廣告分頁按 Ctrl+W（2026-12-20 審查）。
-- 瀏覽器沒搶到前景（在背景開分頁）不動它：叫到前面來關反而打擾使用者。
-- 還沒用真的廣告實機確認過。
+- **不做「跳出來再關掉」（定案，2026-12-20 擁有者要求刪掉）**：做過 `webguard.py`，看廣告期間看到瀏覽器跳出 Play 頁就送 Ctrl+W 關分頁、把前景還回去（實測約閃 0.5 秒）。還是會閃、全螢幕會被打斷，而且 Ctrl+W 是送到前景視窗的按鍵，判斷錯就會關掉使用者自己的分頁。擁有者要求整個刪掉，只留下面的從源頭攔截。
 
 ### 從源頭攔截（`linkguard.py`，2026-12-20 擁有者選的）
 
-上面那招還是會閃約半秒、全螢幕看影片會被打斷，擁有者要「完全不要彈出」。Google Play 遊戲這邊查過沒有開關：`Service.exe.config` 的設定都看過，沒有跟開網頁有關的；功能旗標（`PhenotypeFlagOverrideJson`）找不到相關旗標；`ServiceLib.dll` 會主動把瀏覽器叫到前景（「Unable to bring {0} browser window into foreground」）。改它的 DLL 或開開發者 adb 都要管理員權限、更新會被蓋掉，不做。
+擁有者要「完全不要彈出」。Google Play 遊戲這邊查過沒有開關：`Service.exe.config` 的設定都看過，沒有跟開網頁有關的；功能旗標（`PhenotypeFlagOverrideJson`）找不到相關旗標；`ServiceLib.dll` 會主動把瀏覽器叫到前景（「Unable to bring {0} browser window into foreground」）。改它的 DLL 或開開發者 adb 都要管理員權限、更新會被蓋掉，不做。
 
 改在 Windows 開網址這一步攔：`python linkguard.py --install` 把預設瀏覽器 ProgId（http/https UserChoice，例：`ChromeHTML`）的開網址指令在 `HKCU\Software\Classes\<ProgId>\shell\open\command` 另外登記一份，指到 `.venv\Scripts\pythonw.exe linkguard.py --open <ProgId> "%1"`（HKCU 蓋過 HKLM，不用管理員；UserChoice 不動）。原本的指令和登錄型別（REG_EXPAND_SZ 開的時候要展開變數、還原照原型別寫回）存 `local/linkguard.json`；裝之前先用 `--check` 試跑一次 pythonw，跑不起來就不裝（不然所有連結都打不開）。開網址時：Play 商店網址、而且 Service.log 最近 15 秒寫了一模一樣網址的「Opening browser with URL」才丟掉（記 `logs/blocked_links.log`），其他照原本的指令開（`%1` 原封不動代進去，出錯也照開）。`--uninstall` 還原（只刪自己建的機碼；`local/linkguard.json` 不見了也還原得了：登錄還指向此工具的 ProgId 刪掉 HKCU 的指令、回到 HKLM 原本的）、`--status` 看狀態。
 
 - **面板按鈕**（2026-12-20 擁有者要求、選的文字）：「看廣告」頁最下面橫跨兩欄的卡片「攔截廣告網頁／廣告開啟的 Google Play 下載頁不再彈出瀏覽器／狀態：已啟用・未啟用」，右邊「啟用」（未啟用時）或「解除」。按「啟用」先跳確認視窗「啟用攔截廣告網頁？」說明影響（所有程式開的連結都先經過此工具、約慢 0.1 秒；搬移或刪除資料夾前先按「解除」，這句用錯誤色 `C["err"]` 粗體，擁有者要求要讓人記得解除），按「確定啟用」才裝；「解除」直接還原。失敗跳錯誤視窗列出原因。狀態看 `linkguard.active()`：`local/linkguard.json` 或目前預設瀏覽器裡還有任何一個 ProgId 被接手就算已啟用、給「解除」（預設瀏覽器換過、只裝好一部分時，只看 `installed()` 會顯示未啟用，使用者以為沒裝就刪資料夾）。開原本的瀏覽器指令前呼叫 `AllowSetForegroundWindow(ASFW_ANY)`，把 Windows 給這支程式的前景權限交給瀏覽器，不然一般連結只會在背景開。
 - **在 Claude 桌面版裡跑 `--install` 沒用**：它的 HKCU 修改只有它自己看得到，要在一般終端機（或面板按鈕）裝。
 - 專案資料夾搬走或刪掉前要先 `--uninstall`，不然所有程式的連結都打不開。
-- 擁有者電腦已裝（2026-12-20，Chrome）。實測（假的 Service.log + 開 Play 網址）：擋掉、前景沒變、瀏覽器沒出現；一般網址照常開。還沒遇到真的廣告確認 Service.exe 也是走這條（它若改用別的方式開，`webguard.py` 還在當後備）。
+- 擁有者電腦已裝（2026-12-20，Chrome）。實測（假的 Service.log + 開 Play 網址）：擋掉、前景沒變、瀏覽器沒出現；一般網址照常開。還沒遇到真的廣告確認 Service.exe 也是走這條（它若改用別的方式開就擋不到，沒有後備）。
 - 不會自動裝：協作者要用就自己按面板的「啟用」。
 
 ## 卡住時
