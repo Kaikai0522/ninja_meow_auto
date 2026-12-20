@@ -87,7 +87,12 @@ MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化
 MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
-LEAVE_MAX = 5                 # 連續按幾次還認不出畫面就不按了（交給「找不到關卡」通知）
+LEAVE_MAX = 5                 # 同一個畫面連續按幾次還認不出來就不按了（交給「找不到關卡」通知）
+# 按完畫面換了（關掉一個視窗又跳下一個）就重新計次：換日重新載入後會連跳 5、6 個推銷／簽到視窗，
+# 只算總次數的話第 6 個就不按了（2026-12-21 停在「PICK UP」直播視窗）。畫面換沒換看縮圖（寬 36）灰階平均差：
+# 同一個直播視窗動畫 ≤ 8.0，不同畫面（換日那串、推銷視窗、主畫面…）≥ 33
+LEAVE_CHANGED = 15
+LEAVE_TOTAL = 15              # 一次迷路總共最多按幾次（兩個頁面互相跳來跳去時別一直按）
 BLANK_MAX = 2                 # 沒有叉叉／返回鍵／家時，一次迷路最多點幾次空白處
 BLANK_AFTER_TAP = 8           # 程式點擊後幾秒內不點空白處（進關、回主畫面的載入／轉場畫面也認不出來）
 BLANK_PAUSE = 0.65            # 左上角暫停鈕分數到這個就不點空白處：可能是暫停中的戰鬥（戰鬥 ≥ 0.8，認不出來的其他畫面 ≤ 0.52）
@@ -112,6 +117,16 @@ _num_out = np.hypot(_nx, _ny) >= NUM_R
 # ---------- 工具 ----------
 def imread(p):
     return cv2.imdecode(np.fromfile(str(p), dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def thumb(raw):
+    """比較畫面換沒換用的灰階縮圖（36×64，不管截圖解析度）"""
+    g = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY) if raw.ndim == 3 else raw
+    return cv2.resize(g, (36, 64), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def thumb_diff(a, b):
+    return float(np.abs(a - b).mean())
 
 
 def imwrite(p, img):
@@ -1733,7 +1748,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
     min_t, min_warned = 0.0, False    # 遊戲視窗從什麼時候開始最小化、通知過了沒
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
-    leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、連續按了幾次、其中點了幾次空白處
+    leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、同一個畫面連續按了幾次、其中點了幾次空白處
+    leave_total, leave_shot = 0, None        # 這次迷路總共按了幾次、上次按的時候的畫面縮圖（看按完畫面換了沒）
     reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
@@ -1903,6 +1919,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             if lost_warned:
                 print(f"[stat] 找到了（{res.get('battle_info') or ('換日的' + reset[0] + '畫面' if reset else '戰鬥畫面')}），繼續自動操作")
             lost_t, lost_warned, known_t, leave_n, blank_n = 0.0, False, time.time(), 0, 0
+            leave_total, leave_shot = 0, None
         elif not lost_t:
             lost_t = time.time()
         elif not lost_warned and not loading and time.time() - lost_t > LOST_WARN \
@@ -1911,10 +1928,15 @@ def run(cfg, adv_flag=False, ads_flag=False):
             notify("忍者喵喵：找不到關卡", "請在遊戲裡打開要進入的關卡（「任務」頁面的關卡大門），之後會自動繼續")
         # 停在認不出來的畫面（通行證、禮包推銷、郵箱、換日後的簽到頁…）：有叉叉按叉叉、有返回鍵按返回鍵、有家🏠按家，回主畫面再走去大廳
         # 都沒有就點空白處（「刪除廣告禮包」推銷視窗只能這樣關，2026-12-12），一次迷路最多 BLANK_MAX 次、程式點擊後 BLANK_AFTER_TAP 秒內不點
-        # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；按了 LEAVE_MAX 次還出不去就交給上面的通知。
+        # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；同一個畫面按了 LEAVE_MAX 次還出不去
+        # （按完畫面換了就重新計次，總共最多 LEAVE_TOTAL 次）就交給上面的通知。
         # 跟通知分開判斷：畫面上沒有叉叉/返回鍵時通知照樣會發（按過的話 tapped_at 會讓通知晚 LOST_AFTER_TAP 秒）
-        if (lost_t and mode != "manual" and nav is not None and not loading and time.time() - lost_t >= LEAVE_AFTER
-                and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP and leave_n < LEAVE_MAX):
+        leave_ok = (lost_t and mode != "manual" and nav is not None and not loading and time.time() - lost_t >= LEAVE_AFTER
+                    and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP
+                    and leave_total < LEAVE_TOTAL)
+        if leave_ok and leave_shot is not None and leave_n and thumb_diff(thumb(screen), leave_shot) > LEAVE_CHANGED:
+            leave_n = 0   # 上一下按完換了畫面（關掉一個又跳下一個）：這個畫面重新計次
+        if leave_ok and leave_n < LEAVE_MAX:
             try:
                 tapped_at = dev.tapped_at
                 act = nav.leave(dev, screen, blank=blank_n < BLANK_MAX and time.time() - tapped_at > BLANK_AFTER_TAP
@@ -1924,7 +1946,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 print(f"[warn] 按返回／叉叉失敗：{e}")
             if act:
                 blank, act = act
-                leave_t, leave_n = time.time(), leave_n + 1
+                leave_t, leave_n, leave_total, leave_shot = time.time(), leave_n + 1, leave_total + 1, thumb(screen)
                 if blank:
                     # 點空白處只是試試看，不算載入：別讓「找不到關卡」通知因為這下再晚 LOST_AFTER_TAP 秒
                     blank_n, dev.tapped_at = blank_n + 1, tapped_at
