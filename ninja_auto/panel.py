@@ -93,6 +93,10 @@ SECTIONS = [
          {"opts": [("manual", "不自動進關"), ("once", "只進入一次"), ("latest", "一直進入最新一關"), ("repeat", "重複進入同一關")],
           "wrap": 2, "notes": {"manual": "手動進關，只自動選卡、跳過轉盤、施放大招", "once": "進入「任務」頁面目前顯示的關卡，完成後停止"},
           "parent": "play_target", "when": "task"}, ""),
+        # 2026-12-22 擁有者要求：最新一關可以選下層／上層／極意（文字沿用「重複進入同一關」的）
+        ("choice", "latest_tab", "任務種類", "lower",
+         {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
+          "parent": "play_mode", "when": "latest"}, ""),
         ("choice", "latest_partial", "通關但未達 3 星時", "stop",
          {"opts": [("next", "進入下一關"), ("retry", "重新進入這關"), ("stop", "停止")],
           "parent": "play_mode", "when": "latest"}, ""),

@@ -16,6 +16,7 @@
   "stable_frames": 1,
   "wheel_tap_delay": 0.4,
   "play_mode": "once",
+  "latest_tab": "lower",
   "latest_partial": "stop",
   "read_stage_info": true,
   "advance_timeout": 90,

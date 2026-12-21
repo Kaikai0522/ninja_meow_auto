@@ -1706,9 +1706,11 @@ def run(cfg, adv_flag=False, ads_flag=False):
         ads.run(RecordingDevice(dev, "看廣告", gap=2.0), places, notify=notify)
         return
     mode0 = run_mode(cfg, adv_flag)
-    extra = {"latest": {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星時重新進入至 3 星",
+    tab_names = {"lower": "下層", "upper": "上層", "extreme": "極意"}
+    extra = {"latest": f"：{tab_names.get(cfg.get('latest_tab'), '下層')}" +
+                       {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星時重新進入至 3 星",
                         "stop": "，未達 3 星時停止"}[latest_partial(cfg)],
-             "repeat": f"：{ {'lower': '下層', 'upper': '上層', 'extreme': '極意'}.get(cfg.get('repeat_tab'), '下層') }"
+             "repeat": f"：{tab_names.get(cfg.get('repeat_tab'), '下層')}"
                        f"第 {cfg.get('repeat_stage', 1)} 關 × {cfg.get('repeat_times', 10)} 次",
              "mirror": f"：{' → '.join(mirror.wanted(cfg)) or '（尚未選擇屬性）'}，同一關重複嘗試 {cfg.get('mirror_retry', 3)} 次後換下一個屬性"
              }.get(mode0, "")
@@ -1758,6 +1760,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
     retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
+    play_tab = None  # 現在在打哪個分頁（下層／上層／極意；切過去或進關時記）：關卡號碼在三個分頁會重複
     goal_wait_t = 0.0  # 要打指定的關、但大廳一直讀不到關卡號碼：從什麼時候開始等
     try:
         import navigate
@@ -2300,21 +2303,28 @@ def run(cfg, adv_flag=False, ads_flag=False):
             settling = det.stage is not None and lobby.get("stage") is None and now - lobby_wait_t < LOBBY_SETTLE
             # 點了「?」還沒看到關卡資訊畫面（動畫中）：先別按進入關門
             info_wait = now - info_tap_t < 5 and info_tries.get(lobby.get("stage"), 0) < 99
-            # 打法要的關卡：重複打同一關 = 指定的分頁和關卡；一直打最新一關 = 有「>」（後面還有關）就按 📍 跳到最新一關，
-            # 選了「重打這關」就回到沒 3 星的那關（取代以前通關後按「>」換一關）
+            # 打法要的關卡：重複打同一關 = 指定的分頁和關卡；一直打最新一關 = 不在選的分頁（latest_tab）、
+            # 或有「>」（後面還有關）就切過去按 📍 跳到最新一關，選了「重打這關」就回到沒 3 星的那關（取代以前通關後按「>」換一關）
             goal = None
             if mode == "repeat":
                 goal = (cfg.get("repeat_tab") or "lower", max(1, int(cfg.get("repeat_stage", 1) or 1)))
-            elif mode == "latest" and retry_stage is not None:
-                goal = (None, retry_stage)
-            elif mode == "latest" and kind == "lobby" and lobby.get("stage") is not None and lobby["stage"] != latest_at \
-                    and det.stage is not None and det.stage.find_next(res["s"]) is not None:
-                goal = (None, "latest")
+            elif mode == "latest":
+                tab = cfg.get("latest_tab") or "lower"
+                if retry_stage is not None and play_tab not in (None, tab):
+                    print(f"[auto] 任務種類已變更，不再重新進入第 {retry_stage} 關")
+                    retry_stage = None
+                if retry_stage is not None:
+                    goal = (play_tab, retry_stage)  # 開始時已經在戰鬥中不知道是哪個分頁（None）：不切分頁
+                elif kind == "lobby" and nav is not None and nav.lobby_tab(res["s"]) != tab:
+                    goal = (tab, "latest")  # 分頁不對：關卡號碼讀不到也要先切，不然會進錯任務
+                elif kind == "lobby" and lobby.get("stage") is not None and lobby["stage"] != latest_at \
+                        and det.stage is not None and det.stage.find_next(res["s"]) is not None:
+                    goal = (tab, "latest")
             if not (kind == "lobby" and goal and goal[1] != "latest" and lobby.get("stage") != goal[1]):
                 goal_wait_t = 0.0
             need = False
-            if goal and nav is not None and kind == "lobby" and stable and lobby.get("stage") is not None \
-                    and not info_wait:
+            if goal and nav is not None and kind == "lobby" and stable and not info_wait and not settling \
+                    and (lobby.get("stage") is not None or goal[1] == "latest"):
                 tab, want_st = goal
                 need = (tab is not None and nav.lobby_tab(res["s"]) != tab) or \
                     (want_st != "latest" and lobby["stage"] != want_st) or want_st == "latest"
@@ -2324,13 +2334,18 @@ def run(cfg, adv_flag=False, ads_flag=False):
             elif need:
                 where = (f"{navigate.TAB_NAMES[goal[0]]} " if goal[0] else "") + \
                     (f"第 {goal[1]} 關" if goal[1] != "latest" else "最新一關")
-                print(f"[auto] 「任務」頁面是第 {lobby['stage']} 關 → 切到{where}")
+                print(f"[auto] 「任務」頁面是第 {lobby.get('stage') or '?'} 關 → 切到{where}")
+                from_tab = play_tab or nav.lobby_tab(res["s"])
                 got = nav.goto(dev, goal[0], goal[1])
                 if got is None:
                     nav_fail += 1
                 else:
                     nav_fail = 0
                     print(f"[auto] 已切到第 {got} 關")
+                    if goal[0]:
+                        if from_tab != goal[0]:  # 換了任務種類：同號碼是不同的關，怪物資訊、出戰組合要重看
+                            info_tries, stage_bosses, loadout_done = {}, {}, set()
+                        play_tab = goal[0]
                     if goal[1] == "latest":
                         latest_at = got
                 tapped = True
@@ -2376,6 +2391,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 print("[auto] 「任務」頁面 → 進入關門")
                 dev.tap(*res["tap"]); tapped = True
                 played_stage, next_tries = lobby.get("stage"), 0
+                play_tab = (nav.lobby_tab(res["s"]) if nav is not None else None) or play_tab
                 if phase != "entering":
                     phase_t = now
                 phase, last_tap_t = "entering", now

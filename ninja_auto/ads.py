@@ -13,7 +13,7 @@
 - 交易所其他按鈕是用藍貓石／金幣買東西，只點比得到 AD 圖示的按鈕；每日商店最下面的「重置」（看廣告重置品項）不點。
 - 抽獎左下那顆沒廣告時是「1 次／紅貓石 70」：比得到 AD 圖示才按，按之前再截一張確認；旁邊用抽獎券的兩顆不點。
   飯糰只按左邊那張的「免費」（右邊是 60 藍貓石），忍術研究只按「觀看廣告」（旁邊橘色「忍術研究」會用掉貓賀秘傳書）。
-  作坊只按 AD 圖示和看完後亮起來的「領取」（「升級」會用掉藍貓石）；每日運勢只按「查看運勢」和「觀看廣告重抽」（之後變藍貓石 50 的重抽不按）。
+  作坊只按 AD 圖示和看完後亮起來的「領取」（「升級」會用掉藍貓石）；每日運勢只按「查看運勢」（重抽不按）。
 詳細見 docs/dev/ads.md。
 """
 import re
@@ -147,7 +147,7 @@ WORKSHOP_AREA = (280, 2010)     # 找 AD 圖示的範圍（y）：再下面的�
 WORKSHOP_SCALES = (1.5, 1.55, 1.6)
 WORKSHOP_MAX = 6
 # 每日運勢（大廳右邊一排圖示裡的「每日運勢」，2026-12-19 量自 751×1335）：神社視窗，紫色「查看運勢」（AD 圖示約 155 像素，
-# 樣板 2.1 倍 0.95）→ 確認視窗 → 廣告 → 結果卡（例：願望運 小吉、致命率▲3%），下面「觀看廣告重抽」也看一次（2026-12-19 協作者要求；每天 1 次，之後變 50 藍貓石，不按）。
+# 樣板 2.1 倍 0.95）→ 確認視窗 → 廣告 → 結果卡（例：願望運 小吉、致命率▲3%），下面「觀看廣告重抽」不按（2026-12-22 擁有者要求只抽一次）。
 # 今天看過了再開是只有結果卡、沒有按鈕
 FORTUNE_ROOF = (500, 950, 300, 1140)   # 神社屋頂（樣板 fortune_roof.png：這個視窗 ≥ 0.997，其他畫面 ≤ 0.64）
 FORTUNE_TH = 0.85
@@ -159,7 +159,7 @@ FORTUNE_TITLE = (930, 1150, 300, 1140)   # 結果卡的大字「願望運 小吉
 # 七種運勢（遊戲「登場運勢一覽」）：(名稱, OCR 認的字)，只用來印日誌
 FORTUNES = (("健康運", "健康"), ("金錢運", "金錢"), ("學業運", "學業"), ("人際運", "人際"),
             ("願望運", "願望"), ("事業運", "事業"), ("移動運", "移動"))
-FORTUNE_BTN_WAIT = 8            # 打開神社視窗後「查看運勢」／「觀看廣告重抽」要過幾秒才浮出來（實測約 4 秒）
+FORTUNE_BTN_WAIT = 8            # 打開神社視窗後「查看運勢」要過幾秒才浮出來（實測約 4 秒）
 GACHA_RESULT_WAIT = 30          # 廣告單抽領完獎勵後最多再等幾秒回到卡池（抽卡動畫、結果畫面還沒實機看過）
 # 任務結算畫面左下的「AD 獲得2倍! (5/5)」（2026-12-19 協作者要求，打任務時自動看；751×1335 實機量）
 RESULT_TITLE = (150, 350, 300, 1140)    # 上方「任務成功!」（y≈240）
@@ -1393,12 +1393,12 @@ class AdRunner:
         g = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
         return float(cv2.matchTemplate(g, self.fortune_tpl, cv2.TM_CCOEFF_NORMED).max()) >= FORTUNE_TH
 
-    def fortune_ad(self, s, word="查看運勢"):
+    def fortune_ad(self, s):
         """神社視窗的「查看運勢」（左邊有 AD 圖示）中心；看過了（只剩結果卡）回 None。
-        word="觀看廣告重抽"：結果卡下面的重抽鈕（按鈕跟 AD 圖示一樣大）"""
+        結果卡的「觀看廣告重抽」位置和 AD 圖示都一樣，只能靠字分辨"""
         y0, y1, x0, x1 = FORTUNE_BTN_AREA
         for t, b in _boxes(s[y0:y1, x0:x1], y0, x0):
-            if t.replace(" ", "") == word:
+            if t.replace(" ", "") == "查看運勢":
                 icon = (b[1] - 60, b[3] + 60, max(0, b[0] - 320), b[0] + 20)
                 if self.icon_score(s, icon, FORTUNE_SCALES) >= AD_TH:
                     return _center(b)
@@ -1433,46 +1433,38 @@ class AdRunner:
         text = "".join(t.replace(" ", "") for t, _ in _boxes(s[y0:y1, x0:x1]))
         return next((name for name, key in FORTUNES if key in text), None)
 
-    def fortune_buttons(self):
-        """等按鈕浮出來（FORTUNE_BTN_WAIT 秒）：("view", 位置) 還沒看／("reroll", 位置) 可以重抽／(None, None) 都沒有"""
+    def wait_fortune_ad(self):
+        """等「查看運勢」浮出來（FORTUNE_BTN_WAIT 秒），回傳位置；一直沒有（今天看過了）回 None"""
         t0 = time.time()
         while True:
-            s = self.cap()
-            p = self.fortune_ad(s)
-            if p:
-                return "view", p
-            p = self.fortune_ad(s, "觀看廣告重抽")
-            if p:
-                return "reroll", p
-            if time.time() - t0 >= FORTUNE_BTN_WAIT:
-                return None, None
+            p = self.fortune_ad(self.cap())
+            if p or time.time() - t0 >= FORTUNE_BTN_WAIT:
+                return p
             time.sleep(1)
 
     def do_fortune(self):
-        """看「查看運勢」，再看一次「觀看廣告重抽」（2026-12-19 協作者要求兩次都抽，不挑種類）。
-        廣告重抽每天 1 次，用過後按鈕變成「藍貓石 50」重抽（實測），不按。廣告沒播就停"""
-        for _ in range(4):   # 查看＋重抽，加上卡住重開遊戲各一次
+        """每天只看一次「查看運勢」，結果卡的「觀看廣告重抽」不按（2026-12-22 擁有者要求只抽一次；
+        2026-12-19～21 是兩次都抽）"""
+        for _ in range(3):   # 看廣告、確認抽到了，加上沒抽到或卡住重開遊戲再走一次
             s = self.open_fortune()
             if s is None:
                 self.log("[warn] 打不開「每日運勢」，略過每日運勢")
                 return
-            kind, p = self.fortune_buttons()
-            if kind is None:
-                got = self.fortune_kind(self.cap())
-                self.log(f"[ad  ] 每日運勢：{got or '今天已經看過'}" + ("（今天的廣告重抽已用完）" if got else ""))
+            p = self.wait_fortune_ad()
+            if p is None:
+                self.log(f"[ad  ] 每日運勢：{self.fortune_kind(self.cap()) or '今天已經看過'}")
                 adstate.update("fortune", left=0)
                 self.close_fortune()
                 return
-            self.log("[ad  ] 每日運勢：觀看廣告" if kind == "view" else
-                     f"[ad  ] 每日運勢：抽到{self.fortune_kind(self.cap()) or '（讀不到）'}，觀看廣告重抽")
+            self.log("[ad  ] 每日運勢：觀看廣告")
             self.home = self.is_fortune
             r = self.watch(*p)
             if r == "ok":
                 self.done += 1
                 adstate.update("fortune", add=1, left=None)
-                self.close_fortune()   # 關掉再開：重抽鈕和結果都重新讀
+                self.close_fortune()   # 關掉再開確認真的抽到了：廣告太早關掉時「查看運勢」還在，再看一次
                 continue
-            if self._ad_failed(r, "每日運勢"):   # 卡住重開遊戲：重新走過去
+            elif self._ad_failed(r, "每日運勢"):   # 卡住重開遊戲：重新走過去
                 continue
             self.close_fortune()
             return

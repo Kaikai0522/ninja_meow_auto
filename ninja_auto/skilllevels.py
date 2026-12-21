@@ -65,19 +65,45 @@ def label_bands(s, x):
     return out
 
 
-LV_RE = re.compile(r"[Ll][Vv]\.?\s*(\d{1,3})|^\D{0,2}(\d{1,3})$")
+LV_RE = re.compile(r"(?:[Ll][Vv]\.?|^\D{0,2})(\d+)$")   # 後面要整段都是數字：「Lv.1b」不能當成 1
+MAX_LV = 30          # 忍術最高等級（遊戲提高上限時要跟著改）
+
+
+def only_glyphs(label):
+    """標籤 → 只留白字、其他全黑的灰階圖。標籤右邊是鋸齒狀的筆刷，縫隙露出的羊皮紙緊貼最後一個數字，
+    OCR 會把它當成多一個數字（2026-12-22 回報：Lv.21 → Lv.213）。白字飽和度約 0、四周都是黑的；
+    羊皮紙飽和度約 57~70，而且連到圖的邊緣"""
+    hsv = cv2.cvtColor(label, cv2.COLOR_BGR2HSV)
+    h, w = label.shape[:2]
+    n, lab, st, _ = cv2.connectedComponentsWithStats(((hsv[..., 1] < 40) & (hsv[..., 2] > 90)).astype(np.uint8))
+    keep = np.zeros((h, w), np.uint8)
+    for i in range(1, n):
+        x, y, bw, bh, area = st[i]
+        if area >= 20 and x > 0 and y > 0 and x + bw < w and y + bh < h:
+            keep[lab == i] = 1
+    keep = cv2.dilate(keep, np.ones((3, 3), np.uint8))   # 筆畫邊緣的灰色也留著，字才不會變細
+    return np.where((keep > 0) & (hsv[..., 1] < 40), hsv[..., 2], 0).astype(np.uint8)
+
+
+def parse_level(text):
+    """OCR 讀到的字 → 等級；沒有數字、或不在 1～MAX_LV（一定是讀錯）回 None，不猜"""
+    m = LV_RE.search(text.replace(" ", ""))
+    lv = int(m.group(1)) if m else 0
+    return lv if 1 <= lv <= MAX_LV else None
 
 
 def read_label(label):
-    """標籤 → 等級（讀不到 None）。原尺寸讀不到再放大 2 倍讀一次"""
+    """標籤 → (等級, 讀到的字)，讀不到 (None, 最後讀到的字)。原尺寸讀不到再放大 2 倍讀一次"""
     import ocr
+    clean, seen = cv2.cvtColor(only_glyphs(label), cv2.COLOR_GRAY2BGR), ""
     for k in (1, 2):
-        img = label if k == 1 else cv2.resize(label, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        img = clean if k == 1 else cv2.resize(clean, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
         for t in ocr.read_accurate(img):
-            m = LV_RE.search(t.replace(" ", ""))
-            if m:
-                return int(m.group(1) or m.group(2)), t
-    return None, ""
+            lv = parse_level(t)
+            if lv is not None:
+                return lv, t
+            seen = t or seen
+    return None, seen
 
 
 def tiles(s):
