@@ -140,7 +140,9 @@ def load_config():
 PLAY_MODES = ("manual", "once", "latest", "repeat")
 MODE_NAMES = {"manual": "不自動進關", "once": "只進入一次", "latest": "一直進入最新一關", "repeat": "重複進入同一關",
               "mirror": "陰陽之鏡"}
-FAIL_OK = (720, 2358)  # 任務失敗畫面的「確認」（上面常疊一個「成長的TIP」，第一下先關掉它）
+# 任務失敗畫面找不到橘色「確認」時點的位置（底部正中間）：上面疊著「成長的TIP」時「確認」暗到認不出來，
+# 點這裡先關掉它。左邊有「獲得2倍!」時「確認」在右半邊，這裡是兩顆按鈕中間的空隙，所以要先找按鈕
+FAIL_OK = (720, 2358)
 
 
 def track_taps(dev):
@@ -1574,7 +1576,9 @@ class Detector:
         g = cv2.cvtColor(small[int(ssh * .03):int(ssh * .2)], cv2.COLOR_BGR2GRAY)
         r = cv2.matchTemplate(g, self.fail, cv2.TM_CCOEFF_NORMED, mask=self.fail_mask)
         if float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max()) >= 0.6:
-            return {"kind": "fail", "battle": False, "battle_info": "任務失敗", "s": s}
+            ok = btn or FAIL_OK
+            return {"kind": "fail", "battle": False, "battle_info": "任務失敗", "s": s,
+                    "tap": (ok[0] / k, ok[1] / k)}
 
         # 3. 關卡「?」畫面（「出現妖魔」標題；底部也有橘色確認，要在大廳/結算之前認）
         lay = self.stage.info_layout(s) if self.stage is not None and not fast else None
@@ -2123,7 +2127,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             if kind == "clear":
                 act = mctl.on_clear(dev, screen, res["s"], res["tap"], handled)
             else:
-                act = mctl.on_fail(dev, screen, FAIL_OK, handled)
+                act = mctl.on_fail(dev, res["tap"], handled)
             if act:
                 handled = True
                 print(f"[鏡  ] {act}")
@@ -2279,8 +2283,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     finish_repeat("任務失敗")
                     return
                 print("[auto] 任務失敗 → 確認、再打一場")
-                import stageinfo
-                dev.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                dev.tap(*res["tap"]); tapped = True
                 phase, phase_t, last_tap_t = "to_lobby", now, now
             elif kind == "fail" and stable:
                 save_result(0)
@@ -2335,8 +2338,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 played_stage = None
             elif kind == "fail" and mode == "repeat" and now - last_tap_t >= 2:
                 # 失敗畫面按了確認還在（第一下只關掉「成長的TIP」）：再按
-                import stageinfo
-                dev.tap(*stageinfo.tap_point(screen, FAIL_OK)); tapped = True
+                dev.tap(*res["tap"]); tapped = True
                 last_tap_t = now
             elif need or tapped or (kind == "lobby" and (info_wait or settling)):
                 pass
@@ -2696,7 +2698,7 @@ def test(cfg, path):
             print(f"  {c['name']}  相似度 {c['score']:.2f}  點擊座標 {tuple(int(v) for v in c['tap'])}")
         i = choose(res["cards"], cfg["priority"])
         print("  會選:", res["cards"][i]["name"] if i is not None else f"(fallback: {cfg.get('fallback', 'left')})")
-    elif res["kind"] == "wheel":
+    elif res["kind"] in ("wheel", "fail"):
         print("  確認按鈕座標:", tuple(int(v) for v in res["tap"]))
     elif res["kind"] == "result":
         print(f"  金色星星: {res['stars']}，確認按鈕座標:", tuple(int(v) for v in res["tap"]))

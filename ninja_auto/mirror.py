@@ -474,12 +474,13 @@ class Controller:
         self.plan.won()
         return f"{self.plan.last or ''}鏡第 {self.level or '?'} 層：任務成功 → 確認"
 
-    def on_fail(self, dev, raw, tap, again=False):
-        """任務失敗畫面：tap = 寬 1440 座標的確認鈕（第一下常是關掉上面疊的「成長的TIP」）"""
+    def on_fail(self, dev, tap, again=False):
+        """任務失敗畫面：tap = 原始截圖座標的確認鈕（第一下常是關掉上面疊的「成長的TIP」）"""
         if self.busy():
             return None
+        dev.tap(*tap)
+        self.act_t = time.time()
         if again:
-            self._tap(dev, raw, tap)
             return "任務失敗畫面還在，再按一次確認"
         el = self.plan.current
         shown = el or self.plan.last or ""
@@ -494,7 +495,6 @@ class Controller:
             msg += " → 回到屬性頁再換下一個屬性"
         else:
             msg += " → 確認、再打一次"
-        self._tap(dev, raw, tap)
         return msg
 
 
