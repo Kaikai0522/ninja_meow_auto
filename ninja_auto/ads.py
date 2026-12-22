@@ -158,6 +158,7 @@ WORKSHOP_TITLE = (100, 260, 450, 1000)   # 上方標題「作坊」（y≈180；
 WORKSHOP_AREA = (280, 2010)     # 找 AD 圖示的範圍（y）：再下面的按鈕被子分頁列蓋住一半，按了沒反應（實測），要先捲上來
 WORKSHOP_SCALES = (1.5, 1.55, 1.6)
 WORKSHOP_MAX = 6
+WORKSHOP_SCROLLS = 3            # 最多往下捲幾次
 # 「領取」文字框的平均飽和度：亮的 107~127（白字黑邊會拉低，隨 OCR 框大小變）、灰的 0~1。原本用 120，剛好卡在中間，
 # 鑄幣廠看完廣告常常沒領（2026-12-23 擁有者回報）
 WORKSHOP_LIT = 60
@@ -384,11 +385,6 @@ class AdRunner:
         h = _find(_boxes(s[1500:2500], 1500), CONTINUE)
         return _center(h[1]) if h else None
 
-    def granted(self, s, top=None):
-        """廣告看完的「Reward granted ✕」：回傳最可能的 ✕ 位置，沒有回 None"""
-        spots = self.granted_spots(s, top)
-        return spots[0] if spots else None
-
     def granted_spots(self, s, top=None):
         """「Reward granted ✕」的 ✕ 可能在哪 [(x, y)]，先試的在前：文字旁的 ✕ 圖形、照文字框算的位置
         （圖形可能認錯，兩個都要試）。沒有這段文字回 []。top = 已經讀好的上方那段文字"""
@@ -442,11 +438,6 @@ class AdRunner:
             if t is not None:
                 out.append((p.name, t))
         return out
-
-    def learned_btn(self, s):
-        """記住的關閉鈕比得到的話回 (分數, x, y, 檔名)，分數最高的；沒有回 None"""
-        hits = self.learned_btns(s)
-        return hits[0] if hits else None
 
     def learned_btns(self, s):
         """畫面上比得到的所有記住的關閉鈕 [(分數, x, y, 檔名)]，分數高的在前"""
@@ -510,8 +501,7 @@ class AdRunner:
         crop = g[y0:y0 + 2 * LEARN_R, x0:x0 + 2 * LEARN_R]
         if float(crop.std()) < flat:
             return False
-        hit = self.learned_btn(frame)
-        if hit and abs(hit[1] - x) <= LEARN_R and abs(hit[2] - y) <= LEARN_R:
+        if any(abs(hx - x) <= LEARN_R and abs(hy - y) <= LEARN_R for _, hx, hy, _ in self.learned_btns(frame)):
             return False
         LEARN_DIR.mkdir(parents=True, exist_ok=True)
         name, n = f"{time.strftime('%Y%m%d_%H%M%S')}_{x}_{y}.png", 1
@@ -1437,24 +1427,42 @@ class AdRunner:
                 cv2.rectangle(r, (x - tw, y - th), (x + tw, y + th), -1, -1)
         return sorted(out, key=lambda p: p[1])
 
-    def collect_workshop(self, y):
-        """看完廣告後按同一列亮起來的「領取」（2026-12-19 使用者選順便領取）。灰色的（還沒做好）不按；
-        讀不到或還沒亮就隔 1 秒再看，最多 3 次"""
-        for i in range(3):
-            if i:
-                time.sleep(1)
-            s = self.cap()
-            for t, b in _boxes(s[y - 100:y + 100, 700:1400], y - 100, 700):
-                if t.replace(" ", "") not in ("領取", "须取", "須取"):
-                    continue
-                x0, y0, x1, y1 = b
-                sat = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)[..., 1].mean()
-                if sat >= WORKSHOP_LIT:   # 亮的是橘色底；還沒做好是灰色（飽和度低）
-                    self.log("[ad  ] 作坊：領取")
-                    self.tap(*_center(b), 1.5)
-                    self.wait_home(10)   # 有獎勵視窗就按「點擊螢幕繼續」
-                    return
-        self.log("[warn] 作坊：看完廣告但沒有找到亮著的「領取」，沒有領取")
+    def workshop_ready(self, s):
+        """作坊頁上整顆露出來、亮著的「領取」中心 [(x, y)]，由上往下。灰色的（還沒做好）不算"""
+        y0, y1 = WORKSHOP_AREA
+        out = []
+        for t, b in _boxes(s[y0:y1 + 60, 700:1400], y0, 700):
+            if t.replace(" ", "") not in ("領取", "须取", "須取") or _center(b)[1] > y1:
+                continue
+            sat = cv2.cvtColor(s[b[1]:b[3], b[0]:b[2]], cv2.COLOR_BGR2HSV)[..., 1].mean()
+            if sat >= WORKSHOP_LIT:   # 亮的是橘色底；還沒做好是灰色（飽和度低）
+                out.append(_center(b))
+        return sorted(out, key=lambda p: p[1])
+
+    def collect_workshop(self):
+        """廣告都看完後：捲回最上面，由上往下把亮著的「領取」都按掉（2026-12-19 使用者選順便領取；
+        2026-12-23 擁有者：找廣告時已經往下捲，不捲回去就領不到最上面的鑄幣廠）。回傳領了幾個"""
+        for _ in range(WORKSHOP_SCROLLS + 1):
+            if self.scroll_workshop(up=True) is None:
+                break
+        n = 0
+        for i in range(WORKSHOP_SCROLLS + 1):
+            btns = self.workshop_ready(self.cap())
+            for _ in range(4):   # 一個畫面最多露出 2 顆，多的次數給沒按到的重按
+                if not btns:
+                    break
+                p = btns[0]
+                self.log("[ad  ] 作坊：領取")
+                self.tap(*p, 1.5)
+                if not self.wait_home(10):   # 有獎勵視窗就按「點擊螢幕繼續」
+                    self.log("[warn] 作坊：領取後沒有回到作坊頁面")
+                    return n
+                btns = self.workshop_ready(self.cap())
+                if not any(self._same_btn(p, q) for q in btns):   # 還亮著 = 沒按到，不算
+                    n += 1
+            if i == WORKSHOP_SCROLLS or self.scroll_workshop() is None:
+                break
+        return n
 
     def open_workshop(self):
         if not self.to_main():
@@ -1467,11 +1475,12 @@ class AdRunner:
                 return s
         return None
 
-    def scroll_workshop(self):
-        """作坊頁往下捲一段，回傳捲完的截圖；捲不動（到底了）回 None"""
+    def scroll_workshop(self, up=False):
+        """作坊頁往下（up=True 往上）捲一段，回傳捲完的截圖；捲不動（到底／到頂了）回 None"""
         before = cv2.cvtColor(self.cap(), cv2.COLOR_BGR2GRAY)
         k = self.k
-        self.dev.swipe(720 * k, 1800 * k, 720 * k, 900 * k, 0.6)
+        a, b = (900, 1800) if up else (1800, 900)
+        self.dev.swipe(720 * k, a * k, 720 * k, b * k, 0.6)
         self.tapped = time.time()
         time.sleep(1.5)
         s = self.cap()
@@ -1492,7 +1501,7 @@ class AdRunner:
             for _ in range(WORKSHOP_MAX):
                 btns = [p for p in self.workshop_ads(s) if (scrolls, p[1] // 100) not in failed]
                 if not btns:
-                    if scrolls >= 3:
+                    if scrolls >= WORKSHOP_SCROLLS:
                         break
                     s = self.scroll_workshop()
                     if s is None:
@@ -1505,7 +1514,6 @@ class AdRunner:
                 if r == "ok":
                     self.done += 1
                     adstate.update("workshop", add=1)
-                    self.collect_workshop(y)
                 elif self._ad_failed(r, "作坊"):
                     restarted = True
                     break
@@ -1518,8 +1526,13 @@ class AdRunner:
                 break
         else:
             unchecked = True   # 兩次都卡住重開：後面的作坊還沒找
-        adstate.update("workshop", left=None if unchecked else len(failed))
         n = self.done - n0
+        # 今天看過就領（不只看這次看了幾支：上次看完、還沒領就被停止的，這次要補領）。兩次都卡住重開時在主畫面，要再走過去
+        if adstate.load()["workshop"]["done"] and (not restarted or self.open_workshop() is not None):
+            if not self.collect_workshop() and n:
+                self.log("[warn] 作坊：看完廣告但沒有找到亮著的「領取」，沒有領取")
+        # 領完才寫：領到一半被停止時 left 還不是 0，下次會再進來
+        adstate.update("workshop", left=None if unchecked else len(failed))
         self.log(f"[ad  ] 作坊：看了 {n} 支" if n else "[ad  ] 作坊：沒有可以看的廣告")
 
     # ---------- 每日運勢（大廳右邊「每日運勢」，每天 1 次，隨機能力加成；重抽不看） ----------
