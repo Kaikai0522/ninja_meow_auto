@@ -4,16 +4,14 @@
 規則（2026-12-11 使用者定的，見 docs/dev/screens.md「陰陽之鏡」）：
 - 屬性照面板「要打的屬性」（config mirror_elements）的順序打；今天沒開放（灰色）的跳過，勾的全部沒開放就停
 - 同一層連輸 mirror_retry 次 → 這個屬性結束，換下一個；打到最後一層（沒有入場按鈕）也換下一個
-- 隊伍沒有選項，一律自動：畫面上沒有禁止符號的隊伍裡，主技能是這個遁的優先，再來副技能是的；
-  同一級照配裝頁的優先順序（loadout_order），沒排的照編號。配裝頁沒填角色技能的隊伍不選
+- 隊伍照面板「各屬性的出戰組合」（config mirror_teams = {"水遁": 4}）選的打，不自動挑（2026-12-22 協作者要求）；
+  選的那組不能用（禁止符號、點了選不到）或沒選 → 通知並停止，不換別組、也不換下一個屬性
 """
 import re
 import time
 
 import cv2
 import numpy as np
-
-import tree as treemod
 
 ELEMENTS = ("秘遁", "火遁", "風遁", "雷遁", "水遁", "土遁")  # 面板的選項；畫面上中間秘遁，外圈 12 點起順時針 火風雷水土
 SLOTS = 10
@@ -32,9 +30,11 @@ PAGE_TITLE = (180, 300, 30, 340)   # 屬性頁左上「水遁鏡」
 PAGE_BTN = (2170, 2340, 450, 1000)  # 屬性頁下方橘色按鈕的字：「入場」或「我的位置」（不在最新一層時）
 PAGE_BTN_TAP = (723, 2253)
 LEVEL_TEXT = (150, 420, 300, 1140)  # 任務成功畫面的「第46層」
-# 屬性頁右邊 10 組隊伍頭像：不能用的有紅色禁止符號（0.23~0.25，能用的 0.00）；選中的那組編號是金色（V 236，其他 90）
-TEAM_X, TEAM_Y0, TEAM_DY, TEAM_R = 1304, 1064, 153.5, 62
-BAN_TH = 0.12
+# 屬性頁右邊 10 組隊伍頭像：不能用的有紅色禁止符號（紅圈＋右上到左下的斜線）；選中的那組編號是金色（V 236，其他 90）
+TEAM_X, TEAM_Y0, TEAM_DY = 1304, 1064, 153.5
+# 認形狀，不能只數頭像裡有多少紅色：粉紅色頭髮的角色會被當成禁止符號（2026-12-22 回報，秘遁鏡第 7 組）。
+# 紅圈、斜線上的紅色比例取小的：禁止 ≥ 0.4（縮小壓縮過的回報截圖；原圖 ≥ 0.7），能用的 ≤ 0.05
+BAN_RING, BAN_SLASH, BAN_TH = (58, 66), (-1, 8), 0.2
 BADGE_DX, BADGE_DY, BADGE_V = -54, -50, 180
 # 4 選 2 選卡畫面：4 張卡（寬 334、間距 355，y 1240~2058，比任務的卡小約 17%），下面一顆「確認」
 CARD_W, CARD_Y = 334, (1240, 2058)
@@ -51,11 +51,6 @@ DISC_TH = 0.5                      # 圖示淺灰圓底（卡片 0.75~0.91、大
 GREEN_TH = 0.2                     # 選中的卡左邊綠框（選中 0.47~0.56、沒選 0.00）
 
 
-def element_char(name):
-    """「水遁」→「水」（tree.ELEMENT 的寫法）"""
-    return (name or "").replace("遁", "")[:1]
-
-
 def wanted(cfg):
     """面板勾的屬性（照順序），不認得的拿掉"""
     out = []
@@ -65,50 +60,15 @@ def wanted(cfg):
     return out
 
 
-def slot_elements(cfg, slot):
-    """第 slot 組配裝角色的 (主技能的遁, 副技能的遁)，都是 set；面板沒標角色技能回傳 None"""
-    own = ((cfg or {}).get("loadout_own") or {}).get(str(slot))
-    if not own:
-        return None
-    fix = lambda xs: [treemod.ALIAS.get(c, c) for c in xs or []]
-    own = fix(own)
-    sub = [c for c in fix(((cfg or {}).get("loadout_sub") or {}).get(str(slot))) if c in own]
-    el = lambda xs: {treemod.ELEMENT[c] for c in xs if c in treemod.ELEMENT}
-    return el([c for c in own if c not in sub]), el(sub)
+def team_of(cfg, element):
+    """面板替這個屬性選的隊伍（第幾組，1~10）；沒選回傳 None"""
+    v = str(((cfg or {}).get("mirror_teams") or {}).get(element, ""))
+    return int(v) if v.isdigit() and 1 <= int(v) <= SLOTS else None
 
 
-def rank_teams(cfg, element, usable=None):
-    """打 element（「水遁」）可以用的隊伍，照要選的順序：[(第幾組, "主"/"副"), ...]。
-    usable = 畫面上沒有禁止符號的組（None = 不知道，全部當可以用）。
-    「出戰組合」頁關掉「可換成這組」的組不選（跟任務換配裝同一份 loadout_auto）。
-    回傳 (排好的清單, 沒填角色技能、所以沒列進來的組)"""
-    import loadouts
-    e = element_char(element)
-    pri = {s: i for i, s in enumerate(_order(cfg))}
-    ok = loadouts.allowed(cfg)
-    out, unknown = [], []
-    for slot in range(1, SLOTS + 1):
-        if (usable is not None and slot not in usable) or slot not in ok:
-            continue
-        els = slot_elements(cfg, slot)
-        if els is None:
-            unknown.append(slot)
-            continue
-        main, sub = els
-        tier = 0 if e in main else 1 if e in sub else None
-        if tier is not None:
-            out.append((tier, pri.get(slot, len(pri)), slot, "主" if tier == 0 else "副"))
-    out.sort()
-    return [(slot, how) for _, _, slot, how in out], unknown
-
-
-def _order(cfg):
-    """配裝頁的優先順序（loadouts.order 的同一份 config）"""
-    out = []
-    for x in (cfg or {}).get("loadout_order") or []:
-        if str(x).isdigit() and 1 <= int(x) <= SLOTS and int(x) not in out:
-            out.append(int(x))
-    return out
+def no_team(cfg):
+    """要打的屬性裡還沒選隊伍的"""
+    return [e for e in wanted(cfg) if team_of(cfg, e) is None]
 
 
 # ---------- 認畫面 ----------
@@ -158,12 +118,17 @@ def teams(s):
     """屬性頁右邊的隊伍：(能用的組 set, 目前選的組 或 None)"""
     hsv = cv2.cvtColor(s, cv2.COLOR_BGR2HSV)
     usable, chosen = set(), None
+    R = BAN_RING[1] + 2
+    dy, dx = np.mgrid[-R:R + 1, -R:R + 1]
+    r, off = np.hypot(dx, dy), (dx + dy) / 2 ** 0.5  # off = 離右上到左下那條斜線多遠
+    ring = (r >= BAN_RING[0]) & (r < BAN_RING[1]) & (dx > 0)  # 只看右半圈：左上被編號蓋住
+    slash = (off >= BAN_SLASH[0]) & (off <= BAN_SLASH[1]) & (np.abs(dx - dy) / 2 ** 0.5 < 45)
     for i in range(SLOTS):
         y = int(TEAM_Y0 + TEAM_DY * i)
-        m = np.zeros(s.shape[:2], np.uint8)
-        cv2.circle(m, (TEAM_X, y), TEAM_R, 1, -1)
-        h, sat, v = hsv[..., 0][m > 0], hsv[..., 1][m > 0], hsv[..., 2][m > 0]
-        if (((h <= 8) | (h >= 172)) & (sat >= 140) & (v >= 120)).mean() < BAN_TH:
+        p = hsv[y - R:y + R + 1, TEAM_X - R:TEAM_X + R + 1]
+        h, sat, v = p[..., 0], p[..., 1], p[..., 2]
+        red = ((h <= 8) | (h >= 172)) & (sat >= 140) & (v >= 120)
+        if min(red[ring].mean(), red[slash].mean()) < BAN_TH:
             usable.add(i + 1)
         bx, by = TEAM_X + BADGE_DX, y + BADGE_DY
         if np.median(hsv[by - 14:by + 14, bx - 14:bx + 14, 2]) >= BADGE_V:
@@ -297,11 +262,15 @@ class Plan:
 
 class Controller:
     """主迴圈在陰陽之鏡模式時，戰鬥以外的畫面交給這裡：主畫面 → 試煉 → 屬性選擇 → 屬性頁（挑隊伍、入場）。
-    回傳的字串印在日誌；finished = 勾的屬性都結束了，主迴圈停止"""
+    回傳的字串印在日誌；finished = 勾的屬性都結束了、stopped = 選的隊伍不能打，主迴圈都會停止"""
     ACT_GAP = 1.5     # 兩次點擊至少隔幾秒（畫面換頁動畫）
     ENTER_WAIT = 6.0  # 按了入場後幾秒內同一頁不再動（Loading）
     NO_BTN = 6.0      # 屬性頁連續幾秒讀不到「入場」＝這個屬性打完最後一層了
     SEL_SETTLE = 0.5  # 屬性選擇頁：隔這麼久的兩張看到的開放屬性一樣才算數（換頁動畫中會看成灰的）
+    BAN_WAIT = 1.0    # 選的隊伍連續這麼多秒都看到禁止符號才算不能用（換頁動畫中可能看錯，看錯就整個停掉了）
+    BAN_SEEN = 3      # 而且至少看到這麼多次
+    BAN_GAP = 10      # 隔這麼多秒才又看到屬性頁 = 離開過，重新算（電腦慢時一輪可能超過 2 秒，不能設太短）
+    TEAM_TAPS = 4     # 點選的隊伍這麼多次還沒選到就算不能用
     BACK_MISS = 4     # 要返回卻找不到返回鍵幾次（每次隔 ACT_GAP）就通知
 
     def __init__(self, cfg, nav=None):
@@ -311,7 +280,11 @@ class Controller:
         self.enter_t = 0.0
         self.no_btn_t = 0.0
         self.finished = None   # 結束的原因（主迴圈看到就停）
-        self.warned = set()
+        self.stopped = None    # 選的隊伍不能打：原因（主迴圈通知並停止）
+        self.ban_t = 0.0       # 從什麼時候開始看到選的隊伍有禁止符號（0 = 沒有）
+        self.ban_n = 0         # 連續看到幾次
+        self.team_taps = 0     # 連續點了選的隊伍幾次還沒選到
+        self.team_try = None   # 上面三個是算哪個 (屬性, 第幾組) 的：執行中換了就重算
         self.level = None      # 剛打的是第幾層（任務成功畫面讀的）
         self.sel_seen = None   # 屬性選擇頁上次看到的 (開放的屬性, 時間)
         self.btn_seen_t = 0.0  # 上次在屬性頁讀按鈕字的時間（隔太久 = 離開過，讀不到入場的計時重來）
@@ -422,30 +395,29 @@ class Controller:
                 self._back(dev, raw, s, f"{el}鏡")
             return None
         self.no_btn_t = 0.0
-        usable, chosen = teams(s)
-        ranked, unknown = rank_teams(self.cfg, el, usable)
-        unknown = [u for u in unknown if u in usable]
-        if unknown and el not in self.warned:
-            self.warned.add(el)
-            print(f"[鏡  ] {el}鏡可用、但「出戰組合」頁尚未標示角色技能的組：{unknown}（不會選；要使用請到「出戰組合」頁按「選技能」標示角色自帶技能）")
-        if not ranked:
-            import loadouts
-            # 只算開啟後會被選上的組（有這個遁的技能，或還沒標技能）
-            fits, unlabeled = rank_teams(dict(self.cfg or {}, loadout_auto=None), el, usable)
-            ok = loadouts.allowed(self.cfg)
-            off = [s for s, _ in fits if s not in ok] + [s for s in unlabeled if s not in ok]
-            why = []
-            if unknown:
-                why.append(f"第 {unknown} 組可用但「出戰組合」頁尚未標示角色技能")
-            if off:  # 有組只是被關掉「可換成這組」
-                why.append("請到「出戰組合」頁面開啟")
-            plan.finish(el, "沒有能用的隊伍" + (f"（{'；'.join(why)}）" if why else ""))
-            self._back(dev, raw, s, f"{el}鏡")
+        slot = team_of(self.cfg, el)
+        if slot is None:  # 開始時會擋，這裡是執行中才新加的屬性
+            self.stopped = f"{el}鏡：尚未選擇出戰組合"
             return None
-        slot, how = ranked[0]
+        if self.team_try != (el, slot):
+            self.team_try, self.ban_t, self.team_taps = (el, slot), 0.0, 0
+        usable, chosen = teams(s)
+        if slot not in usable:
+            if not self.ban_t or gap > self.BAN_GAP:
+                self.ban_t, self.ban_n = now, 0
+            self.ban_n += 1
+            if self.ban_n >= self.BAN_SEEN and now - self.ban_t >= self.BAN_WAIT:
+                self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"
+            return None
+        self.ban_t = 0.0
         if chosen != slot:
+            if self.team_taps >= self.TEAM_TAPS:
+                self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"
+                return None
+            self.team_taps += 1
             self._tap(dev, raw, team_point(slot))
-            return f"{el}鏡：選第 {slot} 組隊伍（{how}技能是{el}）"
+            return f"{el}鏡：選第 {slot} 組隊伍"
+        self.team_taps = 0
         if rs is not None:  # 這場的關卡資訊：選卡打分看角色、紀錄標成陰陽之鏡
             try:
                 import loadouts
@@ -499,17 +471,9 @@ class Controller:
 
 
 def _selftest():
-    cfg = {"loadout_own": {"4": ["冰雪監獄", "閃電網"], "2": ["冰矛", "龍捲風"]},
-           "loadout_sub": {"4": ["閃電網"], "2": ["冰矛"]}, "loadout_order": [4]}
-    assert rank_teams(cfg, "水遁")[0] == [(4, "主"), (2, "副")], rank_teams(cfg, "水遁")
-    assert rank_teams(cfg, "雷遁")[0] == [(4, "副")]
-    assert rank_teams(cfg, "風遁")[0] == [(2, "主")]
-    assert rank_teams(cfg, "水遁", usable={2, 7})[0] == [(2, "副")]
-    assert rank_teams(cfg, "火遁") == ([], [1, 3, 5, 6, 7, 8, 9, 10])
-    off4 = dict(cfg, loadout_auto=[1, 2, 3, 5])  # 第 4 組關掉「可換成這組」
-    assert rank_teams(off4, "水遁")[0] == [(2, "副")]
-    assert rank_teams(off4, "雷遁")[0] == []
-    assert rank_teams(off4, "火遁") == ([], [1, 3, 5])
+    cfg = {"mirror_elements": ["水遁", "火遁", "雷遁"], "mirror_teams": {"水遁": 4, "火遁": "10", "雷遁": 11}}
+    assert [team_of(cfg, e) for e in ("水遁", "火遁", "雷遁", "土遁")] == [4, 10, None, None]
+    assert no_team(cfg) == ["雷遁"] and no_team({"mirror_elements": ["水遁"]}) == ["水遁"]
     p = Plan({"mirror_elements": ["火遁", "水遁", "雷遁"]})
     assert p.next({"水遁", "雷遁"}) == "水遁" and "火遁" in p.done
     assert not p.lost(3) and not p.lost(3) and p.lost(3)

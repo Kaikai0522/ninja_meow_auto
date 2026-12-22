@@ -1771,6 +1771,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
     if mode0 == "mirror" and not mirror.wanted(cfg):
         print("[warn] 陰陽之鏡尚未選擇屬性：在面板「設定 → 模式」按「選屬性」")
         return
+    if mode0 == "mirror" and mirror.no_team(cfg):
+        print(f"[warn] 陰陽之鏡尚未選擇出戰組合：{'、'.join(mirror.no_team(cfg))}。")
+        return
     mctl = mirror.Controller(cfg, nav) if mode0 == "mirror" else None  # 陰陽之鏡：戰鬥以外的頁面怎麼走
     mpick = MirrorPicker()  # 陰陽之鏡 4 選 2（不管打法：自己進鏡打也幫忙選卡）
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
@@ -1914,6 +1917,12 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 notify("忍者喵喵：陰陽之鏡卡住", mctl.alert)
                 print(f"[warn] 陰陽之鏡：{mctl.alert}")
                 mctl.alert = None
+            if mctl.stopped:  # 選的隊伍不能打：不換別組，停下來讓使用者改
+                if rs is not None:
+                    rs.finish()
+                notify("忍者喵喵：陰陽之鏡已停止", mctl.stopped + "，已停止")
+                print(f"[warn] {mctl.stopped}，已停止")
+                return
             if mctl.finished:
                 if rs is not None:
                     rs.finish()

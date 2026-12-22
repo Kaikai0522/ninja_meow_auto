@@ -57,6 +57,7 @@ MIRROR_ELEMENTS = ["秘遁", "火遁", "風遁", "雷遁", "水遁", "土遁"]  
 
 # 每一列：(種類, config 欄位, 顯示文字, 預設值, 其他參數, 說明)
 #   order：有順序的清單（opts 沒給 = 技能樹的技能；btn/empty/ask = 按鈕文字、沒選時、小視窗說明）
+#   teams：每個屬性一個下拉選單，選第幾組出戰組合（存成 {屬性: 第幾組}）
 #   check：開關；choice：單選（opts = [(值, 文字), ...]）；num：數字（lo, hi, step）
 SECTIONS = [
     ("自動操作", [
@@ -109,6 +110,8 @@ SECTIONS = [
         ("order", "mirror_elements", "要進入的屬性", [],
          {"opts": MIRROR_ELEMENTS, "btn": "選屬性", "empty": "（未選擇，無法開始）",
           "ask": "依序點選，從 1 開始。今日未開放的屬性會跳過。", "parent": "play_target", "when": "mirror"}, ""),
+        # 2026-12-22 協作者要求：每個屬性自己指定隊伍，不再自動挑主技能符合的
+        ("teams", "mirror_teams", "各屬性的出戰組合", {}, {"parent": "play_target", "when": "mirror"}, ""),
         ("num", "mirror_retry", "同一層連續失敗幾次後換下個屬性", 3,
          {"lo": 1, "hi": 99, "step": 1, "parent": "play_target", "when": "mirror"}, ""),
     ]),
@@ -195,6 +198,12 @@ def save_keys(values, drop=()):
     tmp = CONFIG.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, CONFIG)  # 一次換掉，執行中的程式不會讀到寫一半的檔案
+
+
+def mirror_team(cfg, element):
+    """陰陽之鏡這個屬性選的出戰組合（第幾組）；沒選回傳 None。跟 mirror.team_of 同一套規則（面板不載入 OpenCV）"""
+    v = str((cfg.get("mirror_teams") or {}).get(element, ""))
+    return int(v) if v.isdigit() and 1 <= int(v) <= SLOTS else None
 
 
 def python_exe():
@@ -551,7 +560,7 @@ class Panel(tk.Tk):
         self._refresh_checks()
 
         # 設定：兩欄
-        self.set_warn = tk.Label(self.page["設定"], text="陰陽之鏡尚未選擇屬性：在「模式」按「選屬性」。",
+        self.set_warn = tk.Label(self.page["設定"], text="",
                                  bg=C["bg"], fg=C["err"], font=F(10, "bold"))
         cols = tk.Frame(self.page["設定"], bg=C["bg"])
         cols.pack(fill="x")
@@ -615,6 +624,8 @@ class Panel(tk.Tk):
                 self._fill_levels()
         if name == "出戰組合" and hasattr(self, "slot_rows"):
             self._refresh_loadouts()
+        if name == "設定" and hasattr(self, "team_btns"):
+            self._paint_teams()
         if name == "Boss" and hasattr(self, "boss_list"):
             self._refresh_bosses()
         for n, p in self.page.items():
@@ -773,6 +784,8 @@ class Panel(tk.Tk):
                 r=CHIP_R).pack(side="right")
             shown.pack(fill="x", pady=(d(2), 0))
             show(value if isinstance(value, list) else default)
+        elif kind == "teams":
+            self._team_menus(row, key, label)
         else:  # num
             tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(side="left")
             self._stepper(row, key, value, extra)
@@ -784,6 +797,94 @@ class Panel(tk.Tk):
                            anchor="w")
             lab.pack(fill="x", pady=(d(2), 0))
             lab.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - d(4))))
+
+    def _team_menus(self, row, key, label):
+        """每個屬性一個下拉選單（兩欄三列）：選第幾組出戰組合"""
+        bg = row.cget("bg")
+        tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
+        grid = tk.Frame(row, bg=bg)
+        grid.pack(fill="x", pady=(d(2), 0))
+        self.team_btns = {}
+        for i, el in enumerate(MIRROR_ELEMENTS):
+            r, c = divmod(i, 2)
+            tk.Label(grid, text=el, bg=bg, fg=C["hint"], font=F(9)).grid(row=r, column=2 * c, sticky="w",
+                                                                         padx=(d(12) if c else 0, d(4)))
+            b = Btn(grid, "未選擇 ▾", "chip", lambda e=el: self._team_popup(key, e), font=F(9), padx=10, pady=3,
+                    r=CHIP_R, anchor="w")
+            b.grid(row=r, column=2 * c + 1, sticky="ew", pady=d(1))
+            self.team_btns[el] = b
+        for c in (1, 3):
+            grid.columnconfigure(c, weight=1, uniform="team")
+        self._paint_teams()
+
+    @staticmethod
+    def _team_text(slot, names, cut=None):
+        """「4　如月」；沒取名的（遊戲顯示編號）寫「第 5 組」。cut = 名稱最多幾個字"""
+        name = names[slot - 1]
+        if not name or name == str(slot):
+            return f"第 {slot} 組"
+        return f"{slot}　{name[:cut] + '…' if cut and len(name) > cut else name}"
+
+    def _paint_teams(self):
+        """下拉按鈕上的字：選的組＋名稱（名稱可能剛在「出戰組合」頁改過或重讀過）"""
+        try:
+            cfg = load_cfg()
+        except (OSError, ValueError):
+            return
+        names = self._loadout_names()
+        for el, b in self.team_btns.items():
+            slot = mirror_team(cfg, el)
+            b.set((self._team_text(slot, names, 5) if slot else "未選擇") + " ▾", "chip_on" if slot else "chip")
+
+    def _team_popup(self, key, el):
+        names, now = self._loadout_names(), mirror_team(load_cfg(), el)
+        m = tk.Menu(self, tearoff=0, bg=C["muted"], fg=C["text"], activebackground=C["go"],
+                    activeforeground=C["bg"], font=F(10), bd=0, relief="flat")
+
+        def pick(slot):
+            teams = dict(load_cfg().get(key) or {})
+            teams.pop(el, None)
+            if slot:
+                teams[el] = slot
+            self._save(key, teams)
+            self._paint_teams()
+            if self.set_warn.winfo_ismapped():  # 紅字還開著：補完就收掉，還有缺的更新成剩下的
+                self._show_mirror_warn(self._mirror_missing(load_cfg()))
+        for slot in range(1, SLOTS + 1):
+            m.add_command(label=("✓ " if slot == now else "　 ") + self._team_text(slot, names),
+                          command=lambda n=slot: pick(n))
+        m.add_command(label=("　 " if now else "✓ ") + "未選擇", command=lambda: pick(None))
+        b = self.team_btns[el]
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    @staticmethod
+    def _mirror_missing(cfg):
+        """陰陽之鏡還不能開始的原因（設定頁的紅字）；都選好了回傳空字串"""
+        want = cfg.get("mirror_elements") or []
+        if not want:
+            return "陰陽之鏡尚未選擇屬性：在「模式」按「選屬性」。"
+        miss = [e for e in want if not mirror_team(cfg, e)]
+        return f"陰陽之鏡尚未選擇出戰組合：{'、'.join(miss)}。" if miss else ""
+
+    def _show_mirror_warn(self, text):
+        self.set_warn.configure(text=text)
+        if text:
+            self.set_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.set_top)
+        else:
+            self.set_warn.pack_forget()
+
+    @staticmethod
+    def _loadout_names():
+        """第 1~10 組出戰組合的名稱：面板改過的優先，其他是從遊戲讀到的，都沒有是空字串"""
+        try:
+            lo = json.loads(LOADOUTS.read_text(encoding="utf-8")) if LOADOUTS.exists() else {}
+        except (OSError, ValueError):
+            lo = {}
+        read, edited = lo.get("names") or [], lo.get("edited") or {}
+        return [edited.get(str(i)) or (read[i - 1] if i <= len(read) else "") for i in range(1, SLOTS + 1)]
 
     @staticmethod
     def _sub_visible(value, when):
@@ -1144,12 +1245,7 @@ class Panel(tk.Tk):
             cfg = load_cfg()
         except (OSError, ValueError):
             cfg = {}
-        try:
-            lo = json.loads(LOADOUTS.read_text(encoding="utf-8")) if LOADOUTS.exists() else {}
-        except (OSError, ValueError):
-            lo = {}
-        read, edited = lo.get("names") or [], lo.get("edited") or {}
-        names = [edited.get(str(i)) or (read[i - 1] if i <= len(read) else "") for i in range(1, SLOTS + 1)]
+        names = self._loadout_names()
         manual = cfg.get("loadout_skills") or {}
         owns = cfg.get("loadout_own") or {}
         subs = cfg.get("loadout_sub") or {}
@@ -2191,10 +2287,12 @@ class Panel(tk.Tk):
             cfg = load_cfg()
         except (OSError, ValueError):
             cfg = {}
-        if not ads and cfg.get("play_target") == "mirror" and not cfg.get("mirror_elements"):  # 陰陽之鏡一定要選屬性
-            self.show_page("設定")
-            self.set_warn.pack(anchor="w", pady=(0, d(GAP)), before=self.set_top)
-            return
+        if not ads and cfg.get("play_target") == "mirror":  # 陰陽之鏡一定要選屬性和每個屬性的出戰組合
+            missing = self._mirror_missing(cfg)
+            if missing:
+                self.show_page("設定")
+                self._show_mirror_warn(missing)
+                return
         self.counts = dict.fromkeys(self.counts, 0)
         self._refresh_counts()
         self.stopping = False
