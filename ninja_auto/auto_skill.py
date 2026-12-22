@@ -47,6 +47,7 @@ ICON_OFFSETS = [(-441, -1012), (4, -1013), (446, -1012)]  # 技能圖示中心�
 ICON_R = 135  # 圖示裁切半徑
 NORM = 64     # 圖示比對尺寸
 FAST = 0.5    # 找按鈕時先把畫面縮成一半再比對，速度快約 4 倍
+CV_THREADS = 2  # OpenCV 的執行緒數：預設用全部核心，多半在空轉、跟遊戲搶 CPU（見 docs/dev/screens.md「畫面分類」）
 WHEEL_SKIP_TAP = (720, 2288)  # 轉盤畫面下方「確認/跳過」的位置
 WHEEL_HUB = (720, 1550)       # 轉盤中央金環的中心（templates/wheel_hub.png）
 ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭像）中心
@@ -3018,6 +3019,7 @@ def main():
                     help="這次用「一直進入最新一關」模式（面板「模式」也可以選）")
     ap.add_argument("--ads", action="store_true", help="看廣告領獎勵（面板「看廣告」頁勾選的地方），看完結束")
     a = ap.parse_args()
+    cv2.setNumThreads(CV_THREADS)
     cfg = load_config()
     if a.levels:
         read_skill_levels(cfg)

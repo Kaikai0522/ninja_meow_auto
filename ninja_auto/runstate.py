@@ -153,6 +153,7 @@ class RunState:
         self.next_stage = {}       # 大廳/「?」畫面讀到的關卡資訊，下一場開始時帶進去
         self.stage = None
         self.info_cache = {}       # 第幾關 → 「?」讀到的妖魔：重複進入同一關時不會再點「?」，靠這個補上這場的妖魔
+        self.live = {}             # begin 會重設；戰鬥畫面比 begin 早出現，UltTrigger 那時就會讀（2026-12-23 一進戰鬥就當掉）
 
     # ---------- 一場的開始 / 結束 ----------
     def begin(self):
