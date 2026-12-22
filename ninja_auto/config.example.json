@@ -24,6 +24,7 @@
   "result_check": 2,
   "auto_ult": true,
   "ult_skills": ["月光線"],
+  "ult_bosses": [],
   "ult_cd_th": 0.3,
   "ult_lit_min": 0.2,
   "ult_streak": 2,

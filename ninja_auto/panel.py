@@ -57,6 +57,7 @@ MIRROR_ELEMENTS = ["秘遁", "火遁", "風遁", "雷遁", "水遁", "土遁"]  
 
 # 每一列：(種類, config 欄位, 顯示文字, 預設值, 其他參數, 說明)
 #   order：有順序的清單（opts 沒給 = 技能樹的技能；btn/empty/ask = 按鈕文字、沒選時、小視窗說明）
+#   bosses：勾選 Boss（btn/empty/ask 同 order），存成 [妖魔編號]
 #   teams：每個屬性一個下拉選單，選第幾組出戰組合（存成 {屬性: 第幾組}）
 #   check：開關；choice：單選（opts = [(值, 文字), ...]）；num：數字（lo, hi, step）
 SECTIONS = [
@@ -64,7 +65,8 @@ SECTIONS = [
         ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
         ("check", "auto_ult", "自動施放角色大招", True, None, ""),
-        ("check", "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True, None, ""),
+        # 2026-12-23 擁有者要求：怪物資訊一定會讀，這個開關只管換不換出戰組合（欄位名沒改）
+        ("check", "read_stage_info", "自動換出戰組合", True, None, ""),
         # 2026-12-18 擁有者要求：飯糰冷卻 5 分鐘，「看廣告」不再乾等，改成打任務時回到「任務」頁面、冷卻好了就看一支
         # （預設關；擁有者要放在這裡）。只在自動進關時看，「不自動進關」、陰陽之鏡不看
         ("check", "ads_rice_in_task", "回到任務頁面時觀看飯糰廣告", False, None, ""),
@@ -82,6 +84,10 @@ SECTIONS = [
         ("num", "ult_streak", "變灰確認次數", 2, {"lo": 1, "hi": 5, "step": 1, "parent": "ult_timing", "when": "wait"}, ""),
         ("num", "ult_cooldown", "大招最短間隔（秒）", 5,
          {"lo": 1, "hi": 120, "step": 1, "parent": "ult_timing", "when": "wait"}, ""),
+        # 2026-12-23 擁有者要求：大招留給特定 Boss，兩種施放時機都適用；放在這裡，不放「Boss」頁（沒人知道要去那邊按）
+        ("bosses", "ult_bosses", "優先施放的 Boss", [],
+         {"btn": "選 Boss", "empty": "（未選擇，依施放時機施放）",
+          "ask": "勾選的 Boss 出現前不施放大招，防壁低於一半時除外。關卡沒有勾選的 Boss 時不受影響。"}, ""),
     ]),
     # 打法（2026-12-09 使用者要求：取代「3星自動進下一關」「沒3星但通關也繼續」兩個勾選）。
     # 子選項的 extra 寫 {"parent": 上層欄位, "when": 上層選到哪個值才顯示}；
@@ -752,7 +758,7 @@ class Panel(tk.Tk):
 
             def changed(on):
                 self._save(key, on)
-                for s in self.sw_sync.get(key, []):  # 別頁同一個欄位的開關（例：出戰組合頁的「進關前讀取怪物資訊並換出戰組合」）
+                for s in self.sw_sync.get(key, []):  # 別頁同一個欄位的開關（例：出戰組合頁的「自動換出戰組合」）
                     if s is not setter:
                         s(on)
                 self._show_subs(key, on)
@@ -784,6 +790,20 @@ class Panel(tk.Tk):
                 r=CHIP_R).pack(side="right")
             shown.pack(fill="x", pady=(d(2), 0))
             show(value if isinstance(value, list) else default)
+        elif kind == "bosses":  # 勾選 Boss：顯示勾了哪幾隻，按鈕開小視窗（頭像＋名稱）
+            line = tk.Frame(row, bg=bg)
+            line.pack(fill="x")
+            tk.Label(line, text=label, bg=bg, fg=C["text"]).pack(side="left")
+            shown = tk.Label(row, text="", bg=bg, fg=C["text"], font=F(10, "bold"), anchor="w",
+                             wraplength="3.2i", justify="left")
+
+            def show(v):
+                data = BOSS_STORE.load() if v else {}
+                shown.configure(text="、".join(self._boss_name(b, data.get(b)) for b in v) or extra["empty"])
+            Btn(line, extra["btn"], "chip", lambda: self._pick_bosses(key, label, show, extra), font=F(9),
+                padx=10, pady=3, r=CHIP_R).pack(side="right")
+            shown.pack(fill="x", pady=(d(2), 0))
+            show(value if isinstance(value, list) else [])
         elif kind == "teams":
             self._team_menus(row, key, label)
         else:  # num
@@ -1146,7 +1166,7 @@ class Panel(tk.Tk):
         self.lo_top = top
         line = tk.Frame(top.inner, bg=C["card"])
         line.pack(fill="x")
-        self._sync_switch(line, "read_stage_info", "進關前讀取怪物資訊並換出戰組合", True)
+        self._sync_switch(line, "read_stage_info", "自動換出戰組合", True)
         tk.Label(top.inner, text="這關Boss會吸收目前出戰組合的技能時，進關前換成另一組", bg=C["card"], fg=C["hint"],
                  font=F(9)).pack(anchor="w", pady=(d(2), 0))
         box = Box(p)
@@ -1454,6 +1474,89 @@ class Panel(tk.Tk):
         dark_titlebar(win)
         win.grab_set()
 
+    @staticmethod
+    def _known_bosses():
+        """讀過特性或出現過的 Boss：[(編號, 資料)]，最近出現的在前"""
+        bosses = [(k, e) for k, e in BOSS_STORE.load().items() if e.get("traits") is not None or e.get("boss_seen")]
+        return sorted(bosses, key=lambda kv: kv[1].get("last", ""), reverse=True)
+
+    @staticmethod
+    def _boss_name(key, e):
+        return (e or {}).get("name") or key
+
+    def _pick_bosses(self, key, title, shown, extra):
+        """小視窗：點頭像或名稱勾選 Boss，按儲存存成 config 的 key（[妖魔編號]）"""
+        v = load_cfg().get(key)
+        cur = list(v) if isinstance(v, list) else []
+        win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.title(title)
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text=title + "？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
+        tk.Label(win, text=extra["ask"], bg=C["bg"], fg=C["hint"], font=F(9), wraplength="5i",
+                 justify="left").pack(anchor="w", pady=(0, d(8)))
+        bosses = self._known_bosses()
+        if not bosses:
+            tk.Label(win, text="尚未讀取任何 Boss。按「開始」後，遊戲打開怪物資訊時自動讀取。",
+                     bg=C["bg"], fg=C["text"]).pack(anchor="w")
+        wrap = tk.Frame(win, bg=C["bg"])
+        wrap.pack(fill="both", expand=True)
+        cv = tk.Canvas(wrap, bg=C["bg"], highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(wrap, command=cv.yview, style="Log.Vertical.TScrollbar")
+        cv.configure(yscrollcommand=sb.set)
+        grid = tk.Frame(cv, bg=C["bg"])
+        cv.create_window(0, 0, window=grid, anchor="nw")
+        chips, cells, win.imgs = {}, {}, []  # 圖要有人留著參考，不然不顯示
+
+        def paint(k):
+            """勾選的：亮藍色外框＋亮藍色按鈕＋✓（只用 chip_on 的深藍底看不出來，擁有者 2026-12-23）"""
+            on, name = k in cur, names[k]
+            cells[k].configure(highlightbackground=C["go"] if on else C["bg"])
+            chips[k].set("✓ " + name if on else name, "go" if on else "chip")
+
+        def flip(k):
+            cur.remove(k) if k in cur else cur.append(k)
+            paint(k)
+        names = {k: self._boss_name(k, e) for k, e in bosses}
+        for i, (k, e) in enumerate(bosses):
+            cell = cells[k] = tk.Frame(grid, bg=C["bg"], highlightthickness=d(2), padx=d(4), pady=d(4))
+            cell.grid(row=i // 4, column=i % 4, padx=d(3), pady=d(3), sticky="nsew")
+            try:
+                img = tk.PhotoImage(file=str(BOSS_STORE.image(k))).subsample(2 if SCALE >= 1.5 else 3)
+                win.imgs.append(img)
+                pic = tk.Label(cell, image=img, bg=C["bg"], cursor="hand2")
+                pic.pack()
+                pic.bind("<Button-1>", lambda _e, k=k: flip(k))
+            except tk.TclError:
+                pass
+            b = chips[k] = Btn(cell, names[k], "chip", lambda k=k: flip(k), font=F(9), padx=10, pady=4, r=CHIP_R)
+            b.minw = b.font.measure("✓ " + names[k]) + 2 * b.padx  # 先留 ✓ 的寬度，勾選時版面不跳
+            b.pack(pady=(d(2), 0))
+            paint(k)
+        if bosses:
+            grid.update_idletasks()
+            w, h = grid.winfo_reqwidth(), grid.winfo_reqheight()
+            top = min(h, d(380), self.winfo_screenheight() // 2)  # 太多隻就捲動，視窗別超出螢幕
+            cv.configure(width=w, height=top, scrollregion=(0, 0, w, h))
+            cv.pack(side="left", fill="both", expand=True)
+            if h > top:
+                sb.pack(side="right", fill="y")
+                cv.bind("<Enter>", lambda e: cv.bind_all("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120), "units")))
+                cv.bind("<Leave>", lambda e: cv.unbind_all("<MouseWheel>"))
+                cv.bind("<Destroy>", lambda e: cv.unbind_all("<MouseWheel>"))
+
+        def done():
+            self._save(key, list(cur))
+            shown(cur)
+            win.destroy()
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(10), 0))
+        Btn(acts, "儲存", "go", done, padx=18, pady=6).pack(side="right")
+        Btn(acts, "取消", "ghost", win.destroy, padx=14, pady=6).pack(side="right", padx=(0, d(6)))
+        self._center(win)
+        dark_titlebar(win)
+        win.grab_set()
+
     def _pick_skills(self, slot):
         """小視窗：點技能切換選/不選（最多 5 個），按完成存到 config.json 的 loadout_skills"""
         cfg = load_cfg()
@@ -1595,9 +1698,7 @@ class Panel(tk.Tk):
         for w in self.boss_list.winfo_children():
             w.destroy()
         self.boss_imgs = []
-        data = BOSS_STORE.load()
-        bosses = [(k, e) for k, e in data.items() if e.get("traits") is not None or e.get("boss_seen")]
-        bosses.sort(key=lambda kv: kv[1].get("last", ""), reverse=True)
+        bosses = self._known_bosses()
         if not bosses:
             tk.Label(self.boss_list, text="尚未讀取任何 Boss。按「開始」後，遊戲打開怪物資訊時自動讀取。",
                      bg=C["bg"], fg=C["hint"]).pack(anchor="w")

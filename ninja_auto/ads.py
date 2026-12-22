@@ -105,6 +105,8 @@ LEARN_TOP = 600
 LEARN_AFTER = 1.5
 LEARN_DIFF = 15
 LEARN_MAX = 40                  # 最多留幾個（舊的刪掉）
+CLICK_DIR = ROOT / "logs" / "ad_clicks"   # 廣告中使用者按的那幾下：左 = 按下那一刻（紅圈 = 按的位置）、右 = 按之後，沒學到時查原因用
+CLICK_KEEP = 30
 # Unity 試玩廣告（2026-12-18 飯糰廣告 Hero Wars）：第 33 秒右上出現白色「▶▶|」略過鈕，不按要到第 156 秒才換成結尾圖和 ✕
 # （超過 AD_MAX 會先跳「請手動關」通知）。擁有者選「出現就按」，跟通用關閉鈕一樣要過 GENERIC_AFTER、沒在倒數。
 # 白色遮罩樣板 ad_skip.png：這支 1.0，其他 480 多張截圖（廣告錄影、遊戲畫面）≤ 0.53
@@ -675,13 +677,15 @@ class AdRunner:
         按的時候已經是獎勵視窗／原本的畫面（按的是「點擊螢幕繼續」）的不記"""
         if not clicks:
             return
-        last, now = clicks[-1][0], time.time()
+        last, now = clicks[-1][0], time.time()   # 先取時間再存圖：存圖要一點時間，會讓間隔超過 LEARN_END
+        self._save_clicks(clicks)
         after = [t for t in self.taps if t > last]   # 使用者最後一下之後此工具按的
-        if after:
-            if after[0] - last > LEARN_TOOL_GAP or now - after[-1] > LEARN_END:
-                return
-        elif now - last > LEARN_END:
-            return
+
+        def skip(x, y, why):   # 使用者按了卻沒學：寫出原因，不然看日誌查不出來（2026-12-23 擁有者回報）
+            self.log(f"[ad  ] 手動點擊（{x},{y}）沒有記住：{why}")
+        gap = after[0] - last if after else now - last
+        if gap > (LEARN_TOOL_GAP if after else LEARN_END) or (after and now - after[-1] > LEARN_END):
+            return skip(*clicks[-1][1:3], "按完隔太久廣告才結束")
         before = max([t for t in self.taps if t < last], default=0.0)   # 使用者這一串之前此工具最後一次按
         # 跟最後一下連續的那幾下（相鄰兩下間隔 ≤ LEARN_END）：廣告前段隨手點的（讓視窗到前景、喇叭、「立即下載」）不算，
         # 影片一直在動，那塊幾乎都會「有變」（2026-12-18 審查抓到）
@@ -692,17 +696,46 @@ class AdRunner:
             chain.insert(0, c)
         for i, (_, x, y, f, after_f, prev, after_t) in enumerate(chain):
             if f is None:
+                skip(x, y, "沒有按下那一刻的畫面")
                 continue
             if after or i < len(chain) - 1:
-                edge = y <= LEARN_TOP or x <= XS_EDGE or x >= BASE_W - XS_EDGE
-                if not (edge and self._changed(f, after_f, x, y)):
+                if not (y <= LEARN_TOP or x <= XS_EDGE or x >= BASE_W - XS_EDGE):
+                    skip(x, y, "不在上方或兩側")
                     continue
-                # 按後的畫面要在此工具按之前截的：工具按掉 ✕ 之後截到的是獎勵畫面，哪裡都「有變、不見」（2026-12-18 審查）
-                if after and (after_t is None or after_t >= after[0] or not self._pressed_gone(f, prev, after_f, x, y)):
+                if after:
+                    # 按後的畫面要在此工具按之前截的：工具按掉 ✕ 之後截到的是獎勵畫面，哪裡都「有變、不見」（2026-12-18 審查）
+                    if after_t is None or after_t >= after[0]:
+                        skip(x, y, "沒有截到按之後的畫面")
+                        continue
+                    # 不另外看 _changed：白底上細小的 ✕ 消失，80×80 平均只差不到 15；「不見了」的證據比較強
+                    if not self._pressed_gone(f, prev, after_f, x, y):
+                        skip(x, y, "按之前那塊一直在動，或按之後那塊還在")
+                        continue
+                elif not self._changed(f, after_f, x, y):
+                    skip(x, y, "按之後那塊沒有變")
                     continue
             if self.continue_btn(f) or self.home(f):
                 continue
-            self.learn(f, x, y, LEARN_STD if after else LEARN_FLAT)
+            if not self.learn(f, x, y, LEARN_STD if after else LEARN_FLAT):
+                skip(x, y, "已經記過，或那塊看不出按鈕")
+
+    @staticmethod
+    def _save_clicks(clicks):
+        try:
+            CLICK_DIR.mkdir(parents=True, exist_ok=True)
+            for n, (_, x, y, f, after_f, *_rest) in enumerate(clicks[-5:]):
+                if f is None:
+                    continue
+                a = f.copy()
+                cv2.circle(a, (x, y), 60, (0, 0, 255), 6)
+                pair = np.hstack([a, after_f if after_f is not None and after_f.shape == f.shape else np.zeros_like(f)])
+                small = cv2.resize(pair, None, fx=0.375, fy=0.375, interpolation=cv2.INTER_AREA)
+                p = CLICK_DIR / f"{time.strftime('%Y%m%d_%H%M%S')}_{n}_{x}_{y}.jpg"
+                cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tofile(str(p))
+            for p in sorted(CLICK_DIR.glob("*.jpg"))[:-CLICK_KEEP]:
+                p.unlink(missing_ok=True)
+        except Exception as e:   # 只是留證據，存不了不影響看廣告
+            print(f"[warn] 存廣告點擊畫面失敗：{e}")
 
     @staticmethod
     def _near(f, other, x, y):
@@ -748,9 +781,11 @@ class AdRunner:
         gone_n = 0              # 等使用者時，連續幾張沒看到獎勵關閉鈕
         s = None
         while True:
-            if help_t is not None and time.time() - help_t >= HELP_WAIT:
+            # 使用者剛按過、還沒看到按之後的畫面：可能就是這下關掉的，先別算卡住（會重開遊戲）
+            waiting = bool(watcher.events) or any(c[4] is None for c in clicks)
+            if help_t is not None and time.time() - help_t >= HELP_WAIT and not waiting:
                 return "stuck"
-            if time.time() - t0 >= AD_MAX + (HELP_WAIT if asked else 0):
+            if time.time() - t0 >= AD_MAX + (HELP_WAIT if asked else 0) and not (asked and waiting):
                 if asked:
                     return "stuck"
                 asked = True
@@ -795,6 +830,11 @@ class AdRunner:
                     else:
                         time.sleep(1)
                 return "popup"
+            # 使用者剛按過：先等到 LEARN_AFTER 秒後的畫面，此工具再按。下一顆 ✕ 常常馬上就出現，搶先按掉就不知道
+            # 使用者那下有沒有用，永遠學不到（2026-12-23 擁有者回報：第一顆自己按、第二顆此工具按，第一顆沒記住）
+            if any(c[4] is None for c in clicks):
+                time.sleep(0.3)
+                continue
             top = _boxes(s[:AD_TOP])
             p = self.granted(s, top)
             if p:

@@ -59,12 +59,14 @@ ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
 # 可以放 0.20~0.64、泡泡和其他畫面 ≤ 0.09）。不分顏色，新角色不用補樣本
 ULT_OUT, ULT_IN, ULT_CONTRAST = (140, 170), 95, 0.15
 ULT_MAX_TAPS = 3              # 按了光環還在（沒放出去）最多重按幾次
-ULT_RETAP = 8                 # 重按至少隔幾秒（大招動畫期間按鈕附近也會亮）
+ULT_RETAP = 5                 # 重按至少隔幾秒（大招動畫期間按鈕附近也會亮）
 ULT_WALL = 0.5                # 防壁掉到這次執行看過最滿的幾成以下，不等 Boss 馬上放
 # Boss 出現時畫面中間的 WARNING 字幕：上下兩條橫跨畫面的紅線，兩條都要有（2026-12-14 三張 WARNING 較弱那條 0.46~0.69，
 # 前後的戰鬥畫面 ≤ 0.12、其他畫面一條最高 0.23）。上下兩半的分界 WARN_MID
 WARN_BAND, WARN_MID, WARN_LINE = (1050, 1500), 1275, 0.35
 WARN_GAP = 8                  # WARNING 字幕會連續好幾張：上次看到隔這麼多秒以上才算新的一隻 Boss
+FINAL_WAIT = 25               # 5 的倍數關最後一波開打這麼多秒還沒看到 WARNING = 沒認到，大招不再留（實測 WARNING 在開打後 3~12 秒）
+BOSS_SHOT = 4                 # WARNING 幾秒後存 Boss 的證據截圖（字幕散了、Boss 走進畫面）
 WHEEL_GAP = 5                 # 轉盤前後的過場可能被判成戰鬥畫面：上次看到轉盤後這麼多秒內再出現的轉盤算同一個
 BOSS_MAX = {"task": 2, "mirror": 1}  # 場上最多幾隻 Boss（一般關一關 2 隻、陰陽之鏡每波 1 隻），WARNING 誤判不會一直往上加
 BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
@@ -1219,7 +1221,9 @@ class UltTrigger:
       （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
       整顆灰（正在發射）也算。
       面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，能放就按。
-    - 按了之後光環消失 = 放出去了，這場不再按；光環還在就隔 ult_cooldown 秒重按，最多 ULT_MAX_TAPS 次"""
+    - 面板「優先施放的 Boss」（ult_bosses）：這關有勾選的 Boss 時，等牠出現才放（hold），兩種施放時機都一樣；
+      防壁掉到一半以下照樣馬上放
+    - 按了之後光環消失 = 放出去了，這場不再按；光環還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次"""
 
     def __init__(self):
         self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次按的時間
@@ -1227,6 +1231,7 @@ class UltTrigger:
         self.wall_streak = 0             # 連續幾張防壁低於一半
         self.wall_full = 0.0             # 這次執行看過最滿的防壁血條比例（滿血時依解析度約 0.91 或 1.0）
         self.walls = deque(maxlen=3)     # 最近幾張的防壁讀值：取中位數更新 wall_full，一張特效讀高不算
+        self.name_of = lambda mid: mid   # 妖魔編號 → 名稱（日誌用，run() 換成查 Gallery 的）
         self._new_run()
 
     def _new_run(self):
@@ -1235,6 +1240,9 @@ class UltTrigger:
         # 場上幾隻 Boss：看到一次 WARNING +1、出現一次轉盤 −1（陰陽之鏡這波清光的 4 選 2 歸零）。
         # 上一隻還沒打死下一隻就會出現（使用者 2026-12-17），只記有沒有的話，第一個轉盤就把第二隻也當成打倒了
         self.bosses = 0
+        # 這場出現過幾隻、倒了幾隻 Boss：第 n 隻 = 「?」由左到右第 n 隻有 BOSS 標籤的（擁有者 2026-12-23）
+        self.came = self.down = 0
+        self.final_s, self.upd_t = 0.0, None  # 最後一波打了幾秒（選卡、暫停不算）、上次 update 的時間
         self.warn_t = float("-inf")  # 上次看到 WARNING 的時間
         self.wheel_t = float("-inf")  # 上次看到轉盤的時間：同一個轉盤會連續好幾張，只扣一次
         self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張光環不見、這場放完了
@@ -1249,7 +1257,11 @@ class UltTrigger:
             return
         if kind == "wheel":
             now = time.time() if now is None else now
-            if self.bosses and now - self.wheel_t > WHEEL_GAP:
+            fresh = now - self.wheel_t > WHEEL_GAP
+            if fresh:
+                self.down += 1
+                self.came = max(self.came, self.down)  # 漏看 WARNING 也知道這隻出現過，下一隻才不會數錯
+            if self.bosses and fresh:
                 self.bosses -= 1
                 print("[ult ] Boss 已被擊倒，" + (f"場上還有 {self.bosses} 隻 Boss" if self.bosses
                                                  else "角色大招留到下一隻 Boss"))
@@ -1288,19 +1300,42 @@ class UltTrigger:
         stage = rs.where.get("stage") or (rs.stage or {}).get("stage")
         return rs.mode() == "mirror" or (isinstance(stage, int) and stage > 0 and stage % 5 == 0)
 
+    def hold(self, rs, cfg):
+        """這關有勾選的 Boss（ult_bosses）而且還沒出現 → 回傳牠的編號（大招先留著）；不用留回傳 None。
+        不知道這關有哪些 Boss、勾選的已經在場、或勾選的都倒了（留著也沒用）都不留"""
+        keep = cfg.get("ult_bosses") or []
+        ids = rs.boss_ids() if keep and rs is not None else None
+        want = [i for i, b in enumerate(ids or []) if b in keep]
+        if not want or any(self.down <= i < self.came for i in want):
+            return None
+        wave = (rs.live or {}).get("wave")
+        if wave and wave[0] >= wave[1] and (not self.boss_last_wave(rs) or self.final_s >= FINAL_WAIT):
+            return None  # 勾選的早該出現了（最後一波只有一般妖魔，或開打很久了），是 WARNING 沒認到，別留到最後沒放
+        return next((ids[i] for i in want if i >= self.came), None)
+
     def update(self, res, cfg, rs=None, now=None):
         """一張一般戰鬥畫面（Detector.analyze 的結果）。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
         now = time.time() if now is None else now
         slots, lit = res["slots"], res.get("lit", 1.0)
         ring, contrast = res.get("ult") or (0.0, 0.0)
-        ready = ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
+        # 畫面變暗時（WARNING、選卡淡入淡出）不按、也不看光環還在不在：WARNING 那一刻按的遊戲沒反應，
+        # 選卡淡出的暗畫面光環讀成 0，被當成「按鈕不見 = 放出去了」，大招整場沒放（2026-12-23 第 362 關）
+        bright = lit >= cfg.get("ult_lit_min", 0.2)
+        ready = bright and ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
+        wave = (rs.live or {}).get("wave") if rs is not None else None
+        if wave and wave[0] >= wave[1] and self.upd_t is not None:
+            self.final_s += min(max(now - self.upd_t, 0.0), 1.0)
+        self.upd_t = now
         streak_n = cfg.get("ult_streak", 2)
         asap = cfg.get("ult_timing", "wait") == "now"  # 面板「施放時機」選立即施放：大招卡選到、按鈕亮了就按
         self.ready_streak = self.ready_streak + 1 if ready else 0
         if res.get("warning", 0.0) >= WARN_LINE:
             if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
                 self.bosses += 1
-                print("[ult ] Boss 出現（WARNING）" + (f"，場上 {self.bosses} 隻 Boss" if self.bosses > 1 else ""))
+                self.came += 1
+                ids = (rs.boss_ids() if rs is not None else None) or []
+                who = f"：第 {self.came} 隻 {self.name_of(ids[self.came - 1])}" if self.came <= len(ids) else ""
+                print(f"[ult ] Boss 出現（WARNING）{who}" + (f"，場上 {self.bosses} 隻 Boss" if self.bosses > 1 else ""))
             self.warn_t = now
         wall = res.get("wall")
         if wall is not None and lit >= cfg.get("ult_lit_min", 0.2):
@@ -1334,7 +1369,7 @@ class UltTrigger:
 
         if self.done:
             return None
-        if self.taps:  # 按過了：光環（比例，不看對比）連續 2 張不見 = 按鈕不見了 = 放出去了；泡泡蓋住時光環還在，不算
+        if self.taps and bright:  # 按過了：光環（比例，不看對比）連續 2 張不見 = 按鈕不見了 = 放出去了；泡泡蓋住時光環還在，不算
             self.off = self.off + 1 if ring < cfg.get("ult_ring", 0.25) else 0
             if self.off >= 2:
                 self.done = True
@@ -1352,13 +1387,16 @@ class UltTrigger:
         if not ready or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
             return None
         last_wave = self.boss_last_wave(rs)
-        if asap:
+        hold = self.hold(rs, cfg)
+        if hold:
+            self._say(f"hold_{hold}", f"角色大招留給 {self.name_of(hold)}，出現前只在防壁剩一半以下時施放")
+        if asap and not hold:
             if self.ready_streak < 2:  # 選卡畫面淡入前的過渡畫面可能剛好亮一張，連 2 張才按
                 return None
             why = "可施放時立即施放"
         elif self.wall_streak >= streak_n:
             why = f"防壁剩 {wall / self.wall_full:.0%}"
-        elif (self.boss or last_wave) and pick and self.streak >= streak_n:
+        elif not hold and (self.boss or last_wave) and pick and self.streak >= streak_n:
             why = (f"{'Boss 在場' if self.boss else '最後一波'}，{pick[0]}（技能欄第 {pick[1]} 格）"
                    f"變灰（{gray:.2f}）怪到近處了")
         else:
@@ -1734,6 +1772,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
     tap_key, tap_n, last_cards_t = None, 0, 0.0  # 同一組卡點了幾次（點擊沒作用時別一直點）
     tap_ids, tap_sig, retry_at = (), None, 0.0  # 上一下點的卡片 id、卡面、這組卡最早幾點可以再點
     ult = UltTrigger()  # 角色大招：選到大招卡、Boss 在場且怪到近處（或防壁剩一半以下）才放，一場一次
+    if det.stage is not None:
+        ult.name_of = lambda mid: (det.stage.monsters.data.get(mid) or {}).get("name") or mid
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
@@ -2154,6 +2194,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
         tapped = False
 
         # ---------- 依這關 Boss 的免疫換配裝：讀完「?」回到大廳、進關前，每關一次 ----------
+        # read_stage_info = 面板「自動換出戰組合」：2026-12-23 擁有者要求「?」一定會讀，這個開關只管換不換（欄位名沒改）
         st_now = lobby.get("stage")
         if kind == "lobby" and det.stage is not None and cfg.get("read_stage_info", True) and stable                 and st_now in stage_bosses and st_now not in loadout_done and lobby.get("loadout")                 and now - info_tap_t > 2:
             loadout_done.add(st_now)
@@ -2305,7 +2346,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             elif now - last_battle_t > timeout:
                 halt(f"超過 {timeout} 秒不在戰鬥畫面，也未出現結算畫面（可能失敗或卡住）")
         elif advance and phase in ("idle", "to_lobby", "entering"):
-            look = det.stage is not None and cfg.get("read_stage_info", True) and phase != "entering"
+            look = det.stage is not None and phase != "entering"
             want_info = (look and lobby.get("stage") is not None
                          and info_tries.get(lobby.get("stage"), 0) < 2 and now - info_tap_t > 5)
             # 還沒讀到這次大廳的關卡號碼：卡片在換關的動畫中，先別找「?」、別切關也別進關
@@ -2452,7 +2493,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
         # 讀完關掉回大廳，不按進入關門（使用者 2026-12-04：在大廳按開始、沒開自動通關，以前都不會讀 Boss）。
         # 每關最多試 2 次；要先讀到這次大廳的關卡號碼，且大廳停住約 1 秒（別跟使用者的操作搶）
         if not tapped and not advance and kind == "lobby" and det.stage is not None \
-                and cfg.get("read_stage_info", True) and seen >= max(3, cfg.get("stable_frames", 2)) \
+                and seen >= max(3, cfg.get("stable_frames", 2)) \
                 and lobby.get("stage") is not None and now - lobby_t < 12 \
                 and info_tries.get(lobby["stage"], 0) < 2 and now - info_tap_t > 8:
             info_tries[lobby["stage"]] = info_tries.get(lobby["stage"], 0) + 1
@@ -2484,7 +2525,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 and seen >= max(3, cfg.get("stable_frames", 2)) and now - info_tap_t > 2 and now - enter_t > 5:
             st = lobby.get("stage")
             tries = info_tries.get(st, 0)
-            info_done = (det.stage is None or not cfg.get("read_stage_info", True)
+            info_done = (det.stage is None
                          or (st is None and lobby_wait_t and now - lobby_wait_t >= LOBBY_SETTLE)  # 一直認不出關卡號碼：別一直等
                          or tries >= 99 or (tries >= 2 and now - info_tap_t > 8))
             if info_done and enter_tries >= 3:
@@ -2695,6 +2736,11 @@ def run(cfg, adv_flag=False, ads_flag=False):
             ult.pause()
         elif kind is None and res.get("slots") and cfg.get("auto_ult", True):
             fire = ult.update(res, cfg, rs)
+            # Boss 走進畫面了（WARNING 後幾秒）：每隻存一張 logs/runshots/，之後對「?」的排列是不是出場順序
+            # 畫面要亮著：第一張剛好是選卡淡出的暗畫面就看不清楚（2026-12-23 第 353 關）
+            if rs is not None and ult.boss and time.time() - ult.warn_t >= BOSS_SHOT and rs.boss_ids() \
+                    and res.get("lit", 0.0) >= cfg.get("ult_lit_min", 0.2):
+                rs.save_shot(f"boss{ult.came}", screen)
             if fire:
                 print(f"[ult ] {fire} → 放角色大招")
                 dev.tap(*res["ult_tap"])

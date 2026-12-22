@@ -185,6 +185,7 @@ class RunState:
         self.live = {}               # 最近一次戰鬥畫面讀到的 {t, wave, clock, wall}
         self.timeline = []           # 戰鬥進度的變化（波數變了、或隔 TIMELINE_GAP 秒記一筆）
         self.where = {}              # 戰鬥畫面右上讀到的 {stage: 第幾關} / {floor: 第幾層}
+        self.where_off = 0           # 右上的關卡號碼連續幾次跟大廳讀到的不一樣（boss_ids 用）
         self.end_info = None         # 結束畫面讀到的 {wave, damage}（多讀幾次留最完整的）
         self.end_sig = None          # 上一次讀到的傷害量（每列的 Lv、傷害）
         self.end_stable = False      # 連續兩次讀到一樣的傷害量（數字跳完了）
@@ -331,6 +332,13 @@ class RunState:
         """這場是 "task"（任務）還是 "mirror"（陰陽之鏡）：兩種的波數、選卡方式（3 選 1／4 選 2）不同，訓練時要分開"""
         return (self.stage or {}).get("mode") or "task"
 
+    def boss_ids(self):
+        """這場的 Boss 編號，照「?」由左到右 = 出場順序（擁有者 2026-12-23；第 302、353 關的第 2 隻用截圖對過）。
+        不知道 = None：陰陽之鏡、沒讀到「?」、戰鬥畫面的關卡號碼連 3 次跟大廳讀到的不一樣（讀完又自己換了關）"""
+        if not self.active or self.mode() == "mirror" or self.where_off >= 3:
+            return None
+        return [m["id"] for m in (self.stage or {}).get("monsters") or [] if m.get("boss") and m.get("id")] or None
+
     # ---------- 訓練資料：戰鬥進度、結束畫面、事件 ----------
     def on_live(self, info, wall=None):
         """戰鬥畫面讀到的進度：info = battleinfo.read_live 的結果，wall = 防壁血條比例（0~1）"""
@@ -341,6 +349,8 @@ class RunState:
         for k in ("stage", "floor"):
             if info.get(k) is not None:
                 self.where[k] = info[k]
+        if info.get("stage") is not None:
+            self.where_off = self.where_off + 1 if info["stage"] != (self.stage or {}).get("stage") else 0
         if cur["wave"] is None and cur["clock"] is None:
             return  # 被東西蓋住（WARNING、彈窗）：這張不算
         prev = self.timeline[-1] if self.timeline else None
