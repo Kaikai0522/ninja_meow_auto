@@ -36,7 +36,7 @@
 
 ## 技能樹規則（`tree.py`）
 
-- 資料從 catshino.org 的 JS 抓下來存 `data/skill_tree.json`（不進版本庫，沒有就自動下載；`--update` 重抓、`--selftest`）。衝突（封鎖）在 `Tree` 載入時補成雙向，網站常只寫在一邊。
+- 資料從 catshino.org 的 JS 抓下來存 `data/skill_tree.json`（進版本庫，沒有時按開始會自動下載；`--update` 重抓、`--selftest`）。衝突（封鎖）在 `Tree` 載入時補成雙向，網站常只寫在一邊。
 - **技能卡會重複出現**：網站的 `maxLevel` 不是上限（網站寫上限 1 的「閃電雲擴張」一場出好幾次），所以 `TreeState.can_take` 不看次數；前置只要點到過一次，後面的選項就會出現。再選一次點過的卡不會開通新路徑（`unlock` 為 0）、也不會多封鎖。
 - **技能等級解鎖**：**定案** 技能樹的「LVn解鎖」是**那個技能（系列）自己的等級**（貓莊園 → 忍術 頁面的 Lv），不是玩家等級。`config.json` 的 `skill_levels` = {網站系列名: 等級}，沒讀過的系列當全部解鎖。讀法見 [stage.md](stage.md#忍術等級skilllevelspy)。
 - `TreeState.to_json()` 要回傳複本：模擬選卡「上一題重選」的備份存的是它，回傳本體時備份會跟著被改（`logs/sim.jsonl` 有 20 題因此用重播修正過）。
