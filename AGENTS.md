@@ -31,7 +31,7 @@
 
 `start.bat` → `launch.py`（準備專案根目錄的 `.venv`）→ `panel.py`，面板在背景跑主迴圈和模擬選卡。
 
-指令都在 `ninja_auto/` 裡執行（模組直接 `import` 同資料夾的檔案），參數看 `--help`：
+指令都在 `ninja_auto/` 裡執行（模組直接 `import` 同資料夾的檔案）。`auto_skill.py`、`tree.py`、`update.py`、`release.py` 的參數看 `--help`；其他檔案不認得 `--help`，會照常執行（例如 `python ads.py --help` 會直接操作遊戲看廣告），參數看檔案開頭的說明：
 
 - `python auto_skill.py`：主迴圈。`--test 圖.png` 離線辨識，`--shot` 截圖到 `shots/`。
 - `python picker.py --no-browser --port 8766`：測試模擬選卡網頁（平常用 8765）。

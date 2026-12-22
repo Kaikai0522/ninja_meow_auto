@@ -26,7 +26,9 @@ docs/dev/update_redesign.md）。
   python update.py            更新（面板的「更新」按鈕在背景跑這個，跑完重開 start.bat）
   python update.py --resume   把上次沒做完的做完、遷移、套用作者的合併表（launch.py 每次開面板前跑）
   python update.py --skip     放棄上次沒做完的（備份留著）
+不認得的參數會直接停止，不會更新。
 """
+import argparse
 import io
 import json
 import os
@@ -658,14 +660,20 @@ def run():
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.path.insert(0, str(ROOT))
-    if "--check" in sys.argv:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
+    ap.add_argument("--check", action="store_true", help="印出有沒有新版（JSON）")
+    ap.add_argument("--resume", action="store_true", help="把上次沒做完的做完")
+    ap.add_argument("--skip", action="store_true", help="放棄上次沒做完的")
+    a = ap.parse_args()
+    if a.check:
         print(json.dumps(check(), ensure_ascii=False))
         return 0
     try:
-        if "--skip" in sys.argv:
+        if a.skip:
             skip()
             return 0
-        if "--resume" in sys.argv:
+        if a.resume:
             if resume():
                 _resume_new()
             return 0

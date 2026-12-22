@@ -10,7 +10,10 @@
   python release.py --dry-run          只印出會做什麼
   python release.py                    發佈
   python release.py 2026.12.10 --notes "修正……"
+不認得的參數、格式不對的版本號會直接停止，不會發佈。
 """
+import argparse
+import re
 import subprocess
 import sys
 import time
@@ -30,12 +33,15 @@ def sh(*args, check=True):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    argv = sys.argv[1:]
-    dry = "--dry-run" in argv
-    notes = None
-    if "--notes" in argv:
-        notes = argv[argv.index("--notes") + 1]
-    pos = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--notes")]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
+    ap.add_argument("version", nargs="?", help="版本號，例如 2026.12.10；沒給就用今天的日期")
+    ap.add_argument("--dry-run", action="store_true", help="只印出會做什麼")
+    ap.add_argument("--notes", help="更新說明；沒給就用上一版以來的 commit 標題")
+    a = ap.parse_args()
+    if a.version is not None and not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(\.\d+)?", a.version, re.ASCII):
+        ap.error(f"版本號格式不對：{a.version}（例如 2026.12.10 或 2026.12.10.2）")
+    notes = a.notes
 
     if sh("git", "rev-parse", "--abbrev-ref", "HEAD") != "main":
         raise SystemExit("要在 main 分支發佈")
@@ -45,8 +51,8 @@ def main():
     if sh("git", "rev-parse", "HEAD") != sh("git", "rev-parse", "origin/main"):
         raise SystemExit("本機的 main 跟 origin/main 不一樣，先 push／pull")
     tags = set(sh("git", "tag", "--list", "v*").split())
-    ver = pos[0] if pos else time.strftime("%Y.%m.%d")
-    if not pos:
+    ver = a.version or time.strftime("%Y.%m.%d")
+    if not a.version:
         base, k = ver, 2
         while f"v{ver}" in tags:
             ver, k = f"{base}.{k}", k + 1
@@ -58,7 +64,7 @@ def main():
         rng = f"{last}..HEAD" if last else "HEAD~20..HEAD"
         notes = "\n".join(f"- {s}" for s in sh("git", "log", "--format=%s", rng).splitlines() if s) or "- 更新"
     print(f"版本：{tag}\n說明：\n{notes}")
-    if dry:
+    if a.dry_run:
         print("（--dry-run，什麼都沒做）")
         return 0
     VERSION_FILE.write_text(ver + "\n", encoding="utf-8")
