@@ -314,7 +314,7 @@ class Session:
     def _boss_note(self, cat):
         """這個技能對這場的 Boss：吸收 / 打不到 / 免疫（給選配裝時看）"""
         st = self.stage_info()
-        worst = max((brainmod.boss_block(m["traits"], treemod.ELEMENT.get(cat), cat) for m in (st or {}).get("monsters", []) if m.get("traits") and m.get("boss") is not False),
+        worst = max((brainmod.boss_block(m["traits"], treemod.ELEMENT.get(cat), cat) for m in (st or {}).get("monsters") or [] if m.get("traits") and m.get("boss") is not False),
                     default=0)
         return "吸收" if worst >= brainmod.ABSORB else "打不到" if worst >= 1 else "免疫" if worst > 0 else ""
 
