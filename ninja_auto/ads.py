@@ -1025,16 +1025,21 @@ class AdRunner:
             self.log(f"[warn] 點了{where}的廣告按鈕但沒有開始播放（廣告可能還沒準備好），跳過")
             return False
         if r == "popup":
-            raise Stop(f"領完獎勵後沒有回到{where}，已停止。請到遊戲畫面確認")
+            raise Stop(f"領完獎勵後沒有回到{where}，已停止。請到遊戲畫面確認", f"領完獎勵後未回到{where}")
         # 卡住（沒有 ✕、沒有喇叭、使用者也沒關）：2026-12-18 使用者要求重開遊戲再接著看；
         # 重開 RESTART_MAX 次還卡住（或重開失敗）才照 2026-12-17 的做法停止並通知
         if self.restarts < RESTART_MAX:
             self.restarts += 1
             if self.restart_game():
                 return True
-        if self.notify:
-            self.notify("看廣告已停止", f"廣告超過 {AD_MAX} 秒未結束，請到遊戲中確認。")
+        self._notify_stop(f"廣告超過 {AD_MAX} 秒未結束")
         raise Stop(f"廣告超過 {AD_MAX} 秒沒有結束或關不掉，已停止。請到遊戲畫面確認")
+
+    def _notify_stop(self, why):
+        """中途停止的 Windows 通知（文字是 2026-12-22 擁有者選的：原因＋已觀看支數）"""
+        if self.notify:
+            seen = f"已觀看 {self.done} 支，" if self.done else ""
+            self.notify("看廣告已停止", f"{seen}{why}，請到遊戲中確認。")
 
     # ---------- 交易所 ----------
     def do_exchange(self):
@@ -1053,7 +1058,7 @@ class AdRunner:
             self.log(f"[ad  ] 「{tab}」")
             while self.done < MAX_ADS:
                 if not self.at_home():  # 找按鈕前確定在交易所：廣告中下半截停著舊的商店畫面，按鈕也比得到
-                    raise Stop("沒有回到交易所，已停止。請到遊戲畫面確認")
+                    raise Stop("沒有回到交易所，已停止。請到遊戲畫面確認", "未回到交易所")
                 s = self.cap()
                 btns = [b for b in self.ad_buttons(s) if (tab, b[0] // 60, b[1] // 60) not in failed]
                 if not btns:
@@ -1082,7 +1087,7 @@ class AdRunner:
                 elif not self._ad_failed(r, "交易所"):
                     failed.add((tab, x // 60, y // 60))
                 elif not (self.to_exchange() and self.open_tab(tab)):
-                    raise Stop("重新啟動遊戲後找不到交易所，已停止")
+                    raise Stop("重新啟動遊戲後找不到交易所，已停止", "重新啟動遊戲後找不到交易所")
             else:
                 unchecked = True   # 到了一次最多看幾支（MAX_ADS），後面還沒看
         # left = 點了沒播的（同一天之後可能看得到）；有分頁沒看完記 None（今天尚未確認），下次「開始看廣告」才會再來
@@ -1227,10 +1232,13 @@ class AdRunner:
 
     # ---------- 抽獎（每個卡池左下「1 次」有 AD 圖示的那顆，每天各 1 次） ----------
     def gacha_title(self, s):
-        """卡池標題（左上的大字），讀不到回 None"""
+        """卡池標題（左上的大字），讀不到回 None。標題左邊的粉紅直條偶爾讀成「|」，去掉：
+        2026-12-22 按廣告前讀成「|一般飾品手工藝」，看完回到同一個卡池卻比不到（字數不同），誤判沒回到抽獎頁而停止"""
         y0, y1, x0, x1 = GACHA_TITLE
         bs = _boxes(s[y0:y1, x0:x1])
-        return max(bs, key=lambda tb: tb[1][2] - tb[1][0])[0].replace(" ", "") if bs else None
+        if not bs:
+            return None
+        return max(bs, key=lambda tb: tb[1][2] - tb[1][0])[0].replace(" ", "").lstrip("|｜丨Il1!") or None
 
     def gacha_ad(self, s):
         """左下「1 次」按鈕上有 AD 圖示 → 按鈕中心。只看這一顆：沒有廣告時它是「1 次／紅貓石 70」，旁邊兩顆用抽獎券"""
@@ -1554,15 +1562,24 @@ class AdRunner:
                          + (f"（今天還剩 {left} 次）" if left else ""))
         except Stop as e:
             self.log(f"[warn] {e}")
+            if e.why:
+                self._notify_stop(e.why)
             return False
         if order:   # 全部略過時沒動過遊戲畫面，不用回主畫面
             self.to_main()
         self.log(f"[ad  ] 完成：看了 {self.done} 支廣告" if self.done else "[ad  ] 沒有可以看的廣告")
+        if self.notify:
+            self.notify("看廣告已完成", f"共觀看 {self.done} 支廣告" if self.done else "沒有可以看的廣告")
         return True
 
 
 class Stop(Exception):
-    """看廣告要整個停止（訊息會印成 [warn]）"""
+    """看廣告要整個停止（訊息會印成 [warn]）。why = 「開始看廣告」停止時 Windows 通知寫的原因；
+    None = 丟出來之前已經通知過（_ad_failed 廣告卡住，打任務時看廣告也要通知）"""
+
+    def __init__(self, msg, why=None):
+        super().__init__(msg)
+        self.why = why
 
 
 def run(dev, places=adstate.PLACES, log=print, notify=None):

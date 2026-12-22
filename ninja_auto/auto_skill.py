@@ -2996,6 +2996,9 @@ def main():
             run(cfg, a.advance, a.ads)
         except KeyboardInterrupt:
             print("\n已停止")
+        except Exception:  # 例：看廣告時遊戲視窗被關掉。面板會顯示「意外停止」，人不在電腦前看不到，也要通知
+            notify("忍者喵喵：意外停止", "請查看面板「狀態」頁的紀錄")
+            raise
 
 
 if __name__ == "__main__":
