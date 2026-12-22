@@ -6,7 +6,7 @@
 量自 Google Play 版實機（2026-12-17，751×1335 → 寬 1440），樣本流程：
   點紫色「▶AD 1/1」→ 廣告（AdMob）。WGC 和 PrintWindow 都截不到影片（上半黑、下半停在點之前的商店畫面，
   所以廣告中商店的 AD 按鈕還「看得到」，不能拿來判斷）。5 秒左右右上角出現圓形 ✕（提早關會沒有獎勵，不按），
-  看完（實測 55～67 秒）右上變成「Reward in 0 seconds」→「Reward granted ✕」膠囊，按膠囊右邊的 ✕
+  看完（實測 55～67 秒）右上變成「Reward in 0 seconds」→「Reward granted ✕」膠囊，按膠囊上的 ✕（在文字左邊或右邊）
   → 遊戲跳「今天的運勢」獎勵視窗，下面「點擊螢幕繼續」→ 點了回交易所，那格變灰色「領取完成」。
 安全規則（2026-12-17 使用者要求只看交易所的廣告；2026-12-18 擁有者加上飯糰、抽獎單抽、忍術研究）：
 - 廣告播放中只按控制鈕：「Reward granted」旁邊的 ✕、Meta 的「▶|」、多段廣告的喇叭、Unity 試玩廣告的「▶▶|」、角落的大 ✕、使用者按過的關閉鈕，其他地方都不點（點到廣告內容會開商店／瀏覽器）。
@@ -44,6 +44,10 @@ SKIP_ABOVE = 260
 AD_TOP = 300
 GRANTED = ("reward granted", "已獲得獎勵", "獎勵已發放", "已获得奖励")
 CLOSE_DX = 62
+# 膠囊在左上角的 ✕ 在文字左邊（2026-12-23 三國志・戰棋版「✕ Reward granted」：OCR 連 ✕ 一起讀成「X Reward granted」、✕ 在 87,85），按右邊會落空 3 次、誤跳
+# 「廣告無法自動關閉」通知。先找文字同一列、左右 GRANTED_NEAR 內的 ✕ 圖形，再照膠囊在哪一邊用 CLOSE_DX 算（圖形可能認錯，兩個都試）
+GRANTED_NEAR = 130
+GRANTED_XS_TH = 0.6             # 已經讀到「Reward granted」，旁邊的 ✕ 不用像通用關閉鈕（XS_TH）那麼嚴
 # Meta 的廣告（全畫面截得到，下方「Ad 1 of 2」、進度條）：每一支播完右上出現「▶|」、進度條滿，要按「▶|」才換下一支，
 # 最後一支按了就回遊戲跳獎勵視窗（不按會一直停著／影片一直重播，2026-12-17 實測卡了 3 分鐘）。
 # 灰階樣板只取圓圈內部（背後是影片）：有按鈕 0.98~1.0，其他 170 多張截圖 ≤ 0.8（獎勵視窗的亮點）
@@ -105,6 +109,12 @@ LEARN_TOP = 600
 LEARN_AFTER = 1.5
 LEARN_DIFF = 15
 LEARN_MAX = 40                  # 最多留幾個（舊的刪掉）
+# 記住的關閉鈕只在上方（y ≤ LEARN_TOP）或當初按的位置附近 LEARN_NEAR 內比：整張畫面比會按到廣告內容裡像的圖案
+# （2026-12-23 按過 225,1602 和 48,2469，都沒關掉）
+LEARN_NEAR = 120
+SAME_BTN = 40                   # 兩個關閉鈕候選離這麼近就當同一顆
+GRANTED_TRY = 3                 # 已播完：獎勵文字旁的 ✕ 最多按幾次、其他候選各 CLOSE_TRY 次，都試過還關不掉才通知使用者
+CLOSE_TRY = 2
 CLICK_DIR = ROOT / "logs" / "ad_clicks"   # 廣告中使用者按的那幾下：左 = 按下那一刻（紅圈 = 按的位置）、右 = 按之後，沒學到時查原因用
 CLICK_KEEP = 30
 # Unity 試玩廣告（2026-12-18 飯糰廣告 Hero Wars）：第 33 秒右上出現白色「▶▶|」略過鈕，不按要到第 156 秒才換成結尾圖和 ✕
@@ -148,6 +158,9 @@ WORKSHOP_TITLE = (100, 260, 450, 1000)   # 上方標題「作坊」（y≈180；
 WORKSHOP_AREA = (280, 2010)     # 找 AD 圖示的範圍（y）：再下面的按鈕被子分頁列蓋住一半，按了沒反應（實測），要先捲上來
 WORKSHOP_SCALES = (1.5, 1.55, 1.6)
 WORKSHOP_MAX = 6
+# 「領取」文字框的平均飽和度：亮的 107~127（白字黑邊會拉低，隨 OCR 框大小變）、灰的 0~1。原本用 120，剛好卡在中間，
+# 鑄幣廠看完廣告常常沒領（2026-12-23 擁有者回報）
+WORKSHOP_LIT = 60
 # 每日運勢（大廳右邊一排圖示裡的「每日運勢」，2026-12-19 量自 751×1335）：神社視窗，紫色「查看運勢」（AD 圖示約 155 像素，
 # 樣板 2.1 倍 0.95）→ 確認視窗 → 廣告 → 結果卡（例：願望運 小吉、致命率▲3%），下面「觀看廣告重抽」不按（2026-12-22 擁有者要求只抽一次）。
 # 今天看過了再開是只有結果卡、沒有按鈕
@@ -372,12 +385,32 @@ class AdRunner:
         return _center(h[1]) if h else None
 
     def granted(self, s, top=None):
-        """廣告看完的「Reward granted ✕」：回傳 ✕ 的位置，沒有回 None。top = 已經讀好的上方那段文字"""
+        """廣告看完的「Reward granted ✕」：回傳最可能的 ✕ 位置，沒有回 None"""
+        spots = self.granted_spots(s, top)
+        return spots[0] if spots else None
+
+    def granted_spots(self, s, top=None):
+        """「Reward granted ✕」的 ✕ 可能在哪 [(x, y)]，先試的在前：文字旁的 ✕ 圖形、照文字框算的位置
+        （圖形可能認錯，兩個都要試）。沒有這段文字回 []。top = 已經讀好的上方那段文字"""
         h = _find(_boxes(s[:AD_TOP]) if top is None else top, GRANTED)
         if not h:
-            return None
-        b = h[1]
-        return min(b[2] + CLOSE_DX, BASE_W - 20), (b[1] + b[3]) // 2
+            return []
+        text, b = h[0].strip().lower(), h[1]
+        cy, half = (b[1] + b[3]) // 2, (b[3] - b[1]) // 2
+        out = []
+        for v, x, y in x_marks(s):   # 分數高的在前
+            if v >= GRANTED_XS_TH and abs(y - cy) <= 40 and b[0] - GRANTED_NEAR <= x <= b[2] + GRANTED_NEAR:
+                out.append((x, y))
+                break
+        if text[0] in "x×✕":         # OCR 把 ✕ 讀進文字裡：在文字框的那一端裡面
+            out.append((b[0] + half, cy))
+        elif text[-1] in "x×✕":
+            out.append((b[2] - half, cy))
+        elif b[0] + b[2] < BASE_W:   # 膠囊在左半邊：✕ 在文字左邊
+            out.append((max(b[0] - CLOSE_DX, 20), cy))
+        else:
+            out.append((min(b[2] + CLOSE_DX, BASE_W - 20), cy))
+        return out
 
     @staticmethod
     def counting(top):
@@ -412,16 +445,62 @@ class AdRunner:
 
     def learned_btn(self, s):
         """記住的關閉鈕比得到的話回 (分數, x, y, 檔名)，分數最高的；沒有回 None"""
+        hits = self.learned_btns(s)
+        return hits[0] if hits else None
+
+    def learned_btns(self, s):
+        """畫面上比得到的所有記住的關閉鈕 [(分數, x, y, 檔名)]，分數高的在前"""
         if not self.learned:
-            return None
+            return []
         g = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
-        best = None
+        hits = []
         for name, t in self.learned:
-            r = np.nan_to_num(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED), nan=-1)
-            _, v, _, (x, y) = cv2.minMaxLoc(r)
-            if v >= LEARN_TH and (best is None or v > best[0]):
-                best = (float(v), x + t.shape[1] // 2, y + t.shape[0] // 2, name)
-        return best
+            th, tw = t.shape
+            areas = [(0, LEARN_TOP + th // 2, 0, g.shape[1])]
+            m = re.match(r"\d+_\d+_(\d+)_(\d+)", name)   # 檔名裡是當初按的位置
+            if m:
+                x, y = int(m[1]), int(m[2])
+                # 靠邊的按鈕樣板會往畫面內移，夾進畫面再取範圍
+                x, y = min(max(x, tw // 2), g.shape[1] - tw // 2), min(max(y, th // 2), g.shape[0] - th // 2)
+                areas.append((max(0, y - th // 2 - LEARN_NEAR), y + th // 2 + LEARN_NEAR,
+                              max(0, x - tw // 2 - LEARN_NEAR), x + tw // 2 + LEARN_NEAR))
+            for y0, y1, x0, x1 in areas:
+                a = g[y0:y1, x0:x1]
+                if a.shape[0] < th or a.shape[1] < tw:
+                    continue
+                r = np.nan_to_num(cv2.matchTemplate(a, t, cv2.TM_CCOEFF_NORMED), nan=-1)
+                _, v, _, (x, y) = cv2.minMaxLoc(r)
+                if v >= LEARN_TH:
+                    hits.append((float(v), x0 + x + tw // 2, y0 + y + th // 2, name))
+        return sorted(hits, reverse=True)
+
+    def close_cands(self, s, granted=()):
+        """畫面上所有像關閉鈕的 [(名稱, x, y, 分數)]，先試的在前：獎勵文字旁的 ✕（granted_spots）、記住的、Unity 的「▶▶|」、角落的大 ✕。
+        同一顆被不同方法找到只留前面那個"""
+        cand = [("獎勵旁的 ✕", x, y, 1.0) for x, y in granted]
+        cand += [("記住的關閉鈕", x, y, v) for v, x, y, _ in self.learned_btns(s)]
+        hit = self.skip_btn(s)
+        if hit:
+            cand.append(("略過鈕 ▶▶|", *hit))
+        cand += [("關閉鈕 ✕", x, y, v) for v, x, y in x_marks(s) if v >= XS_TH]
+        out = []
+        for c in cand:
+            if not any(self._same_btn(c[1:3], o[1:3]) for o in out):
+                out.append(c)
+        return out
+
+    @staticmethod
+    def _same_btn(a, b):
+        return abs(a[0] - b[0]) <= SAME_BTN and abs(a[1] - b[1]) <= SAME_BTN
+
+    @classmethod
+    def _slot(cls, tries, x, y):
+        """tries = [[x, y, 按了幾次], …]：這個位置那一筆，沒有就加一筆"""
+        for t in tries:
+            if cls._same_btn(t, (x, y)):
+                return t
+        tries.append([x, y, 0])
+        return tries[-1]
 
     def learn(self, frame, x, y, flat=LEARN_FLAT):
         """存使用者按的位置附近那塊（frame = 按之前的畫面）。太平（灰階標準差 < flat，看不出按鈕）或已經記過的不存"""
@@ -769,16 +848,17 @@ class AdRunner:
 
     def _watch_ad(self, t0, watcher, left=True):
         """left = 已經離開過 self.home 的畫面（只看到確認視窗時是 False）"""
-        close_n = confirm_n = 0
+        confirm_n = 0
+        done_tries = []         # 已播完（獎勵視窗出現）後每個關閉鈕候選按了幾次（同 tries）
         muted, seg_t = {}, {}   # 多段廣告：按過喇叭的段 → (上次按的時間, 按了幾次)、每段第一次看到的時間
         t_ad = time.time()      # 進廣告的時間：通用關閉鈕要過 GENERIC_AFTER 秒才按
         hold = pressed = 0.0    # hold 之前不按通用關閉鈕；pressed = 上次按通用關閉鈕的時間
-        tries = {}              # 通用關閉鈕：位置 → 按了幾次（同一個位置最多 2 次）
-        last_key = None         # 上次按的通用關閉鈕位置
+        tries = []              # 通用關閉鈕：[x, y, 按了幾次]，見 _slot（同一個位置最多 CLOSE_TRY 次）
+        last = None             # 上次按的通用關閉鈕在 tries 的那一筆
         clicks = []             # 使用者自己按的 [時間, x, y, 按下那一刻的畫面, LEARN_AFTER 秒後的畫面, 按之前的上一張截圖, 那張按後畫面的截圖時間]
         asked = False           # 超過 AD_MAX 已經通知使用者手動關
         help_t = None           # 獎勵關閉鈕按不掉、通知使用者手動關的時間
-        gone_n = 0              # 等使用者時，連續幾張沒看到獎勵關閉鈕
+        gone_n = 0              # 連續幾張沒看到獎勵關閉鈕
         s = None
         while True:
             # 使用者剛按過、還沒看到按之後的畫面：可能就是這下關掉的，先別算卡住（會重開遊戲）
@@ -812,8 +892,9 @@ class AdRunner:
             if c:
                 self.log(f"[ad  ] 廣告還沒播完，繼續觀看（{RESUME_DELAY} 秒內不再按關閉鈕）")
                 hold = time.time() + RESUME_DELAY
-                if last_key in tries:   # 跳出這個代表那顆 ✕ 有效，只是還沒播完：不算次數，之後還要再按
-                    tries[last_key] -= 1
+                if last:   # 跳出這個代表那顆 ✕ 有效，只是還沒播完：不算次數，之後還要再按
+                    last[2] -= 1
+                    last = None   # 這個視窗沒按掉、下一圈又看到時別重複扣
                 self.tap(*c, 2.0)
                 continue
             c = self.continue_btn(s)
@@ -836,27 +917,35 @@ class AdRunner:
                 time.sleep(0.3)
                 continue
             top = _boxes(s[:AD_TOP])
-            p = self.granted(s, top)
-            if p:
+            got = self.granted_spots(s, top)
+            if got:
                 gone_n = 0
-                if close_n < 3:
-                    self.log(f"[ad  ] 廣告播完（{time.time() - t0:.0f} 秒），關閉廣告")
-                    close_n += 1
-                    self.tap(*p, 2.5)
+                # 按了還在 = 那下沒用：換下一個候選，不要一直按同一點（2026-12-23 擁有者回報：✕ 在另一邊，同一點按空 3 次
+                # 就通知使用者，其實別的方法找得到）。按最少次的先按，全部試過還關不掉才通知
+                best = None
+                for n, (name, x, y, v) in enumerate(self.close_cands(s, got)):
+                    slot = self._slot(done_tries, x, y)
+                    if slot[2] < (GRANTED_TRY if n == 0 else CLOSE_TRY) and (best is None or slot[2] < best[0][2]):
+                        best = slot, name, x, y
+                if best:
+                    slot, name, x, y = best
+                    act = "還沒關掉，再按一次" if slot[2] else "還沒關掉，改按" if any(d[2] for d in done_tries) else "按下"
+                    self.log(f"[ad  ] 廣告播完（{time.time() - t0:.0f} 秒），{act}{name}（{x},{y}）")
+                    slot[2] += 1
+                    self.tap(x, y, 2.5)
                     continue
-                # 按 3 次關不掉：跟超過 AD_MAX 一樣先請使用者手動關（按了會學起來），HELP_WAIT 秒後才算卡住
-                # （2026-12-19 擁有者要求，之前直接重開遊戲）。不再按這顆，往下找其他關閉鈕（記住的優先，
-                # 上次使用者關掉的那顆這樣才按得到）
+                # 都關不掉：跟超過 AD_MAX 一樣先請使用者手動關（按了會學起來），HELP_WAIT 秒後才算卡住
+                # （2026-12-19 擁有者要求，之前直接重開遊戲）。等的時候出現新的候選，上面照常會按
                 if help_t is None:
                     help_t = time.time()
                     self.log(f"[warn] 廣告已播完但無法關閉，{HELP_WAIT} 秒內未手動關閉將重新啟動遊戲")
                     if self.notify and not asked:
                         self.notify("廣告無法自動關閉", f"請在 {HELP_WAIT} 秒內按下廣告的關閉鈕，下次將自動按同一個按鈕。")
                     asked = True
-            elif help_t is not None:
+            else:
                 gone_n += 1
-                if gone_n >= 3:   # 連續 3 張都沒有獎勵關閉鈕（換下一段、跳到別的畫面）：不再等使用者，重新來過
-                    help_t, close_n = None, 0
+                if gone_n >= 3:   # 連續 3 張都沒有獎勵關閉鈕（換下一段、跳到別的畫面）：不再等使用者，按過的次數重新算
+                    help_t, done_tries = None, []
             p = self.next_btn(s)
             if p:
                 # 只在進度條滿了才按：影片播到一半「▶|」就會出現（實測約 28 秒，進度條還沒滿），太早按可能拿不到獎勵
@@ -864,7 +953,7 @@ class AdRunner:
                     self.log("[ad  ] 這段廣告播完，按「▶|」")
                     self.tap(*p, 2.5)
                     t0 = time.time()   # 可能還有下一支（Ad 2 of 2），重新計時
-                    help_t, close_n = None, 0
+                    help_t, done_tries = None, []
                     continue
             seg = self.segment(s)
             if seg:
@@ -889,20 +978,13 @@ class AdRunner:
                 self._user_closed(clicks)
                 return "ok"
             # 認得的種類都沒有：找通用的關閉鈕（記住的優先，再來是 Unity 的「▶▶|」、角落的大 ✕）。還在倒數就不按
-            if now - t_ad >= GENERIC_AFTER and now >= hold and not self.counting(top):
-                cand = []
-                hit = self.learned_btn(s)
-                if hit:
-                    cand.append(("記住的關閉鈕", hit[1], hit[2], hit[0]))
-                hit = self.skip_btn(s)
-                if hit:
-                    cand.append(("略過鈕 ▶▶|", *hit))
-                cand += [("關閉鈕 ✕", x, y, v) for v, x, y in x_marks(s) if v >= XS_TH]
-                cand = [c for c in cand if tries.get((c[1] // 40, c[2] // 40), 0) < 2]
+            # 已播完（got）的上面全試過了
+            if not got and now - t_ad >= GENERIC_AFTER and now >= hold and not self.counting(top):
+                cand = [c for c in self.close_cands(s) if self._slot(tries, *c[1:3])[2] < CLOSE_TRY]
                 if cand:
                     name, x, y, v = cand[0]
-                    key = last_key = (x // 40, y // 40)
-                    tries[key] = tries.get(key, 0) + 1
+                    last = self._slot(tries, x, y)
+                    last[2] += 1
                     self.log(f"[ad  ] 按下廣告的{name}（{x},{y}，分數 {v:.2f}，進廣告 {now - t_ad:.0f} 秒）")
                     pressed = time.time()
                     self.tap(x, y, 2.5)
@@ -1356,18 +1438,23 @@ class AdRunner:
         return sorted(out, key=lambda p: p[1])
 
     def collect_workshop(self, y):
-        """看完廣告後按同一列亮起來的「領取」（2026-12-19 使用者選順便領取）。灰色的（還沒做好）不按"""
-        s = self.cap()
-        for t, b in _boxes(s[y - 100:y + 100, 700:1400], y - 100, 700):
-            if t.replace(" ", "") not in ("領取", "须取", "須取"):
-                continue
-            x0, y0, x1, y1 = b
-            hsv = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV).reshape(-1, 3).mean(0)
-            if hsv[1] >= 120:   # 亮的是橘色底；還沒做好是灰色（飽和度低）
-                self.log("[ad  ] 作坊：領取")
-                self.tap(*_center(b), 1.5)
-                self.wait_home(10)   # 有獎勵視窗就按「點擊螢幕繼續」
-            return
+        """看完廣告後按同一列亮起來的「領取」（2026-12-19 使用者選順便領取）。灰色的（還沒做好）不按；
+        讀不到或還沒亮就隔 1 秒再看，最多 3 次"""
+        for i in range(3):
+            if i:
+                time.sleep(1)
+            s = self.cap()
+            for t, b in _boxes(s[y - 100:y + 100, 700:1400], y - 100, 700):
+                if t.replace(" ", "") not in ("領取", "须取", "須取"):
+                    continue
+                x0, y0, x1, y1 = b
+                sat = cv2.cvtColor(s[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)[..., 1].mean()
+                if sat >= WORKSHOP_LIT:   # 亮的是橘色底；還沒做好是灰色（飽和度低）
+                    self.log("[ad  ] 作坊：領取")
+                    self.tap(*_center(b), 1.5)
+                    self.wait_home(10)   # 有獎勵視窗就按「點擊螢幕繼續」
+                    return
+        self.log("[warn] 作坊：看完廣告但沒有找到亮著的「領取」，沒有領取")
 
     def open_workshop(self):
         if not self.to_main():
