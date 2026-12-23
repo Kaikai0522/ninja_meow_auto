@@ -919,15 +919,21 @@ def log_mirror_pick(run_id, element, cards, chosen, scores=None):
 
 class MirrorPicker:
     """陰陽之鏡 4 選 2：卡片停住 → 認卡（跟任務同一個卡片資料庫）→ 打分挑兩張 → 一次點一張（點了有綠框）→ 兩張都選好按確認。
-    一組卡只決定一次；點擊沒作用（綠框一直不對）點太多次就停手通知"""
+    一組卡只決定一次；點擊沒作用（綠框一直不對）點太多次就停手通知。
+    再點一下是取消，所以點完要等那張的綠框變了才做下一步，等太久沒變才補點：2026-12-23 有一次綠框太晚出現
+    （推測，見 screens.md），以前固定隔 0.5 秒就補點，把剛選好的卡又取消，來回點滿 12 下"""
     SETTLE = 0.25   # 比較至少隔這麼久的兩張截圖，卡片幾乎一樣才算停住
     TAP_GAP = 0.5   # 兩次點擊至少隔這麼久（Google Play 版 0.15 秒內連點兩下會吃不到）
     MAX_TAPS = 12
+    # 點了沒反應時，第 1、2、3… 次各等幾秒才補點：越等越久，遊戲慢到幾秒才反應也不會一直選了又取消
+    RETAP_WAITS = (2.0, 3.0, 5.0, 5.0)
+    MAX_MISS = 4    # 連續這麼多次等到逾時都沒反應（約 15 秒）就停手
+    SLOW_LOG = 1.0  # 點完超過這麼多秒才看到反應就寫日誌（實機平常不到 1 秒）
     PROGRESS_TH = 2.0  # 進度字「1/3」差這麼多就是換了一組卡（同一組 0、換一組 ≥ 4.3）
 
     def __init__(self):
         self.sig, self.sig_t = None, 0.0
-        self.offer = None      # 這組卡的 {sig, cards, want, taps}
+        self.offer = None      # 這組卡的 {sig, prog, cards, want, taps, aim, late, miss}
         self.tap_t = 0.0
         self.warned = False
 
@@ -963,7 +969,8 @@ class MirrorPicker:
             return
         cards = self._read(s, det, rs)
         want, msg, scores, per_pick = self._choose(cards, cfg, rs, br, brainmod)
-        self.offer = {"sig": sig, "prog": prog, "cards": cards, "want": want, "taps": 0}
+        self.offer = {"sig": sig, "prog": prog, "cards": cards, "want": want, "taps": 0,
+                      "aim": None, "late": 0, "miss": 0}  # aim = 上一下點的（第幾張, 點之前有沒有選中），late／miss = 總共／連續等到逾時幾次
         self.warned = False  # 新的一組卡：點不動的話要再通知
         print(f"[pick] 陰陽之鏡 {msg} → 選 {'、'.join(cards[i]['label'] for i in want)}")
         log_mirror_pick(run_id, element, cards, want, scores)
@@ -1048,23 +1055,39 @@ class MirrorPicker:
         return order[:n], "沒有技能樹資料，照優先順序：" + " / ".join(c["label"] for c in cards), [], []
 
     def _tap_next(self, dev, s, cfg):
-        """照綠框補點：該選沒選、不該選卻選了的點一下；都對了就按確認"""
+        """照綠框補點：該選沒選、不該選卻選了的點一下；都對了就按確認。上一下還沒看到反應就先等"""
         o = self.offer
-        if time.time() - self.tap_t < self.TAP_GAP:
-            return
-        if o["taps"] >= self.MAX_TAPS:
-            if not self.warned:
-                self.warned = True
-                print("[warn] 陰陽之鏡選卡點了好幾次都沒選好，先停手")
-                notify("忍者喵喵：點擊無效", "陰陽之鏡的技能卡點擊多次仍未選取，請手動選擇兩張並按確認，之後會自動繼續")
+        waited = time.time() - self.tap_t
+        if waited < self.TAP_GAP:
             return
         sel = mirror.picked(s)
         if len(sel) != len(o["cards"]):  # 畫面正在換（卡片數不同），等下一張
             return
         wrong = [i for i in range(len(sel)) if sel[i] != (i in o["want"])]
+        if o["aim"] is not None:
+            i, was = o["aim"]
+            what = "確認" if i is None else f"第 {i + 1} 張卡"
+            if (not wrong) if i is None else sel[i] == was:  # 還沒反應（按確認後同一組卡還在、綠框也都對）
+                if waited < self.RETAP_WAITS[min(o["late"], len(self.RETAP_WAITS) - 1)]:
+                    return
+                o["late"] += 1
+                o["miss"] += 1
+                print(f"[鏡  ] 點了{what}，{waited:.1f} 秒沒反應")
+            else:
+                o["miss"] = 0
+                if i is not None and waited >= self.SLOW_LOG:
+                    print(f"[鏡  ] 點了{what}，{waited:.1f} 秒後才有反應（遊戲反應較慢）")
+            o["aim"] = None
+        if o["miss"] >= self.MAX_MISS or o["taps"] >= self.MAX_TAPS:
+            if not self.warned:
+                self.warned = True
+                print("[warn] 陰陽之鏡選卡點了好幾次都沒選好，先停手")
+                notify("忍者喵喵：點擊無效", "陰陽之鏡的技能卡點擊多次仍未選取，請手動選擇兩張並按確認，之後會自動繼續")
+            return
         x, y = o["cards"][wrong[0]]["center"] if wrong else mirror.CONFIRM
         dev.tap(x * self.k, y * self.k)  # 座標是寬 1440 的，換成原始截圖的
         o["taps"] += 1
+        o["aim"] = (wrong[0], sel[wrong[0]]) if wrong else (None, None)
         self.tap_t = time.time()
 
 
