@@ -27,9 +27,11 @@ ROOT = Path(__file__).resolve().parent
 LOGS = ROOT / "logs"
 RUN_LOG = LOGS / "run.log"
 SHOTS = LOGS / "recent_shots"
+HELD = LOGS / "held_shots"      # 讀到購買／抽獎字樣、不敢按叉叉或空白處的畫面（navigate._held），原尺寸。
+                                # 可能是好幾天前的，不打包進問題回報（2026-12-24 使用者選的）
 REPORTS = LOGS / "reports"
 REPO = "Kaikai0522/ninja_meow_auto"
-KEEP_LINES, KEEP_SHOTS, KEEP_REPORTS = 3000, 180, 10
+KEEP_LINES, KEEP_SHOTS, KEEP_REPORTS, KEEP_HELD = 3000, 180, 10, 10
 SHOT_W, SHOT_GAP = 540, 1.0     # 截圖縮成寬 540；同一種畫面最多每秒 1 張
 MAX_URL = 7500                  # GitHub 網址太長會打不開（中文一個字編碼後 9 個字元）
 NO_WINDOW = 0x08000000

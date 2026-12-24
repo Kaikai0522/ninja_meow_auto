@@ -1828,6 +1828,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     min_t, min_warned = 0.0, False    # 遊戲視窗從什麼時候開始最小化、通知過了沒
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
+    battle_over = False  # 上次戰鬥之後看過結算／任務失敗／任務成功：真的打完了，不是戰鬥判定漏掉
     leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、同一個畫面連續按了幾次、其中點了幾次空白處
     leave_total, leave_shot = 0, None        # 這次迷路總共按了幾次、上次按的時候的畫面縮圖（看按完畫面換了沒）
     reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
@@ -1919,6 +1920,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
         kind = res["kind"]
         if kind is not None:  # 角色大招：換一場要重來、轉盤 = Boss 被打倒了（後面處理選卡、轉盤會 continue，先告訴它）
             ult.pause(kind)
+            if rs is not None:
+                rs.speed.pause()
         def mode_now():
             """循環時照現在在哪邊：任務的進關方式／mirror／wait（陰陽之鏡都結束了，等飯糰）"""
             if not cyc.on:
@@ -1951,7 +1954,12 @@ def run(cfg, adv_flag=False, ads_flag=False):
         # 主畫面剛出現先等 MAIN_SETTLE 秒：2026-12-09 打完回主畫面的第一張就點「任務」，結果開成通行證頁卡住
         main_t = (main_t or time.time()) if on_main else 0.0
         if battle:
-            battle_t = time.time()
+            battle_t, battle_over = time.time(), False
+        elif kind in ("result", "fail", "clear"):
+            # 模式不是陰陽之鏡、使用者自己進鏡打時不算：屬性頁只有陰陽之鏡模式才認得，頁面上又有返回鍵，
+            # 不等 LOST_RECENT 秒的話，還沒按入場就被按返回鍵離開
+            battle_over = mode == "mirror" or kind == "result" or \
+                (kind == "fail" and rs is not None and rs.mode() != "mirror")
         main_go = on_main and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5
         # 循環：每次經過主畫面都讀飯糰、決定去哪邊（數字只在「大廳」分頁上方；在別的分頁就先讓下面點「大廳」）
         if on_main and cyc.on:
@@ -2095,18 +2103,21 @@ def run(cfg, adv_flag=False, ads_flag=False):
             notify("忍者喵喵：找不到關卡", "請在遊戲裡打開要進入的關卡（「任務」頁面的關卡大門），之後會自動繼續")
         # 停在認不出來的畫面（通行證、禮包推銷、郵箱、換日後的簽到頁…）：有叉叉按叉叉、有返回鍵按返回鍵、有家🏠按家，回主畫面再走去大廳
         # 都沒有就點空白處（「刪除廣告禮包」推銷視窗只能這樣關，2026-12-12），一次迷路最多 BLANK_MAX 次、程式點擊後 BLANK_AFTER_TAP 秒內不點
-        # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按；同一個畫面按了 LEAVE_MAX 次還出不去
+        # （2026-12-09 使用者要求）。戰鬥判定可能漏好幾秒，剛打過仗就不按（看過結算／失敗／任務成功就不用等：
+        # 2026-12-24 每場打完都跳 Xmas Login 簽到頁，56 場各多等約 19 秒）；同一個畫面按了 LEAVE_MAX 次還出不去
         # （按完畫面換了就重新計次，總共最多 LEAVE_TOTAL 次）就交給上面的通知。
         # 跟通知分開判斷：畫面上沒有叉叉/返回鍵時通知照樣會發（按過的話 tapped_at 會讓通知晚 LOST_AFTER_TAP 秒）
         leave_ok = (lost_t and mode != "manual" and nav is not None and not loading and time.time() - lost_t >= LEAVE_AFTER
-                    and time.time() - battle_t > LOST_RECENT and time.time() - leave_t > LEAVE_GAP
+                    and (battle_over or time.time() - battle_t > LOST_RECENT) and time.time() - leave_t > LEAVE_GAP
                     and leave_total < LEAVE_TOTAL)
         if leave_ok and leave_shot is not None and leave_n and thumb_diff(thumb(screen), leave_shot) > LEAVE_CHANGED:
             leave_n = 0   # 上一下按完換了畫面（關掉一個又跳下一個）：這個畫面重新計次
         if leave_ok and leave_n < LEAVE_MAX:
             try:
                 tapped_at = dev.tapped_at
+                # 打完後的載入畫面也認不出來，空白處照舊等 LOST_RECENT 秒才點
                 act = nav.leave(dev, screen, blank=blank_n < BLANK_MAX and time.time() - tapped_at > BLANK_AFTER_TAP
+                                                             and time.time() - battle_t > LOST_RECENT
                                                              and res.get("pause", 0) < BLANK_PAUSE)
             except Exception as e:
                 act = None
@@ -2159,6 +2170,11 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     rs.event("wheel")
             except Exception as e:
                 print(f"[warn] 讀戰鬥紀錄失敗：{e}")
+            ev, rs.speed.event = rs.speed.event, None
+            if ev and ev[0] == "slow":
+                notify("忍者喵喵：遊戲卡頓", f"戰鬥速度只有平常的 {ev[1] / ev[2]:.0%}，點擊也可能沒有反應，請查看遊戲")
+            elif ev:
+                print(f"[stat] 戰鬥速度已恢復：{ev[1]:.1f} 倍")
         # ---------- 關卡資訊：大廳（關卡、屬性加成、主角）、「?」畫面（出現的妖魔）----------
         quick = (lobby_t and lobby.get("stage") is None and time.time() - lobby_t > LOBBY_RETRY
                  and time.time() - lobby_wait_t < LOBBY_SETTLE)  # 號碼還沒讀到：卡片可能還在動，很快再讀

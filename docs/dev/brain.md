@@ -25,7 +25,7 @@
   - `app` 版本、`secs` 這場幾秒、`char`（陰陽之鏡開場時不知道就結束時用 `slot` 再查一次）、`slot` 第幾組配裝、`own`/`sub` 角色自帶/副技能、`start_extra`、`unknown_pick`、`taken`（技能樹每個節點點了幾次）。
   - `skill_levels`：當時的忍術等級（貓莊園 → 忍術）。傷害跟著它走，不同時期的紀錄要靠它比。`brain_weights`：當時選卡打分用的權重（null = 預設）。
   - `end`：結束畫面讀的 `damage` = 「忍術傷害量」每一列 `{slot 技能欄第幾格, family 系列, lv 這場等級, dmg 總傷害}`（照畫面順序，`total` 加總；`v: 3` 起。`v: 2` 的紀錄是 `{icon 圖示認成的名稱, family, sim 相似度, lv, dmg}`，`family` 常認錯，見下面讀法），`wave` = 任務失敗畫面上方的「Wave 8/20」。飾品給的、沒升過的技能是 Lv.0。
-  - `timeline`：戰鬥中每 `LIVE_EVERY` 5 秒讀一次 `{t 開場後秒數, wave, clock 遊戲上的經過時間, wall 防壁血條比例}`，波數變了或隔 60 秒才記一筆；`last` = 最後一次讀到的。`where` = 戰鬥畫面右上的第幾關／第幾層。
+  - `timeline`：戰鬥中每 `LIVE_EVERY` 5 秒讀一次 `{t 開場後秒數, wave, clock 遊戲上的經過時間, wall 防壁血條比例}`，波數變了或隔 60 秒才記一筆；`last` = 最後一次讀到的。`speed` = 這場的戰鬥速度（遊戲時鐘走幾秒 ÷ 實際幾秒，2026-12-24 起，沒量到是 null；見 [screens.md](screens.md) 的「遊戲變慢就通知」）。`where` = 戰鬥畫面右上的第幾關／第幾層。
   - `events`：`[秒, "wheel"]` Boss 轉盤、`[秒, "ult"]` 按角色大招（轉盤給的升級不知道是哪些）。2026-12-14 以前的紀錄每場有好幾十筆 `ult`，大多是紫色泡泡害的誤按，看不出真正放的時間（見 [screens.md](screens.md#角色大招auto_ult預設開)）。
   - `shots`：證據截圖（`logs/runshots/`，寬 720 jpg，最多 4000 張）：`end` 結束畫面（傷害量讀得最完整的那張）、`mpick` 陰陽之鏡第一次選卡（上方「出現妖魔」是這場的妖魔，**鏡的妖魔還沒有讀法**，先存圖）。
 - `decisions.jsonl` 每次選卡多：`state.t`（開場後幾秒）、`state.live`（最近一次的波數/經過時間/防壁）、每個選項的 `score`（選卡打分的總分；陰陽之鏡第二張記第二輪的分數，第一張選走的那張沒有 `score`）。

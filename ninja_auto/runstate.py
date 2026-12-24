@@ -32,6 +32,7 @@ from collections import Counter, deque
 from pathlib import Path
 
 import localdata
+import speedwatch
 import tree as treemod
 
 ROOT = Path(__file__).resolve().parent
@@ -139,6 +140,23 @@ def _save_runshot(name, img):
     return p.relative_to(LOGS).as_posix()
 
 
+def _last_speeds(n):
+    """runs.jsonl 最近 n 場的戰鬥速度（舊到新），程式重開後接著比"""
+    try:
+        with open(RUNS, "rb") as f:
+            f.seek(max(0, RUNS.stat().st_size - 400_000))  # 一場約 4 KB，不用整個檔讀進來
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            out.append(json.loads(line).get("speed"))
+        except (ValueError, AttributeError):  # 第一行可能只有後半段
+            pass
+    return [v for v in out if v][-n:]
+
+
 class RunState:
     def __init__(self, tree, cfg, db=None):
         self.tree, self.cfg, self.db = tree, cfg, db
@@ -153,12 +171,14 @@ class RunState:
         self.next_stage = {}       # 大廳/「?」畫面讀到的關卡資訊，下一場開始時帶進去
         self.stage = None
         self.info_cache = {}       # 第幾關 → 「?」讀到的妖魔：重複進入同一關時不會再點「?」，靠這個補上這場的妖魔
+        self.speed = speedwatch.SpeedWatch(_last_speeds(speedwatch.RUNS))  # 戰鬥速度有沒有比平常慢很多
         self.live = {}             # begin 會重設；戰鬥畫面比 begin 早出現，UltTrigger 那時就會讀（2026-12-23 一進戰鬥就當掉）
 
     # ---------- 一場的開始 / 結束 ----------
     def begin(self):
         self.finish()
         self.active = True
+        self.speed.new_run()
         self.run_id = time.strftime("%m%d-%H%M%S")
         self.t0 = time.time()
         self.partial = not self.ever_ended
@@ -324,6 +344,7 @@ class RunState:
             "where": self.where or None,
             "end": end,
             "last": last or None,
+            "speed": self.speed.end_run(),
             "timeline": self.timeline,
             "events": self.events,
             "shots": self.shots or None,
@@ -350,6 +371,7 @@ class RunState:
         for k in ("stage", "floor"):
             if info.get(k) is not None:
                 self.where[k] = info[k]
+        self.speed.feed(info.get("clock"), time.time())
         if info.get("stage") is not None:
             self.where_off = self.where_off + 1 if info["stage"] != (self.stage or {}).get("stage") else 0
         if cur["wave"] is None and cur["clock"] is None:

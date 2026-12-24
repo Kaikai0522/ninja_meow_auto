@@ -54,6 +54,10 @@ XSHAPE_ZONE = (1100, 1100)    # 中心 x ≥ 這個、y ≤ 這個
 XSHAPE_GAP = 0.5
 XSHAPE_OCR_SKIP = 220
 SHOP_HOLD = 5                 # 讀到購買／抽獎字樣後幾秒內不重讀（照樣不按）
+# 被視窗蓋在後面、變暗的字不算：主畫面左邊的活動圖示「喵喵抽抽樂」會讓推銷視窗一直關不掉（2026-12-24 換日後卡住 5 分半）。
+# 看文字框最亮的地方（V 第 95 百分位）：視窗上的字 ≥ 218，蓋在後面的 ≤ 128（推銷視窗）、≤ 38（喵喵成長包）。
+# 畫面上沒有亮的字（淡入淡出）就分不出前後，每個字都算
+SHOP_FRONT = 170
 SHOP_WORDS = ("購買", "購入", "支付", "付款", "儲值", "課金", "抽", "召喚", "招募", "兌換", "取消", "$", "NT$", "¥", "￥")
 # 紅色返回鍵（換日後跳的「簽到退還禮包」頁）對灰色樣板只有 0.57，另存 back_btn2.png：該頁 1.00、沒有返回鍵的 132 張截圖 ≤ 0.72（被「獲得獎勵」蓋暗的返回鍵），灰色返回鍵 0.87（一樣是返回鍵）。
 # 都沒有再找左下角的「家」（🏠，回主畫面）：換日後遊戲自己開的活動簽到頁（Xmas Login）只有這顆（2026-12-11 使用者要求加進來，
@@ -135,8 +139,17 @@ def _shop_words(s):
         r = None
     if r is None:
         return "（OCR 無法使用）"
-    t = "".join(x for x, _ in r).replace(" ", "")
+    front = [x for x, b in r if _text_v(s, b) >= SHOP_FRONT] or [x for x, _ in r]
+    t = "".join(front).replace(" ", "")
     return next((w for w in SHOP_WORDS if w in t), None)
+
+
+def _text_v(s, box):
+    """文字框（四個角）裡最亮的地方有多亮（0~255）：字或底色有一個是亮的就算亮"""
+    b = np.asarray(box, float).reshape(-1, 2)
+    (x0, y0), (x1, y1) = np.maximum(b.min(0), 0).astype(int), np.ceil(b.max(0)).astype(int)
+    c = s[y0:y1, x0:x1]
+    return float(np.percentile(c.max(axis=2), 95)) if c.size else 255.0
 
 
 def _ocr_num(img):
@@ -311,6 +324,19 @@ class Navigator:
             self._shop_warned = None   # 離開購買頁了：下次再遇到同一個字也要印
         return w
 
+    def _held(self, s, w, msg):
+        """因為購買／抽獎字樣沒按：同一個字只印一次，並存一張原尺寸截圖（logs/held_shots/）。
+        recent_shots 幾分鐘就輪替掉、又縮得讀不到小字，2026-12-24 卡住時就查不出是哪個字"""
+        if w == self._shop_warned:
+            return
+        self._shop_warned = w
+        print(f"[nav ] {msg}")
+        try:
+            import bugreport
+            bugreport.ShotSaver(bugreport.HELD, bugreport.KEEP_HELD, BASE_W).save(s, w)
+        except Exception as e:
+            print(f"[warn] 存截圖失敗：{e}")
+
     def exit_button(self, s):
         """認不出來的畫面上離開用的按鈕：("叉叉" / "返回鍵" / "家", 中心 (x, y), 分數)，都沒有回 None。s = scaled 後的畫面。
         叉叉先比樣板，比不到再看形狀（x_shape），都在返回鍵之前：視窗疊在頁面上，後面的返回鍵按不到"""
@@ -323,9 +349,7 @@ class Navigator:
             w = self._shop(s)
             if w is None:
                 return "叉叉", xs[1], float(xs[0])
-            if w != self._shop_warned:
-                self._shop_warned = w
-                print(f"[nav ] 畫面上有「{w}」，可能是購買或抽獎頁面，不點擊叉叉")
+            self._held(s, w, f"畫面上有「{w}」，可能是購買或抽獎頁面，不點擊叉叉")
         return self._match(gray, (("返回鍵", self.back_tpl, BACK_AREA, BACK_TH),
                                   ("返回鍵", self.back2_tpl, BACK_AREA, BACK_TH),
                                   ("家", self.home_tpl, BACK_AREA, HOME_TH)))
@@ -356,9 +380,7 @@ class Navigator:
                 return None
             w = self._shop(s)   # 購買／抽獎畫面上空白處也不點（BLANK_TAP 可能剛好是按鈕）
             if w is not None:
-                if w != self._shop_warned:
-                    self._shop_warned = w
-                    print(f"[nav ] 為避免誤觸購買／抽獎（畫面上有「{w}」），不點擊空白處")
+                self._held(s, w, f"為避免誤觸購買／抽獎（畫面上有「{w}」），不點擊空白處")
                 return None
             dev.tap(BLANK_TAP[0] * k, BLANK_TAP[1] * k)
             return True, "點空白處關閉"
