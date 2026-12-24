@@ -138,7 +138,7 @@ BOSS_STORE = localdata.Store("monsters")   # Boss 特性（stageinfo.Gallery 寫
 LOADOUTS = ROOT / "logs" / "loadouts.json"     # 從遊戲配裝選單讀到的名稱（loadouts.save_names 寫的）
 RUNS = ROOT / "logs" / "runs.jsonl"
 SLOTS, MAX_SKILLS, MAX_OWN = 10, 5, 2  # 配裝 10 組、每組最多 5 個技能（角色自帶 1~2 個 + 飾品給的開場技能）
-MISS_RUNS = 3  # 同一組配裝最近幾場技能欄都認出同一個沒填的開場技能，「開始前檢查」才提醒補上
+MISS_RUNS = 3  # 同一組配裝最近幾場的開場技能都跟填的不一樣（多了或少了同一個），「開始前檢查」才提醒
 ADVANCED = [
     ("num", "ult_cd_th", "技能格變灰門檻", 0.3, {"lo": 0.05, "hi": 0.95, "step": 0.05}, "可使用時約 0.02"),
     ("num", "ult_ring", "頭像光環門檻", 0.25, {"lo": 0.05, "hi": 0.9, "step": 0.05}, "可施放大招時約 0.6～0.7"),
@@ -1646,6 +1646,9 @@ class Panel(tk.Tk):
                 ls = dict(c2.get("loadout_skills") or {})
                 lo = dict(c2.get("loadout_own") or {})
                 lsub = dict(c2.get("loadout_sub") or {})
+                lt = dict(c2.get("loadout_t") or {})
+                if set(cur) != set(ls.get(str(slot)) or []):  # 開始前檢查只拿這之後的場次來比（_loadout_diff）
+                    lt[str(slot)] = time.strftime("%Y-%m-%d %H:%M:%S")
                 if cur:
                     ls[str(slot)] = cur
                 else:
@@ -1660,7 +1663,7 @@ class Panel(tk.Tk):
                     lsub[str(slot)] = subs
                 else:
                     lsub.pop(str(slot), None)
-                save_keys({"loadout_skills": ls, "loadout_own": lo, "loadout_sub": lsub})
+                save_keys({"loadout_skills": ls, "loadout_own": lo, "loadout_sub": lsub, "loadout_t": lt})
             except Exception as e:
                 msg.configure(text=f"儲存失敗：{e}", fg=C["err"])
                 return
@@ -1931,9 +1934,15 @@ class Panel(tk.Tk):
             if miss:
                 out.append((f"第 {'、'.join(map(str, miss))} 組尚未標示角色自帶技能",
                             "標示角色", lambda: self.show_page("出戰組合")))
-            for slot, add in sorted(self._loadout_missing(manual, cats).items()):
-                out.append((f"第 {slot} 組出戰組合未填入{'、'.join(add)}，但近 {MISS_RUNS} 場技能欄皆有{'、'.join(add)}",
-                            "補上", lambda s=slot, a=add: self._add_loadout_skills(s, a)))
+            for slot, (add, gone) in sorted(self._loadout_diff(cfg, cats).items()):
+                a, g = "、".join(add), "、".join(gone)
+                if add and gone:
+                    text, btn = f"第 {slot} 組出戰組合填入的是{g}，但近 {MISS_RUNS} 場開場皆為{a}", "更換"
+                elif gone:
+                    text, btn = f"第 {slot} 組出戰組合的{g}已不在開場技能中（近 {MISS_RUNS} 場）", "移除"
+                else:
+                    text, btn = f"第 {slot} 組出戰組合未填入{a}，但近 {MISS_RUNS} 場技能欄皆有{a}", "補上"
+                out.append((text, btn, lambda s=slot, a=add, g=gone: self._fix_loadout_skills(s, a, g)))
         lv = cfg.get("skill_levels") or {}
         if not lv:
             out.append(("尚未讀取忍術等級（權重可能計入不會出現的合成卡）",
@@ -1965,7 +1974,7 @@ class Panel(tk.Tk):
         return sorted(out)
 
     def _run_starts(self):
-        """[(配裝名稱, 開場技能)]，照時間順序：runs.jsonl 裡開場技能是技能欄／出卡看到的場次
+        """[(配裝名稱, 開始時間, 開場技能, 戰鬥中選到的新技能)]，照時間順序：runs.jsonl 裡開場技能是技能欄／出卡看到的場次
         （history = 用角色以前的補，partial = 程式開始時已在戰鬥中，都不算）。檔案沒變就用上次讀的"""
         try:
             mt = RUNS.stat().st_mtime
@@ -1983,15 +1992,22 @@ class Panel(tk.Tk):
                 lo = (r.get("stage") or {}).get("loadout")
                 # 舊紀錄沒有 start_from（2026-12-11 以前）：當作技能欄看到的
                 if lo and r.get("start") and not r.get("partial") and r.get("start_from") != "history":
-                    out.append((lo, list(r["start"])))
+                    got = {p["node"].split(":")[0] for p in r.get("picks") or [] if p.get("root") and p.get("node")}
+                    out.append((lo, r.get("t0") or "", list(r["start"]), got))
         except OSError:
             return []
         self._runs_cache = (mt, out)
         return out
 
-    def _loadout_missing(self, manual, cats):
-        """{第幾組: [沒填的技能]}：這組配裝最近 MISS_RUNS 場技能欄都認出、面板「配裝」頁卻沒填的開場技能。
-        只看有填技能的組（沒填的另外提醒）；技能欄認出的比填的少不算（多半是沒認出來，不是漏填）"""
+    def _loadout_diff(self, cfg, cats):
+        """{第幾組: ([沒填的技能], [已經不在的技能])}：面板「配裝」頁填的跟最近幾場實際的開場技能不一樣的組。
+        只看有填技能的組（沒填的另外提醒），而且只看在「選技能」改過那組（loadout_t）之後才開始的場次：
+        換飾品先填好、還沒進關時，之前的場次都是舊飾品的。
+          沒填的：最近 MISS_RUNS 場技能欄都認出、卻沒填
+          不在的：最近 MISS_RUNS 場開場都沒有，而且其中有一場選到「獲得X」（已經有的技能不會再出這張）。
+                  光是沒看到不算，多半是技能欄沒認出來（2026-12-12 沙爆颶風的月光線一直都在，卻連續 4 場
+                  沒認出）。證據不能是更早的場次（可能後來又裝回去），也不能用「技能欄 5 格滿了、沒有 X」
+                  （X 的造型圖示被認成別的技能時一樣會滿）"""
         runs = self._run_starts()
         if not runs:
             return {}
@@ -1999,34 +2015,51 @@ class Panel(tk.Tk):
             lo = json.loads(LOADOUTS.read_text(encoding="utf-8")) if LOADOUTS.exists() else {}
         except (OSError, ValueError):
             lo = {}
+        manual, edited = cfg.get("loadout_skills") or {}, cfg.get("loadout_t") or {}
         by_slot, slot_of = {}, {}
-        for name, start in runs:
+        for name, t0, start, got in runs:
             if name not in slot_of:
                 s = self._slots_named(name, lo)
                 slot_of[name] = s[0] if len(s) == 1 else None  # 同名的不只一組：分不出是哪組
-            if slot_of[name]:
-                by_slot.setdefault(slot_of[name], []).append(start)
+            if slot_of[name] and t0 >= edited.get(str(slot_of[name]), ""):
+                by_slot.setdefault(slot_of[name], []).append((start, got))
         out = {}
-        for slot, starts in by_slot.items():
+        for slot, seen in by_slot.items():
             filled = manual.get(str(slot)) or []
-            if not filled or len(starts) < MISS_RUNS:
+            if not filled or len(seen) < MISS_RUNS:
                 continue
-            last = starts[-MISS_RUNS:]
-            add = [c for c in last[-1] if c in cats and c not in filled and all(c in s for s in last)]
-            if add and len(filled) + len(add) <= MAX_SKILLS:
-                out[slot] = add
+            last = seen[-MISS_RUNS:]
+            add = [c for c in last[-1][0] if c in cats and c not in filled and all(c in s for s, _ in last)]
+            gone = [c for c in filled if not any(c in s for s, _ in last) and any(c in got for _, got in last)]
+            if len(filled) - len(gone) + len(add) > MAX_SKILLS:
+                add = []
+            if add or gone:
+                out[slot] = (add, gone)
         return out
 
-    def _add_loadout_skills(self, slot, add):
-        """「補上」：把技能加進這組配裝（算飾品給的；角色自帶的到「配裝」頁點技能改）"""
+    def _fix_loadout_skills(self, slot, add, gone):
+        """「補上」「移除」「更換」：把 add 加進這組配裝（算飾品給的；角色自帶的到「配裝」頁點技能改）、gone 拿掉"""
+        key, a, g = str(slot), "、".join(add), "、".join(gone)
         try:
-            ls = dict(load_cfg().get("loadout_skills") or {})
-            cur = list(ls.get(str(slot)) or [])
-            ls[str(slot)] = cur + [c for c in add if c not in cur][:MAX_SKILLS - len(cur)]
-            save_keys({"loadout_skills": ls})
+            cfg = load_cfg()
+            new = {k: dict(cfg.get(k) or {}) for k in ("loadout_skills", "loadout_own", "loadout_sub")}
+            cur = [c for c in new["loadout_skills"].get(key) or [] if c not in gone]
+            new["loadout_skills"][key] = cur + [c for c in add if c not in cur][:MAX_SKILLS - len(cur)]
+            for k in ("loadout_own", "loadout_sub"):  # 拿掉的是角色自帶的：標記也拿掉；一個都不剩 = 還不知道，不留空的
+                if key in new[k]:
+                    new[k][key] = [c for c in new[k][key] if c not in gone]
+                    if not new[k][key]:
+                        del new[k][key]
+            save_keys(new)
         except Exception as e:
             return self._flash(f"儲存失敗：{e}", error=True)
-        self._flash(f"已在第 {slot} 組出戰組合補上{'、'.join(add)}（視為飾品技能；若是角色自帶技能，請到「出戰組合」頁修改）")
+        note = "（視為飾品技能；若是角色自帶技能，請到「出戰組合」頁修改）"
+        if add and gone:
+            self._flash(f"已將第 {slot} 組出戰組合的{g}更換為{a}{note}")
+        elif gone:
+            self._flash(f"已從第 {slot} 組出戰組合移除{g}")
+        else:
+            self._flash(f"已在第 {slot} 組出戰組合補上{a}{note}")
         self._refresh_checks()  # 「配裝」頁切過去時才重畫（show_page）
 
     def _game_settings_done(self):
