@@ -1,0 +1,162 @@
+"""廣告中使用者自己按的位置（ClickWatcher），和從那裡學到的關閉鈕（Learned）。
+
+關閉鈕大多是 ✕、▶|、▶▶|、»，adbtn.py 認形狀就按得到，不用學。這裡只補認不出形狀的（例：寫字的「跳過」）：
+使用者按了一次、紀錄檔證明那一下有用（adwatch.py 判斷），就存那塊 80×80 的灰階圖到 local/ad_close/，檔名裡有按的位置；
+之後同一個位置又出現像的圖案就照按。
+
+以前是拿原始灰階在畫面上方整片比（≥ 0.9）：有一張是很淡的 ✕、背景上下漸層，廣告影片裡到處都比得到，
+一支廣告亂按十幾下（2026-12-25 使用者回報）。現在：
+- 認得出形狀的不用樣板，由 adwatch.py 的規則決定按不按（例：Google 廣告角落的小 × 不能按，以前學過會照按）。
+- 只在原本的位置比（差 NEAR 像素以內）：控制鈕是 SDK 固定畫在那裡的。
+- 比之前先扣掉附近的平均亮度（同 adbtn.py），只有背景、沒有圖案的樣板永遠比不到。
+"""
+import re
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+import adbtn
+
+DIR = Path(__file__).resolve().parent / "local" / "ad_close"
+R = 40            # 樣板半邊長（80×80）
+NEAR = 12         # 只比原本位置上下左右這麼多像素
+HIGH = 24         # 扣平均亮度的範圍（adbtn._high 的圖形高）
+TH = 0.6          # 位置固定，分數不用太高：按鈕是半透明的，底下的影片會動
+MIN_STD = 6       # 扣掉平均亮度後標準差低於這個 = 沒有圖案，不存也不用
+KEEP = 40         # 最多留幾個（舊的刪掉）
+_known = {}       # 檔名 → 形狀認得出來（同一個檔只查一次）
+
+
+def _box(x, y, shape):
+    """按的位置那塊 80×80 的左上角（靠邊時往畫面裡移）"""
+    h, w = shape[:2]
+    return min(max(0, x - R), w - 2 * R), min(max(0, y - R), h - 2 * R)
+
+
+def _recognized(name, x, y, crop):
+    """這張樣板 adbtn 認得出形狀嗎（貼回當初的位置再認：太下面的 adbtn 不看，還是要靠樣板）"""
+    if name not in _known:
+        s = np.full((max(adbtn.TOP, y) + 2 * R, adbtn.BASE_W), int(np.median(crop)), np.uint8)
+        x0, y0 = _box(x, y, s.shape)
+        s[y0:y0 + 2 * R, x0:x0 + 2 * R] = crop
+        _known[name] = any(abs(m.x - x) <= R and abs(m.y - y) <= R for m in adbtn.find(cv2.cvtColor(s, cv2.COLOR_GRAY2BGR)))
+    return _known[name]
+
+
+def _gray(img):
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+
+class Learned:
+    def __init__(self, folder=DIR):
+        self.folder = Path(folder)
+        self.load()
+
+    def load(self):
+        """[(檔名, 按的 x, y, 樣板)]"""
+        self.items = []
+        for p in sorted(self.folder.glob("*.png"))[-KEEP:]:
+            m = re.match(r"\d+_\d+_(\d+)_(\d+)", p.name)
+            t = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
+            if m is None or t is None or t.shape != (2 * R, 2 * R):
+                continue
+            hi = adbtn._high(t.astype(np.float32), HIGH)
+            if float(hi.std()) >= MIN_STD and not _recognized(p.name, int(m[1]), int(m[2]), t):
+                self.items.append((p.name, int(m[1]), int(m[2]), hi))
+
+    def find(self, img):
+        """畫面上（寬 1440）比得到的 [(分數, x, y, 檔名)]，分數高的在前"""
+        out = []
+        for name, x, y, t in self.items:
+            x0, y0 = _box(x, y, img.shape)
+            ax, ay = max(0, x0 - NEAR), max(0, y0 - NEAR)
+            a = img[ay:y0 + 2 * R + NEAR, ax:x0 + 2 * R + NEAR]
+            if a.shape[0] < 2 * R or a.shape[1] < 2 * R:
+                continue
+            _, v, _, (dx, dy) = cv2.minMaxLoc(adbtn._ncc(adbtn._high(_gray(a), HIGH), t))
+            if v >= TH:
+                out.append((round(float(v), 2), x + ax + dx - x0, y + ay + dy - y0, name))
+        return sorted(out, reverse=True)
+
+    def add(self, frame, x, y):
+        """存使用者按的那塊（frame = 按下那一刻的畫面）。已經記過、那塊看不出按鈕（沒有圖案）的不存。回傳有沒有存"""
+        if any(abs(hx - x) <= R and abs(hy - y) <= R for _, hx, hy, _ in self.find(frame)):
+            return False
+        x0, y0 = _box(x, y, frame.shape)
+        crop = cv2.cvtColor(frame[y0:y0 + 2 * R, x0:x0 + 2 * R], cv2.COLOR_BGR2GRAY)
+        if float(adbtn._high(crop.astype(np.float32), HIGH).std()) < MIN_STD:
+            return False
+        self.folder.mkdir(parents=True, exist_ok=True)
+        stamp, n = time.strftime("%Y%m%d_%H%M%S"), 1
+        name = f"{stamp}_{x}_{y}.png"
+        while (self.folder / name).exists():   # 同一秒記了好幾下（要按兩下才關的廣告）
+            n += 1
+            name = f"{stamp}_{x}_{y}_{n}.png"
+        cv2.imencode(".png", crop)[1].tofile(str(self.folder / name))
+        for p in sorted(self.folder.glob("*.png"))[:-KEEP]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        self.load()
+        return True
+
+
+class ClickWatcher:
+    """廣告播放中記下使用者自己在遊戲視窗按的位置：events = [(時間, x, y, 按下那一刻的畫面)]，座標寬 1440。
+    此工具的點擊是 PostMessage，不會動到滑鼠鍵的狀態，所以這裡只會看到真人的點擊"""
+
+    def __init__(self, dev):
+        self.dev, self.events = dev, []
+        self.stopped = threading.Event()
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+
+    def _run(self):
+        import ctypes
+        from ctypes import wintypes as W
+        u = ctypes.windll.user32
+        u.WindowFromPoint.restype = W.HWND
+        u.WindowFromPoint.argtypes = [W.POINT]
+        u.GetAncestor.restype = W.HWND
+        was = False
+        while not self.stopped.wait(0.02):
+            down = bool(u.GetAsyncKeyState(0x01) & 0x8000)   # VK_LBUTTON
+            if down and not was:
+                try:
+                    p = W.POINT()
+                    u.GetCursorPos(ctypes.byref(p))
+                    top, game = self.dev.top, self.dev.game
+                    if game and u.GetAncestor(u.WindowFromPoint(p), 2) == top:   # GA_ROOT：點在遊戲視窗上
+                        u.ScreenToClient(game, ctypes.byref(p))
+                        r = W.RECT()
+                        u.GetClientRect(game, ctypes.byref(r))
+                        if 0 <= p.x < r.right and 0 <= p.y < r.bottom and r.right > 0:
+                            k = adbtn.BASE_W / r.right
+                            self.events.append((time.time(), int(p.x * k), int(p.y * k), self._frame()))
+                except Exception:
+                    pass
+            was = down
+
+    def _frame(self):
+        """按下那一刻的畫面（寬 1440），拿 WGC 最新送來的那張；沒用 WGC 回 None（不學）。
+        主迴圈的截圖一圈約 1 秒，拿上一張的話 ✕ 可能還沒出現，存到的只是廣告內容。
+        不能呼叫 _wgc_scale（只能主迴圈的執行緒用），所以這裡只讀、自己縮放"""
+        d = self.dev
+        if getattr(d, "wgc_failed", True) or getattr(d, "wgc", None) is None:
+            return None
+        with d.wgc_lock:
+            raw = d.wgc_raw
+        if raw is not None:
+            crop, m, size = raw
+            img = cv2.warpAffine(crop, m, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                 borderMode=cv2.BORDER_REPLICATE)
+        else:
+            img = d.wgc_frame
+        return None if img is None else adbtn.scaled(img)
+
+    def stop(self):
+        self.stopped.set()

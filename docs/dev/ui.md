@@ -58,7 +58,7 @@
 - **觸發**：導覽列下方「工具」的「回報問題」（每頁都看得到）；另外，程式出錯時會自動跳出同一個視窗，標題是「○○出錯了，要回報嗎？」。出錯指的是子程式輸出裡有 `Traceback`、主迴圈非正常結束（不是按停止），或面板自己出例外（`report_callback_exception`、`threading.excepthook`）。同一個來源只問一次，主迴圈每次按開始時重設。卡在同一個畫面很久不算出錯。
 - **視窗**：一個描述框（可以不寫）、公開提醒，以及「打包並開啟 GitHub」和「只打包」兩個按鈕。兩個按鈕都會在檔案總管裡選取打包好的 zip。前者還會開 GitHub 的新 issue 頁面，標題（描述第一行，沒寫就用「問題回報 日期」）、內文（描述、環境、拖 zip 的提示）和 `bug` 標籤都先填好。網址超過 7500 字就把描述截短。
 - **打包在背景執行緒**：環境資訊要跑 PowerShell 查顯示卡（約 3 秒、最多 20 秒），在 Tk 主執行緒做面板會卡住；打包中再按按鈕不會重複打包。
-- **zip**：`logs/reports/回報_時間.zip`，只留最近 10 個。內容有 `描述.txt`、`環境.txt`（版本：`VERSION` 的版本號，有 git 再加 commit 和日期，沒有就寫「下載版」；Windows、Python、遊戲在哪跑、截圖解析度、顯示卡和驅動版本、Google Play 遊戲用哪張卡、MPO 有沒有關，見 [device.md](device.md)）、`run.log`、`config.json`、`截圖/`、`local/`（本機記錄的卡片、Boss、頭像、技能圖示：使用者決定 2026-12-09 用問題回報收別人的新卡，作者用 `collect.py` 收進共用資料，見 [cards.md](cards.md#資料庫維護)）。
+- **zip**：`logs/reports/回報_時間.zip`，只留最近 10 個。內容有 `描述.txt`、`環境.txt`（版本：`VERSION` 的版本號，有 git 再加 commit 和日期，沒有就寫「下載版」；Windows、Python、遊戲在哪跑、截圖解析度、顯示卡和驅動版本、Google Play 遊戲用哪張卡、MPO 有沒有關，見 [device.md](device.md)）、`run.log`、`config.json`、`截圖/`、`ad_history.jsonl`（每支廣告的經過，見 [ads.md](ads.md#留下的紀錄)）、`local/`（本機記錄的卡片、Boss、頭像、技能圖示：使用者決定 2026-12-09 用問題回報收別人的新卡，作者用 `collect.py` 收進共用資料，見 [cards.md](cards.md#資料庫維護)）。
 - 不自動上傳：上傳要放金鑰，不適合公開 repo。
 
 ### 更新（`update.py`）

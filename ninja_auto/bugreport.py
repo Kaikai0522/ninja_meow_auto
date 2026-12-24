@@ -317,6 +317,10 @@ def make_report(desc=""):
                 z.write(p, f"截圖/{p.name}", compress_type=zipfile.ZIP_STORED)  # JPEG 壓不小了
             except OSError:
                 pass  # 剛好被輪替刪掉
+        # 每支廣告的經過（adwatch.py 的 Record）。logs/ad_history/ 的圖可能是好幾天前的，跟 HELD 一樣不打包
+        ads = LOGS / "ad_history.jsonl"
+        if ads.exists():
+            z.writestr("ad_history.jsonl", scrub(ads.read_text(encoding="utf-8", errors="replace")))
     for old in sorted(REPORTS.glob("回報_*.zip"))[:-KEEP_REPORTS]:
         try:
             old.unlink()

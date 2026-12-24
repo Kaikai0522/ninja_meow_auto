@@ -20,7 +20,7 @@
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點、本機／共用資料兩層 | `cards.py`、`localdata.py`、`collect.py`、`tree.py` 的 `match_card`、`skills/` | [cards.md](docs/dev/cards.md) |
 | 選卡打分、學習、這場狀態、每場紀錄（訓練資料）、技能樹規則、模擬出卡 | `brain.py`、`runstate.py`、`battleinfo.py`、`speedwatch.py`（遊戲變慢）、`tree.py`、`sim.py` | [brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | `stageinfo.py`、`loadouts.py`、`skilllevels.py` | [stage.md](docs/dev/stage.md) |
-| 看廣告領獎勵、攔截廣告網頁 | `ads.py`、`adstate.py`、`linkguard.py` | [ads.md](docs/dev/ads.md) |
+| 看廣告領獎勵、關掉廣告、攔截廣告網頁 | `ads.py`（走到哪裡看）、`adwatch.py`（看完一支）、`adbtn.py`、`adlog.py`、`adlearn.py`、`adstate.py`、`linkguard.py` | [ads.md](docs/dev/ads.md) |
 | Google Play 視窗的截圖和點擊 | `auto_skill.py` 的 `Window` | [device.md](docs/dev/device.md) |
 | OCR 引擎、讀字速度、字形修正 | `ocr.py` | [ocr.md](docs/dev/ocr.md) |
 | 使用者看得到的文字（面板、網頁、通知） | | [wording.md](docs/dev/wording.md) |
