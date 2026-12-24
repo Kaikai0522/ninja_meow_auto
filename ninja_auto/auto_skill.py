@@ -230,7 +230,7 @@ def result_double(dev):
 
 
 def latest_partial(cfg):
-    """一直打最新一關、沒 3 星但通關時：next 打下一關／retry 重打這關／stop 停下來"""
+    """一直打最新一關、沒 3 星但通關時：next 打下一關／retry 重打這關一次，還是沒 3 星就打下一關／stop 停下來"""
     v = cfg.get("latest_partial")
     return v if v in ("next", "retry", "stop") else ("next" if cfg.get("advance_any_clear") else "stop")
 
@@ -1777,7 +1777,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
         mode0 = play_mode(cfg)  # 任務那邊的進關方式；陰陽之鏡的設定下面另外檢查
     tab_names = {"lower": "下層", "upper": "上層", "extreme": "極意"}
     extra = {"latest": f"：{tab_names.get(cfg.get('latest_tab'), '下層')}" +
-                       {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星時重新進入至 3 星",
+                       {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星但通關時重試關卡一次",
                         "stop": "，未達 3 星時停止"}[latest_partial(cfg)],
              "repeat": f"：{tab_names.get(cfg.get('repeat_tab'), '下層')}"
                        f"第 {cfg.get('repeat_stage', 1)} 關 × {cfg.get('repeat_times', 10)} 次",
@@ -1832,7 +1832,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、同一個畫面連續按了幾次、其中點了幾次空白處
     leave_total, leave_shot = 0, None        # 這次迷路總共按了幾次、上次按的時候的畫面縮圖（看按完畫面換了沒）
     reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
-    # 打法：重打這關（一直打最新一關、沒 3 星選「重打這關」）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
+    # 打法：正在重打的關卡（一直打最新一關、沒 3 星選「重試關卡一次」；None = 沒有在重打）、重複打同一關打了幾場、切關失敗幾次、上次在主畫面點的時間、
     # 一直打最新一關已經按過 📍 的關卡（按了還在同一關就別再按）
     retry_stage, repeat_done, nav_fail, home_t, latest_at = None, 0, 0, 0.0, None
     play_tab = None  # 現在在打哪個分頁（下層／上層／極意；切過去或進關時記）：關卡號碼在三個分頁會重複
@@ -2386,6 +2386,11 @@ def run(cfg, adv_flag=False, ads_flag=False):
         partial = result_settled and stars < 3
         go_on = three_star or (mode == "repeat" and result_settled) or \
             (mode == "latest" and partial and stars >= 1 and latest_partial(cfg) in ("next", "retry"))
+        # 每關只重打一次（2026-12-25 擁有者要求，以前會一直重打到 3 星）：retry_stage 有值 = 這場就是重打的那場
+        # 換了進關方式或選項就不重打了，不然會被當成重打過（循環暫時換到陰陽之鏡時留著，回來再重打）
+        if mode in ("manual", "once", "repeat") or latest_partial(cfg) != "retry":
+            retry_stage = None
+        retry_now = mode == "latest" and partial and latest_partial(cfg) == "retry" and retry_stage is None
         repeat_n = max(1, int(cfg.get("repeat_times", 10) or 1))
 
         def stop_run(title, msg):
@@ -2442,13 +2447,12 @@ def run(cfg, adv_flag=False, ads_flag=False):
                         return
                 elif not go_on:
                     halt(f"本場僅 {stars} 星")
-                elif three_star:
+                elif not retry_now:
                     retry_stage = None
-                elif latest_partial(cfg) == "retry":
-                    if played_stage is None:
-                        halt(f"本場 {stars} 星，已選「重新進入這關」，但無法讀取剛進入的關卡號碼")
-                    else:
-                        retry_stage = played_stage
+                elif played_stage is None:
+                    halt(f"本場 {stars} 星，已選「重試關卡一次」，但無法讀取剛進入的關卡號碼")
+                else:
+                    retry_stage, latest_at = played_stage, None
                 if phase != "halted":
                     phase = "to_lobby"
             phase_t = last_tap_t = last_battle_t = time.time()   # 看廣告的 1～3 分鐘不算卡住
@@ -2482,23 +2486,26 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 elif three_star:
                     print(f"[auto] 3 星通關（{how}）→ 確認")
                     if retry_stage is not None:
-                        print(f"[auto] 第 {retry_stage} 關已重新進入至 3 星，接著進入最新一關")
+                        print(f"[auto] 第 {retry_stage} 關重試後達到 3 星，接著進入最新一關")
                         retry_stage = None
                     dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
-                elif go_on and latest_partial(cfg) == "retry":
+                elif go_on and retry_now:
                     if played_stage is None:  # 開始時已經在戰鬥中、沒經過大廳：從結算畫面讀這關是第幾關
                         import stageinfo
                         played_stage = stageinfo.result_stage(screen)
                     if played_stage is None:  # 不知道哪關就別按確認：按了會回到下一關，重打不到這關
-                        halt(f"本場 {stars} 星，已選「重新進入這關」，但無法讀取剛進入的關卡號碼（保留結算畫面，不按確認）")
+                        halt(f"本場 {stars} 星，已選「重試關卡一次」，但無法讀取剛進入的關卡號碼（保留結算畫面，不按確認）")
                     else:
-                        retry_stage = played_stage
-                        print(f"[auto] 通關 {stars} 星（{how}；已選「重新進入這關」）→ 確認、再次進入第 {played_stage} 關")
+                        # latest_at 要清掉：重打完大廳會停在這關，它剛好是按過 📍 的那關的話就不會再跳到最新一關，又打同一關
+                        retry_stage, latest_at = played_stage, None
+                        print(f"[auto] 通關 {stars} 星（{how}；已選「重試關卡一次」）→ 確認、重試第 {played_stage} 關")
                         dev.tap(*res["tap"]); tapped = True
                         phase, phase_t, last_tap_t = "to_lobby", now, now
                 elif go_on:
-                    print(f"[auto] 通關 {stars} 星（{how}；已選「進入下一關」）→ 確認、進入下一關")
+                    why = "已選「進入下一關」" if retry_stage is None else f"第 {retry_stage} 關已重試過"
+                    print(f"[auto] 通關 {stars} 星（{how}；{why}）→ 確認、進入下一關")
+                    retry_stage = None
                     dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
                 else:
@@ -2531,14 +2538,14 @@ def run(cfg, adv_flag=False, ads_flag=False):
             # 點了「?」還沒看到關卡資訊畫面（動畫中）：先別按進入關門
             info_wait = now - info_tap_t < 5 and info_tries.get(lobby.get("stage"), 0) < 99
             # 打法要的關卡：重複打同一關 = 指定的分頁和關卡；一直打最新一關 = 不在選的分頁（latest_tab）、
-            # 或有「>」（後面還有關）就切過去按 📍 跳到最新一關，選了「重打這關」就回到沒 3 星的那關（取代以前通關後按「>」換一關）
+            # 或有「>」（後面還有關）就切過去按 📍 跳到最新一關，選了「重試關卡一次」就先回到沒 3 星的那關（取代以前通關後按「>」換一關）
             goal = None
             if mode == "repeat":
                 goal = (cfg.get("repeat_tab") or "lower", max(1, int(cfg.get("repeat_stage", 1) or 1)))
             elif mode == "latest":
                 tab = cfg.get("latest_tab") or "lower"
                 if retry_stage is not None and play_tab not in (None, tab):
-                    print(f"[auto] 任務種類已變更，不再重新進入第 {retry_stage} 關")
+                    print(f"[auto] 任務種類已變更，不再重試第 {retry_stage} 關")
                     retry_stage = None
                 if retry_stage is not None:
                     goal = (play_tab, retry_stage)  # 開始時已經在戰鬥中不知道是哪個分頁（None）：不切分頁

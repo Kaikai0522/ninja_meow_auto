@@ -97,7 +97,7 @@ RESULT_TITLE = (300, 420, 420, 1020)  # 結算／任務失敗畫面「任務成�
 
 def result_stage(screen):
     """結算／任務失敗畫面上寫的是第幾關，讀不到回 None。
-    程式開始時已經在戰鬥中、沒經過大廳，就只能從這裡知道剛打的是哪關（「重打這關」要用）。
+    程式開始時已經在戰鬥中、沒經過大廳，就只能從這裡知道剛打的是哪關（「重試關卡一次」要用）。
     2026-12-09 量：本機 30 張結算（含失敗、2 星）和 751 寬的 Google Play 截圖都讀對，約 0.05 秒"""
     m = re.search(r"第(\d+)關", _ocr(_crop(scaled(screen), RESULT_TITLE)))
     return int(m.group(1)) if m else None

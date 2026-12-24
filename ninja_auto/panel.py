@@ -109,7 +109,7 @@ SECTIONS = [
          {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
           "parent": "play_mode", "when": "latest"}, ""),
         ("choice", "latest_partial", "通關但未達 3 星時", "stop",
-         {"opts": [("next", "進入下一關"), ("retry", "重新進入這關"), ("stop", "停止")],
+         {"opts": [("next", "進入下一關"), ("retry", "重試關卡一次"), ("stop", "停止")],
           "parent": "play_mode", "when": "latest"}, ""),
         ("choice", "repeat_tab", "任務種類", "lower",
          {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
