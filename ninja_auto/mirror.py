@@ -321,6 +321,20 @@ class Controller:
             return f"{where}：目前模式為陰陽之鏡 → 返回，前往「試煉」"
         return None
 
+    def leave_mirror(self, dev, raw, s):
+        """任務與陰陽之鏡循環：從陰陽之鏡的頁面一層層按返回鍵回主畫面。回傳 (認得嗎, 日誌文字 或 None)"""
+        pg = page(s)
+        if pg is None:
+            return False, None
+        if self.busy() or self.entering():
+            return True, None
+        where = f"{pg[1]}鏡" if pg[0] == "element" else "屬性選擇" if pg[0] == "select" else "試煉"
+        return True, f"{where}：返回主畫面查看飯糰" if self._back(dev, raw, s, where) else None
+
+    def entering(self):
+        """剛按了入場、還在載入（畫面還是屬性頁）"""
+        return time.time() - self.enter_t < self.ENTER_WAIT
+
     def busy(self):
         return time.time() - self.act_t < self.ACT_GAP
 
@@ -377,7 +391,7 @@ class Controller:
             if self._back(dev, raw, s, f"{el}鏡"):
                 return f"{el}鏡不是要進入的（{'結束了' if el in plan.done else '未選擇'}）→ 返回屬性選擇"
             return None
-        if time.time() - self.enter_t < self.ENTER_WAIT:
+        if self.entering():
             return None
         txt = button_text(s)
         now = time.time()

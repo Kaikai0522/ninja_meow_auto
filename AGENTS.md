@@ -16,7 +16,7 @@
 | 模擬選卡網頁 | `picker.py`、`picker.html` | [ui.md](docs/dev/ui.md) |
 | 問題回報、更新、發佈 | `bugreport.py`、`update.py`（`update_legacy.py` 只接手舊版更新做到一半的）、`release.py` | [ui.md](docs/dev/ui.md) |
 | 主迴圈：畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、任務失敗、座標 | `auto_skill.py`、`templates/` | [screens.md](docs/dev/screens.md) |
-| 打法／進關方式、切關、陰陽之鏡 | `navigate.py`、`mirror.py` | [screens.md](docs/dev/screens.md) |
+| 打法／進關方式、切關、陰陽之鏡、任務與陰陽之鏡循環 | `navigate.py`、`mirror.py`、`cycle.py` | [screens.md](docs/dev/screens.md) |
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點、本機／共用資料兩層 | `cards.py`、`localdata.py`、`collect.py`、`tree.py` 的 `match_card`、`skills/` | [cards.md](docs/dev/cards.md) |
 | 選卡打分、學習、這場狀態、每場紀錄（訓練資料）、技能樹規則、模擬出卡 | `brain.py`、`runstate.py`、`battleinfo.py`、`tree.py`、`sim.py` | [brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | `stageinfo.py`、`loadouts.py`、`skilllevels.py` | [stage.md](docs/dev/stage.md) |

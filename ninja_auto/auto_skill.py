@@ -32,6 +32,7 @@ import cv2
 import numpy as np
 
 import localdata
+import cycle
 import mirror
 
 ROOT = Path(__file__).resolve().parent
@@ -87,6 +88,9 @@ LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）�
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
 MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化時抓不到畫面，程式什麼都做不了）
+ENTER_HOLD = 5                # 循環：按了進入關門後幾秒內不看飯糰（還沒換頁，數字可能已經扣掉）
+POPUP_TRIES = 5               # 循環：「恢復飯糰」視窗關這麼多次還在，就交給「找不到關卡」的通知
+STRAY_RESULT = 3              # 循環：在陰陽之鏡看到任務結算畫面，持續幾秒才當真（按確認離開）
 MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
@@ -1768,6 +1772,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
         ads.run(RecordingDevice(dev, "看廣告", gap=2.0), places, notify=notify)
         return
     mode0 = run_mode(cfg, adv_flag)
+    cyc = cycle.Cycle(cfg, disabled=adv_flag)  # 任務與陰陽之鏡循環：照飯糰數量決定現在是哪一種（面板的開關，預設關）
+    if cyc.on:
+        mode0 = play_mode(cfg)  # 任務那邊的進關方式；陰陽之鏡的設定下面另外檢查
     tab_names = {"lower": "下層", "upper": "上層", "extreme": "極意"}
     extra = {"latest": f"：{tab_names.get(cfg.get('latest_tab'), '下層')}" +
                        {"next": "，未達 3 星但通關時進入下一關", "retry": "，未達 3 星時重新進入至 3 星",
@@ -1777,6 +1784,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
              "mirror": f"：{' → '.join(mirror.wanted(cfg)) or '（尚未選擇屬性）'}，同一關重複嘗試 {cfg.get('mirror_retry', 3)} 次後換下一個屬性"
              }.get(mode0, "")
     print(f"[init] 模式：{MODE_NAMES[mode0]}{extra}")
+    if cyc.on:
+        print(f"[init] 任務與陰陽之鏡循環：飯糰達到 {cyc.start} 時進入任務，少於 {cyc.low} 或不足時進入陰陽之鏡"
+              f"（{' → '.join(mirror.wanted(cfg)) or '尚未選擇屬性'}）")
     try:  # 以前分開存的陰陽之鏡卡併進來（只有第一次有東西做；只在主迴圈做，--test 之類的不動資料）
         import cards as cardmod
         cardmod.merge_mirror()
@@ -1832,13 +1842,19 @@ def run(cfg, adv_flag=False, ads_flag=False):
     except Exception as e:
         nav = None
         print(f"[warn] 載入選關功能失敗（不會自己找關卡）：{e}")
-    if mode0 == "mirror" and not mirror.wanted(cfg):
+    if cyc.on and mode0 == "manual":
+        print("[warn] 任務與陰陽之鏡循環：「進關」為「不自動進關」時無法進入任務，請選擇其他選項")
+        return
+    if (mode0 == "mirror" or cyc.on) and not mirror.wanted(cfg):
         print("[warn] 陰陽之鏡尚未選擇屬性：在面板「設定 → 模式」按「選屬性」")
         return
-    if mode0 == "mirror" and mirror.no_team(cfg):
+    if (mode0 == "mirror" or cyc.on) and mirror.no_team(cfg):
         print(f"[warn] 陰陽之鏡尚未選擇出戰組合：{'、'.join(mirror.no_team(cfg))}。")
         return
     mctl = mirror.Controller(cfg, nav) if mode0 == "mirror" else None  # 陰陽之鏡：戰鬥以外的頁面怎麼走
+    stray_t = 0.0  # 循環：在陰陽之鏡卻看到任務結算，從什麼時候開始
+    cyc_side, cyc_look, lobby_ok, popup_t = None, 0.0, False, 0.0  # 循環：上一輪在哪邊、上次讀飯糰、「任務」頁面讀過飯糰了沒、上次關「恢復飯糰」
+    cyc_known, popup_n = False, 0  # 循環：上一輪確定在哪邊了沒、「恢復飯糰」連續關了幾次
     mpick = MirrorPicker()  # 陰陽之鏡 4 選 2（不管打法：自己進鏡打也幫忙選卡）
     cfg_mtime = (ROOT / "config.json").stat().st_mtime
     from bugreport import ShotSaver
@@ -1859,6 +1875,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     rs.cfg = cfg
                 if mctl is not None:
                     mctl.refresh(cfg)
+                cyc.refresh(cfg)
                 print(f"[cfg ] 已套用新設定，優先順序：{cfg['priority']}，不要：{cfg.get('avoid', [])}")
         except Exception as e:
             print(f"[warn] 讀取設定失敗：{e}")
@@ -1902,8 +1919,30 @@ def run(cfg, adv_flag=False, ads_flag=False):
         kind = res["kind"]
         if kind is not None:  # 角色大招：換一場要重來、轉盤 = Boss 被打倒了（後面處理選卡、轉盤會 continue，先告訴它）
             ult.pause(kind)
-        mode = run_mode(cfg, adv_flag)
-        if mode == "mirror" and mctl is None:  # 執行中把打法改成陰陽之鏡
+        def mode_now():
+            """循環時照現在在哪邊：任務的進關方式／mirror／wait（陰陽之鏡都結束了，等飯糰）"""
+            if not cyc.on:
+                return run_mode(cfg, adv_flag)
+            return play_mode(cfg) if cyc.side == "task" else cyc.side
+
+        if cyc.on:
+            cyc.seen(kind)
+            if cyc.task_off and cyc.mirror_off:  # 兩邊都結束（通知在結束的時候發過了）
+                if rs is not None:
+                    rs.finish()
+                print("[auto] 任務與陰陽之鏡皆已結束，已停止（按「開始」再執行一次）")
+                return
+            if cyc.side != cyc_side:  # 換邊：進關流程從頭來，別拿上次的時間算逾時
+                cyc_side, phase = cyc.side, "idle"
+                lobby, lobby_t, lobby_wait_t, goal_wait_t = {}, 0.0, 0.0, 0.0
+                enter_t, enter_tries = 0.0, 0  # 飯糰不足擋下的不算進關失敗
+                if not cyc_known:  # 開始時猜錯邊：剛才那場不是任務。其他時候留著，「只進入一次」才知道打過了
+                    once_fought = False
+            cyc_known = cyc.known
+        elif cyc_side is not None:  # 執行中關掉循環
+            cyc_side, phase = None, "idle"
+        mode = mode_now()
+        if (mode == "mirror" or cyc.on) and mctl is None:  # 執行中把打法改成陰陽之鏡、循環隨時可能換過去
             mctl = mirror.Controller(cfg, nav)
         # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
         # 按了開始就要自己動）。「不自動進關」不動，使用者可能在看別的分頁
@@ -1913,7 +1952,26 @@ def run(cfg, adv_flag=False, ads_flag=False):
         main_t = (main_t or time.time()) if on_main else 0.0
         if battle:
             battle_t = time.time()
-        if on_main and mode != "manual" and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5:
+        main_go = on_main and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5
+        # 循環：每次經過主畫面都讀飯糰、決定去哪邊（數字只在「大廳」分頁上方；在別的分頁就先讓下面點「大廳」）
+        if on_main and cyc.on:
+            cyc.leftover = False
+            cyc.parked = mode == "wait"
+            if main_go and not cyc.task_off:
+                s_main = navigate.scaled(screen)
+                home = nav.task_score(s_main) >= navigate.TASK_TH
+                if mode == "wait" and not cyc.due() and not (home and time.time() - cyc_look >= cycle.WAIT_LOOK):
+                    main_go = False  # 停在主畫面等：不點，也不用一直讀
+                elif home:
+                    if cyc.read(s_main, "main"):
+                        cyc_look = time.time()
+                        cyc.decide(rice_due(cfg, play_mode(cfg), rice_skip))
+                        mode = mode_now()
+                    else:
+                        main_go = False  # 要連續兩張讀到一樣的
+        # 等飯糰時停在主畫面：使用者可能在看別的頁面，不按返回、不通知找不到關卡
+        idle = mode == "wait" and cyc.parked and not cyc.due()
+        if main_go and mode != "manual" and not (mode == "wait" and idle):
             home_t = time.time()
             try:
                 act = mctl.on_main(dev, screen, navigate.scaled(screen)) if mode == "mirror" \
@@ -1931,6 +1989,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
             # 只有到了標題畫面才算載入完：按了通知的確認後，下一張常常還看得到通知（關閉動畫、點擊沒吃到），
             # 在這裡歸零的話載入期間的保護就沒了（2026-12-11 審查抓到）
             if reset[0] == "標題":
+                if cyc.on and reset_t:  # 換日後陰陽之鏡開放的屬性不同：結束的屬性重新算（遊戲自己重開的標題畫面不算）
+                    cyc.new_day()
+                    mctl = mirror.Controller(cfg, nav)
                 reset_t = 0.0
             # 換日這一串（載入約 30 秒、之後的彈窗）不算自動通關卡住：逾時從最後一張換日畫面重算，
             # 不然 3 星確認後的「回大廳」、戰鬥中換日的「不在戰鬥畫面」都可能超過 advance_timeout 被停掉
@@ -1950,8 +2011,14 @@ def run(cfg, adv_flag=False, ads_flag=False):
         # 飯糰（體力）不夠：按「進入關門」跳「恢復飯糰」視窗。以前認不出來，按叉叉 → 再按進入關門 → 又跳出來，
         # 繞到 advance_timeout 才停（2026-12-16 使用者回報）。現在按叉叉關掉、通知、結束（使用者選的）。
         # 「不自動進關」不管：可能是使用者自己按「+」打開的
-        if not kind and not battle and not on_main and not reset and nav is not None and mode != "manual" \
-                and nav.stamina_popup(navigate.scaled(screen)):
+        popup = not kind and not battle and not on_main and not reset and nav is not None and mode != "manual" \
+            and not idle and nav.stamina_popup(navigate.scaled(screen))
+        if not popup:
+            popup_n = 0
+        elif not cyc.on or popup_n < POPUP_TRIES:
+            if cyc.on and time.time() - popup_t < 2:  # 剛按過叉叉，等它關掉
+                time.sleep(cfg.get("interval", 0.05))
+                continue
             try:
                 act = nav.leave(dev, screen)
                 if act:
@@ -1960,15 +2027,30 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 print(f"[warn] 關閉「恢復飯糰」視窗失敗：{e}")
             if rs is not None:
                 rs.finish()
+            if cyc.on:  # 循環：飯糰用完了，換陰陽之鏡（視窗後面的飯糰數量還看得到）
+                popup_t, popup_n = time.time(), popup_n + 1
+                # 只有剛按過進入關門跳的才是不夠；看飯糰廣告沒關掉、使用者自己按「＋」打開的，關掉就好
+                if cyc.side == "task" and (phase == "entering" or time.time() - enter_t < 15):
+                    try:
+                        cyc.short(None if cyc.rice else cycle.read_rice(navigate.scaled(screen), "lobby"))
+                    except Exception as e:
+                        print(f"[warn] 讀飯糰數量失敗：{e}")
+                        cyc.short()
+                time.sleep(cfg.get("after_tap_delay", 0.8))
+                continue
             notify("忍者喵喵：飯糰不足", "飯糰不足，無法進入關卡，已停止")
             print("[auto] 飯糰不足，無法進入關卡，已停止")
             return
         # 陰陽之鏡的頁面（試煉、屬性選擇、屬性頁）主迴圈的分類認不出來，交給 mirror.Controller：
         # 認得就算「認得的畫面」，不會被當成迷路去按返回鍵
         mirror_page = False
-        if mode == "mirror" and mctl is not None and not kind and not battle and not on_main and not reset:
+        if mode in ("mirror", "wait") and not idle and mctl is not None \
+                and not kind and not battle and not on_main and not reset:
             try:
-                mirror_page, act = mctl.step(dev, screen, mirror.scaled(screen), rs)
+                if cyc.on and (mode == "wait" or cyc.due()):  # 飯糰應該夠了（或屬性都結束了）：回主畫面看
+                    mirror_page, act = mctl.leave_mirror(dev, screen, mirror.scaled(screen))
+                else:
+                    mirror_page, act = mctl.step(dev, screen, mirror.scaled(screen), rs)
             except Exception as e:
                 mirror_page, act = False, None
                 print(f"[warn] 陰陽之鏡頁面處理失敗：{e}")
@@ -1977,6 +2059,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
             # 打完回到鏡的頁面（屬性頁）就寫這場紀錄：鏡沒有大廳，以前要等下一場開始才寫，停止前打的最後一層會不見
             if mirror_page and rs is not None and rs.active and rs.outcome:
                 rs.finish()
+            if mirror_page:
+                cyc.leftover = False
             if mctl.alert:
                 notify("忍者喵喵：陰陽之鏡卡住", mctl.alert)
                 print(f"[warn] 陰陽之鏡：{mctl.alert}")
@@ -1987,6 +2071,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 notify("忍者喵喵：陰陽之鏡已停止", mctl.stopped + "，已停止")
                 print(f"[warn] {mctl.stopped}，已停止")
                 return
+            if mctl.finished and cyc.on and cyc.stop_mirror(mctl.finished):
+                print(f"[鏡  ] {mctl.finished}，等待飯糰恢復後進入任務")
+                mctl.finished = None
             if mctl.finished:
                 if rs is not None:
                     rs.finish()
@@ -1995,7 +2082,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 return
         # 認不出來的畫面（設定、活動視窗…）停了 LOST_WARN 秒：通知使用者開到要打的關卡；
         # 回到認得的畫面再說一聲，面板狀態列的紅字才會換掉
-        if kind or battle or on_main or mirror_page or reset:
+        if kind or battle or on_main or mirror_page or reset or idle:
             if lost_warned:
                 print(f"[stat] 找到了（{res.get('battle_info') or ('換日的' + reset[0] + '畫面' if reset else '戰鬥畫面')}），繼續自動操作")
             lost_t, lost_warned, known_t, leave_n, blank_n = 0.0, False, time.time(), 0, 0
@@ -2056,7 +2143,10 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 if kind is None and battle and rs.active and res.get("s") is not None \
                         and time.time() - live_t >= LIVE_EVERY:
                     live_t = time.time()
-                    rs.on_live(battleinfo.read_live(res["s"]), res.get("wall"))
+                    live = battleinfo.read_live(res["s"])
+                    rs.on_live(live, res.get("wall"))
+                    if cyc.on:
+                        cyc.seen(None, live)
                 if kind in ("result", "fail", "clear") and rs.active and res.get("s") is not None:
                     if kind != last_kind:
                         end_n, end_first_t = 0, time.time()
@@ -2074,7 +2164,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                  and time.time() - lobby_wait_t < LOBBY_SETTLE)  # 號碼還沒讀到：卡片可能還在動，很快再讀
         # 剛進大廳（從主畫面點「任務」、換關）畫面還在滑：等 LOBBY_SLIDE 秒再讀，不然主角頭像偏掉會被存成新角色
         # （2026-12-09 實機：同一個角色多存了 p0004、p0005）
-        if det.stage is not None and kind == "lobby" and mode != "mirror" and time.time() - lobby_wait_t >= LOBBY_SLIDE \
+        if det.stage is not None and kind == "lobby" and mode not in ("mirror", "wait") and time.time() - lobby_wait_t >= LOBBY_SLIDE \
                 and (time.time() - lobby_t > 10 or quick):
             lobby_t = time.time()
             try:
@@ -2094,7 +2184,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             except Exception as e:
                 print(f"[warn] 讀大廳資訊失敗：{e}")
         # 「?」視窗彈出動畫中標題還沒顯示完整，第一張就讀會把關卡號碼讀錯：連續兩張都是「?」畫面才讀
-        if det.stage is not None and kind == "stage_info" and mode != "mirror" and not handled and seen >= 1:
+        if det.stage is not None and kind == "stage_info" and mode not in ("mirror", "wait") and not handled and seen >= 1:
             handled = True
             # 先判斷是不是程式點開的：讀 Boss 一隻要 7 秒以上，讀完再算會超過 15 秒，以前就這樣沒關掉、卡在「?」畫面
             ours = time.time() - info_tap_t < 15
@@ -2156,10 +2246,41 @@ def run(cfg, adv_flag=False, ads_flag=False):
         seen += 1
         last_kind = kind
 
+        # ---------- 任務與陰陽之鏡循環 ----------
+        if cyc.on:
+            # 任務停止時留下的結算／失敗畫面：按確認離開（不然陰陽之鏡會把它當成鏡輸了一場，或停在結算不動）
+            # 不是剛停止卻在陰陽之鏡看到任務結算：要一直都是才按。鏡的任務成功畫面剛跳出時先閃三顆星、還沒有標題，
+            # 會被當成任務結算（2026-12-25 實機第 1079 層：一閃就按掉，成功被記成結算 0 星）
+            stray = kind == "result" and mode in ("mirror", "wait") and not idle
+            stray_t = (stray_t or time.time()) if stray else 0.0
+            if (cyc.leftover and kind in ("result", "fail", "clear")) or (stray and time.time() - stray_t >= STRAY_RESULT):
+                if time.time() - last_tap_t >= 2:
+                    print("[auto] 按確認離開任務")
+                    dev.tap(*res["tap"])
+                    last_tap_t = time.time()
+                time.sleep(cfg.get("interval", 0.05))
+                continue
+            if kind in ("lobby", "mcards"):
+                cyc.leftover = False
+            # 「任務」頁面：進關前（每次回到這裡、看完廣告、切關後）讀一次飯糰，不夠就換邊
+            if kind != "lobby" or seen <= 1:
+                lobby_ok = False
+                if kind == "lobby":
+                    cyc.new_screen()
+            entering = phase == "entering" and time.time() - last_tap_t < ENTER_HOLD or time.time() - enter_t < ENTER_HOLD
+            if kind == "lobby" and not lobby_ok and not cyc.task_off and not idle and not entering:
+                if seen >= cfg.get("stable_frames", 2):
+                    lobby_ok = cyc.read(res["s"], "lobby")
+                    if lobby_ok:
+                        cyc.decide(rice_due(cfg, play_mode(cfg), rice_skip))
+                if not lobby_ok or cyc.side != cyc_side:
+                    time.sleep(cfg.get("interval", 0.05))
+                    continue
+
         # ---------- 陰陽之鏡：4 選 2、任務成功、任務失敗 ----------
         # 打陰陽之鏡卻停在任務大廳／關卡「?」：按返回鍵回主畫面（主畫面會點「試煉」），任務那邊的讀關卡、點「?」、進關都不做
-        if mode == "mirror" and mctl is not None and kind in ("lobby", "stage_info"):
-            if seen >= cfg.get("stable_frames", 2):
+        if mode in ("mirror", "wait") and mctl is not None and kind in ("lobby", "stage_info"):
+            if seen >= cfg.get("stable_frames", 2) and not idle:
                 try:
                     act = mctl.leave_task(dev, screen, mirror.scaled(screen),
                                           "「任務」頁面" if kind == "lobby" else "關卡資訊「?」")
@@ -2251,13 +2372,25 @@ def run(cfg, adv_flag=False, ads_flag=False):
             (mode == "latest" and partial and stars >= 1 and latest_partial(cfg) in ("next", "retry"))
         repeat_n = max(1, int(cfg.get("repeat_times", 10) or 1))
 
+        def stop_run(title, msg):
+            """任務結束：通知。平常主迴圈接著停止；循環時只是這次執行不再進入任務，接著陰陽之鏡（使用者 2026-12-25）"""
+            nonlocal phase
+            phase = "halted"
+            if cyc.on:
+                cyc.stop_task(msg)
+            if cyc.on and not cyc.mirror_off:
+                notify("忍者喵喵：任務已停止", msg + "，本次執行不再進入任務")
+            else:
+                notify(title, msg + "，已停止")
+
         def finish_repeat(done):
             """重複打同一關打滿場數：寫這場紀錄、通知、程式停止（結算畫面不按確認，留給使用者看）"""
             if rs is not None:
                 rs.end(kind, stars if kind == "result" else None)
                 rs.finish()
-            notify("忍者喵喵：已完成", f"第 {played_stage or '?'} 關已進入 {repeat_done} 次（最後一次{done}），已停止")
-            print(f"[auto] 重複進入同一關已滿 {repeat_done} 次，已停止（按「開始」再執行一輪）")
+            stop_run("忍者喵喵：已完成", f"第 {played_stage or '?'} 關已進入 {repeat_done} 次（最後一次{done}）")
+            if not cyc.on:
+                print(f"[auto] 重複進入同一關已滿 {repeat_done} 次，已停止（按「開始」再執行一輪）")
 
         def save_result(n):
             try:  # 留結算畫面，判斷錯時可以回頭看
@@ -2271,10 +2404,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 print(f"[warn] 存結算畫面失敗：{e}")
 
         def halt(msg):
-            nonlocal phase
-            notify("忍者喵喵：自動通關未達成", msg + "，已停止")
+            stop_run("忍者喵喵：自動通關未達成", msg)
             print(f"[auto] {msg}")
-            phase = "halted"
 
         # 任務獎勵 2 倍：星數定案（任務成功）後、按確認之前看一支廣告。看完回到同一個結算畫面，星數重新等一次
         if battle or kind == "lobby":
@@ -2290,6 +2421,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     repeat_done += 1
                     if repeat_done >= repeat_n:
                         finish_repeat(f" {stars} 星")
+                        if cyc.on:
+                            continue
                         return
                 elif not go_on:
                     halt(f"本場僅 {stars} 星")
@@ -2325,6 +2458,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     print(f"[auto] 第 {repeat_done}/{repeat_n} 場：{stars} 星（{how}）")
                     if repeat_done >= repeat_n:
                         finish_repeat(f" {stars} 星")
+                        if cyc.on:
+                            continue
                         return
                     dev.tap(*res["tap"]); tapped = True
                     phase, phase_t, last_tap_t = "to_lobby", now, now
@@ -2358,6 +2493,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 print(f"[auto] 第 {repeat_done}/{repeat_n} 場：任務失敗")
                 if repeat_done >= repeat_n:
                     finish_repeat("任務失敗")
+                    if cyc.on:
+                        continue
                     return
                 print("[auto] 任務失敗 → 確認、再打一場")
                 dev.tap(*res["tap"]); tapped = True
@@ -2478,14 +2615,15 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 phase, last_tap_t = "to_lobby", now
             elif phase != "idle" and now - phase_t > timeout:
                 where = "按確認後未回到「任務」頁面" if phase == "to_lobby" else "按「進入關門」後未開始戰鬥"
-                notify("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒），已停止")
-                phase = "halted"
+                stop_run("忍者喵喵：自動通關卡住", f"{where}（超過 {timeout} 秒）")
 
         # 自動通關沒達成（沒 3 星、失敗、卡住）：程式自己停止（2026-12-05 使用者要求；以前是暫停、
         # 讀完下一關的「?」就停在大廳等使用者自己按進入關門，看起來像卡住）。這場的紀錄平常回到大廳才寫，先寫掉
         if advance and phase == "halted":
             if rs is not None:
                 rs.finish()
+            if cyc.on:
+                continue
             print("[auto] 自動通關未達成條件，已停止（按「開始」再執行一次）")
             return
 
@@ -2509,7 +2647,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     rs.end(kind, stars if kind == "result" else None)
                     rs.finish()
                 where = f"第 {once_stage} 關" if once_stage is not None else "本場"
-                notify("忍者喵喵：已完成", f"{where}：{done}，已停止")
+                stop_run("忍者喵喵：已完成", f"{where}：{done}")
+                if cyc.on:
+                    continue
                 print(f"[auto] 只進入一次已完成（{where}：{done}），已停止（按「開始」再進入一次）")
                 return
 
@@ -2555,6 +2695,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
             if info_done and enter_tries >= 3:
                 print("[warn] 按了 3 次進入關門都沒開始戰鬥，不再自動進關")
                 entered_once = True
+                if cyc.on:
+                    stop_run("忍者喵喵：自動通關卡住", "按「進入關門」後未開始戰鬥")
+                    continue
             elif info_done:
                 print("[auto] 讀完關卡資訊 → 進入關門（只進入一次）")
                 dev.tap(*res["tap"]); tapped = True

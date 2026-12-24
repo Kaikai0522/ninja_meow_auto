@@ -761,7 +761,8 @@ class RunState:
     # ---------- 關卡資訊（大廳、「?」畫面）----------
     def set_lobby(self, info):
         ns = self.next_stage
-        if ns.get("stage") not in (None, info.get("stage")):  # 換了關卡：之前「?」讀的妖魔不算
+        if ns.get("stage") not in (None, info.get("stage")) or ns.get("mode"):
+            # 換了關卡：之前「?」讀的妖魔不算；按了陰陽之鏡入場卻沒開始（循環時兩種輪流進入）：別把任務標成鏡
             ns = {}
         ns.update({k: v for k, v in info.items() if k != "char_new"})
         ns["t"] = time.time()

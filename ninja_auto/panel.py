@@ -73,6 +73,10 @@ SECTIONS = [
         # 2026-12-19 協作者要求：自動進關時在結算畫面按「AD 獲得2倍!」，任務失敗不看；預設關。
         # 原本是「看廣告」頁的卡片，2026-12-20 擁有者要求移到這裡、選的文字
         ("check", "ads_double", "任務成功時觀看 2 倍獎勵廣告", False, None, ""),
+        # 2026-12-25 使用者要求（名稱和數字的寫法也是他選的），見 screens.md「任務與陰陽之鏡循環」
+        ("check", "cycle", "任務與陰陽之鏡循環", False, None, ""),
+        ("num", "cycle_start", "飯糰達到多少時進入任務", 30, {"lo": 1, "hi": 9999, "step": 1, "parent": "cycle"}, ""),
+        ("num", "cycle_low", "飯糰少於多少時進入陰陽之鏡", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "cycle"}, ""),
     ]),
     # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡、頭像按鈕亮起就按），或維持等 Boss 靠近
     ("角色大招時機", [
@@ -764,6 +768,8 @@ class Panel(tk.Tk):
                 self._show_subs(key, on)
             setter = self._switch(line, label, bool(value), changed)
             self.sw_sync.setdefault(key, []).append(setter)
+            if any((r[4] or {}).get("parent") == key for _, rs in SECTIONS for r in rs):
+                self._sub_stack(box, key, {})
         elif kind == "choice":
             if label:  # 「任務／陰陽之鏡」自己就看得懂，不加標題
                 tk.Label(row, text=label, bg=bg, fg=C["text"]).pack(anchor="w")
@@ -2388,8 +2394,11 @@ class Panel(tk.Tk):
             cfg = load_cfg()
         except (OSError, ValueError):
             cfg = {}
-        if not ads and cfg.get("play_target") == "mirror":  # 陰陽之鏡一定要選屬性和每個屬性的出戰組合
-            missing = self._mirror_missing(cfg)
+        if not ads and (cfg.get("play_target") == "mirror" or cfg.get("cycle")):
+            # 陰陽之鏡一定要選屬性和每個屬性的出戰組合；循環還要會自動進關
+            missing = self._mirror_missing(cfg) or (
+                "任務與陰陽之鏡循環：「進關」請選擇「不自動進關」以外的選項。"
+                if cfg.get("cycle") and cfg.get("play_mode") == "manual" else "")
             if missing:
                 self.show_page("設定")
                 self._show_mirror_warn(missing)
