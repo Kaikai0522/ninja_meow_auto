@@ -60,30 +60,42 @@ def read_live(s):
             "stage": int(st.group(1)) if st else None, "floor": int(fl.group(1)) if fl else None}
 
 
-def _num(t):
-    """「11,152,941,546」「69,430.972」（逗號常讀成句點）→ 整數"""
-    d = re.sub(r"[^\d]", "", t)
-    return int(d) if d else None
+_UNIT = {"K": 10 ** 3, "M": 10 ** 6}
+# 2026-12-24 改版後的寫法：「226737.92M」「3727K」「0」：沒有千分位逗號，小數最多兩位、尾巴的 0 不顯示（「545M」）。
+# 小數點可能讀成逗號
+_SHORT = re.compile(r"(0|[1-9]\d*)(?:[.,](\d{1,2}))?([KM])")
+_GROUPED = re.compile(r"[1-9]\d{0,2}(?:[,.]\d{3})+")  # 改版前：每三位一個逗號（OCR 常把逗號讀成句點）
 
 
-_GROUPED = re.compile(r"\d{1,3}(?:[,.]\d{3})+|\d{1,3}")  # 遊戲的傷害數字每三位一個逗號（OCR 常把逗號讀成句點）
+def _dmg(t, loose=False):
+    """一段 OCR 文字 → 傷害（整數），不像完整的傷害數字回傳 None。
+    沒有單位也沒有逗號的數字可能是漏讀了單位、或只讀到一半（「221777.49M」曾記成 221777，差一百萬倍），
+    所以只有 0 直接算數；loose=True 才接受 4 位數以內的（傷害很小的玩家），更長的一律不收"""
+    t = t.replace(" ", "").replace("O", "0").replace("o", "0").upper()
+    m = _SHORT.fullmatch(t)
+    if m:
+        unit = _UNIT[m.group(3)]
+        return int(m.group(1)) * unit + int((m.group(2) or "").ljust(2, "0")) * unit // 100
+    if t == "0" or _GROUPED.fullmatch(t) or (loose and re.fullmatch(r"[1-9]\d{0,3}", t)):
+        return int(re.sub(r"\D", "", t))
+    return None
 
 
-def _lv_dmg(t):
-    """一段 OCR 文字 →（Lv, 同一段裡的傷害 或 None）；不是「Lv.N」開頭回傳 (None, None)。
-    飾品給的、沒升過的是「Lv.0」，0 常讀成 O。Lv 和數字中間沒有空白時，只在拆法唯一（每三位一個逗號）時才拆"""
+def _split_lv(t):
+    """一段 OCR 文字 →（Lv, 同一段裡 Lv 後面的文字，沒有就是 ""）；不是「Lv.N」開頭回傳 (None, "")。
+    飾品給的、沒升過的是「Lv.0」，0 常讀成 O。Lv 和數字中間沒有空白時，只在拆法唯一時才拆"""
     m = re.match(r"\s*[Ll][Vv]\s*[.,:]?\s*(.*)$", t)
     if not m:
-        return None, None
+        return None, ""
     rest = m.group(1).strip().replace("O", "0").replace("o", "0")
-    m2 = re.fullmatch(r"(\d{1,2})(?:\s+([\d,.]+))?", rest)
+    m2 = re.fullmatch(r"(\d{1,2})(?:\s+(.+))?", rest)
     if m2:
-        return int(m2.group(1)), (_num(m2.group(2)) if m2.group(2) else None)
+        return int(m2.group(1)), m2.group(2) or ""
     rest = rest.replace(" ", "")
-    ok = [k for k in (1, 2) if rest[:k].isdigit() and _GROUPED.fullmatch(rest[k:] or "x")]
+    ok = [k for k in (1, 2) if rest[:k].isdigit() and _dmg(rest[k:], loose=True) is not None]
     if len(ok) == 1:
-        return int(rest[:ok[0]]), _num(rest[ok[0]:])
-    return None, None
+        return int(rest[:ok[0]]), rest[ok[0]:]
+    return None, ""
 
 
 def read_damage(s):
@@ -108,26 +120,25 @@ def read_damage(s):
         if "獎" in t2 or "奬" in t2:  # 到了「任務獎勵」
             break
         cy = ry0 + (by0 + by1) // 2
-        lv, dmg = _lv_dmg(t)
+        lv, rest = _split_lv(t)
         if lv is not None:
             lvs.append((cy, lv))
-            if dmg is not None:  # 陰陽之鏡的字比較擠：「Lv.15 4,745,184,204」常讀成同一段
-                nums.append((cy, dmg))
-        elif re.fullmatch(r"[\d,.]{1,20}", t2) and _num(t2) is not None:
-            nums.append((cy, _num(t2)))
+            if rest:  # 陰陽之鏡的字比較擠：「Lv.15 4,745,184,204」常讀成同一段
+                nums.append((cy, rest))
+        else:
+            nums.append((cy, t2))
     found = []
     for cy, lv in lvs:
-        near = [n for n in nums if abs(n[0] - cy) < 35]
-        if near:
-            found.append((cy, lv, min(near, key=lambda n: abs(n[0] - cy))[1]))
-            continue
-        crop = s[max(cy - 35, 0):cy + 35, DMG_NUM_X:DMG_X[1]]
-        if crop.size:
-            for t, _ in ocr.read_boxes(cv2.resize(crop, None, fx=2, fy=2)):
-                t2 = t.replace(" ", "").replace("O", "0").replace("o", "0")
-                if re.fullmatch(r"[\d,.]{1,20}", t2) and _num(t2) is not None:
-                    found.append((cy, lv, _num(t2)))
-                    break
+        # 這一列剛好讀到一段、又是完整的數字才直接用。讀成好幾段（「Lv.13 1」＋「160364.97M」、數字從中間斷開）
+        # 分不出哪一段才對，跟沒讀到一樣裁這一列放大再讀
+        near = [t for y, t in nums if abs(y - cy) < 35]
+        dmg = _dmg(near[0]) if len(near) == 1 else None
+        if dmg is None:
+            crop = s[max(cy - 35, 0):cy + 35, DMG_NUM_X:DMG_X[1]]
+            again = ocr.read_boxes(cv2.resize(crop, None, fx=2, fy=2)) if crop.size else []
+            dmg = _dmg(again[0][0], loose=True) if len(again) == 1 else None
+        if dmg is not None:
+            found.append((cy, lv, dmg))
     # 列高：讀到兩列以上就用它們的間距（每段都要接近列高的整數倍），換解析度/版面時跟著變；不然用量好的
     pitch = DMG_PITCH
     gaps = [(b[0] - a[0]) for a, b in zip(found, found[1:])]
@@ -149,12 +160,19 @@ def _selftest():
     assert _wave("Wave-20/20") == [20, 20] and _wave("Wave 8/20") == [8, 20] and _wave("Vave") is None
     assert _wave("Wave 25/20") is None
     assert _clock("04:52") == 292 and _clock("3安は1") is None
-    assert _num("69,430.972") == 69430972
-    assert _lv_dmg("Lv.4") == (4, None) and _lv_dmg("Lv.O") == (0, None)
-    assert _lv_dmg("Lv.15 4.745.184.204") == (15, 4745184204) and _lv_dmg("Lv.O 57,222,855") == (0, 57222855)
-    assert _lv_dmg("Lv.31,234") == (3, 1234)           # 只有一種拆法（「31」+「,234」不成數字）
-    assert _lv_dmg("Lv.154,745,184,204") == (None, None)  # 1 或 15 都說得通：不猜
-    assert _lv_dmg("任務獎勵") == (None, None)
+    assert _dmg("226737.92M") == 226737920000 and _dmg("112.3M") == 112300000 and _dmg("545M") == 545000000
+    assert _dmg("3727K") == 3727000 and _dmg("12,34k") == 12340 and _dmg("O") == 0
+    assert _dmg("69,430.972") == 69430972 and _dmg("11,152,941,546") == 11152941546  # 改版前的寫法
+    # 漏讀單位、只讀到一半：不猜
+    assert all(_dmg(t, loose=True) is None for t in ("221777", "226737.92", ".49M", "0185390.93M", "208.245M", "M", "业"))
+    assert _dmg("3727") is None and _dmg("3727", loose=True) == 3727
+    assert _split_lv("Lv.4") == (4, "") and _split_lv("Lv.O") == (0, "")
+    assert _split_lv("Lv.15 4.745.184.204") == (15, "4.745.184.204") and _split_lv("Lv.10 236876.85M") == (10, "236876.85M")
+    assert _split_lv("Lv.31,234") == (3, "1,234")          # 只有一種拆法（「31」+「,234」不成數字）
+    assert _split_lv("Lv.10185390.93M") == (10, "185390.93M")  # 「1」+「0185390.93M」不成數字
+    assert _split_lv("Lv.154,745,184,204") == (None, "")   # 1 或 15 都說得通：不猜
+    assert _split_lv("Lv.11226737.92M") == (None, "") and _split_lv("Lv.150") == (None, "")
+    assert _split_lv("任務獎勵") == (None, "")
     print("battleinfo selftest ok")
 
 

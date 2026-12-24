@@ -45,8 +45,9 @@ CHARS = LOGS / "characters.json"
 RUNSHOTS = LOGS / "runshots"
 RUNSHOT_W = 720      # 證據截圖縮成這個寬（jpg 約 60 KB）
 RUNSHOT_MAX = 4000   # 最多留幾張（約 250 MB），舊的先刪
-REC_V = 3            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
+REC_V = 4            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
 #                      3 = 2026-12-17 傷害量照技能欄格子對系列（end.damage 的 slot），不再記 icon/sim
+#                      4 = 2026-12-25 傷害量認得遊戲改版後的 K、M 單位（改版後的 v3 紀錄傷害量不能用，見 brain.md）
 TIMELINE_GAP = 60    # 波數沒變時，戰鬥進度至少隔幾秒記一筆
 
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
