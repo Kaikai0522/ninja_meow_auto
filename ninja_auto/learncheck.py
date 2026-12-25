@@ -21,7 +21,6 @@ import random
 import sys
 import tempfile
 import time
-from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from ctypes import wintypes
 from pathlib import Path
@@ -43,12 +42,24 @@ def card_of(o):
     return {"node": o.get("node"), "name": o.get("family"), "ult": o.get("ult")}
 
 
+def answers():
+    """紀錄檔裡的每一題回答，讀不懂的跳過"""
+    if not brainmod.ANSWERS.exists():
+        return
+    for line in brainmod.ANSWERS.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+            if brainmod.brief(r):
+                yield r
+        except (ValueError, AttributeError):
+            continue
+
+
 def replay(tree, cfg):
-    """真實回答先猜再學：學完的 Brain、[(猜對幾成, 當時的程式猜對幾成, 誰的)]、[學一題幾秒]"""
-    rows = brainmod.load_answers()
+    """真實回答先猜再學：學完的 Brain、[(猜對幾成, 當時的程式猜對幾成)]、[學一題幾秒]"""
     b = empty_brain(tree, cfg)
     out, secs = [], []
-    for r in rows:
+    for r in answers():
         st, picked = r["state"], brainmod.chosen_of(r)
         own = st.get("own") if st.get("own") is not None else brainmod.own_sub(cfg, start=st.get("start"))[0]
         pred = b.choose_many([card_of(o) for o in r["options"]], brainmod.state_from_snapshot(tree, st), len(picked),
@@ -56,8 +67,7 @@ def replay(tree, cfg):
         t = time.perf_counter()
         b._learn(r)
         secs.append(time.perf_counter() - t)
-        who = b._find((st.get("stage") or {}).get("char"), own, st.get("start"))[0]
-        out.append((len(set(pred) & set(picked)) / len(picked), brainmod.hit_rate(r), who))
+        out.append((len(set(pred) & set(picked)) / len(picked), brainmod.hit_rate(r)))
     return b, out, secs
 
 
@@ -85,9 +95,9 @@ def exam(real, tree, char, rnd):
 
 
 def a_user(brain, char, rng):
-    """模擬使用者的喜好：從這個角色學到的選法（最可信的那份）抽一個"""
-    top = max(brain.people[brain.who[char]].views, key=lambda v: v[1])[0]
-    return rng.multivariate_normal(top.m, top.S, method="cholesky")
+    """模擬使用者的喜好：從這個角色學到的選法抽一個"""
+    b = brain.people[char]
+    return rng.multivariate_normal(b.m, b.S, method="cholesky")
 
 
 def new_taste(brain, w, k, rng):
@@ -137,6 +147,7 @@ def one_user(char, change, seed):
         sim.SESSION = Path(tmp) / "session.json"
         sim.SIM_LOG.write_bytes(_W["log"])
         b = copy.copy(_W["brain"])
+        b.rows = list(b.rows)  # refresh 會直接改這個清單，別跟下一個模擬使用者共用
         s = sim.Session(tree, cfg, b)
         s.rnd = random.Random(seed)
         if char not in _W["exam"]:
@@ -154,7 +165,7 @@ def one_user(char, change, seed):
         w1 = w0 if CHANGES[change] == 0 else new_taste(b, w0, CHANGES[change], rng)
 
         def score(w):
-            m = b.people[b.who[char]].mean()
+            m = b.people[char].m
             return float(np.mean([len(set(np.argsort(-(X @ w))[:n]) & set(np.argsort(-(X @ m))[:n])) / n for n, X in qs]))
         got, asked, slow = {-1: score(w0)}, [], 0.0
         for i in range(ASK_AT[-1] + 1):
@@ -176,16 +187,18 @@ def main():
     users = int(sys.argv[1]) if len(sys.argv) > 1 else 4
     tree, cfg = treemod.load(), json.loads((brainmod.ROOT / "config.json").read_text(encoding="utf-8"))
     b, got, secs = replay(tree, cfg)
+    if not got:
+        print("模擬選卡尚無回答，無法檢查")
+        return
     print(f"真實回答 {len(got)} 題，每題先猜再學（學一題中位數 {np.median(secs) * 1000:.1f} 毫秒、最慢 {max(secs) * 1000:.0f} 毫秒）")
     for name, part in (("全部", got), ("最近 400 題", got[-400:])):
-        old = [o for _, o, _ in part if o is not None]
-        print(f"  {name}：猜中 {np.mean([g for g, _, _ in part]):.1%}" + (f"（回答當時的程式 {np.mean(old):.1%}）" if old else ""))
-    n = Counter(who for _, _, who in got)
+        old = [o for _, o in part if o is not None]
+        print(f"  {name}：猜中 {np.mean([g for g, _ in part]):.1%}" + (f"（回答當時的程式 {np.mean(old):.1%}）" if old else ""))
     # 模擬使用者要用這個角色的出戰組合開場、拿他的實戰紀錄來考：現在沒有出戰組合、或沒打過的角色測不了
     ready = {loadouts.char_of(slot=int(k), cfg=cfg) for k, sk in (cfg.get("loadout_skills") or {}).items()
              if any(tree.category_of(c) for c in sk or [])}
     ready &= {q["char"] for qs in sim.Decisions(tree).sync().runs.values() for q in qs}
-    chars = [p.char for who, p in b.people.items() if n[who] >= 50 and p.char in ready - {None}]
+    chars = [who for who, p in b.people.items() if p.n >= 50 and who in ready - {None}]
     if not chars:
         print("沒有「答滿 50 題、有出戰組合、有實戰紀錄」的角色，跳過換選法的測試")
         return
@@ -196,7 +209,8 @@ def main():
             res = [f.result() for f in fs]
             base = np.mean([r[0][-1] for r in res])
             at = "  ".join(f"{i} 題 {np.mean([r[0][i] for r in res]) / base:.0%}" for i in ASK_AT)
-            print(f"  {ch}：之前 {base:.1%} → {at}　（出的題猜中 {np.mean([r[1] for r in res]):.0%}，"
+            back = np.mean([r[0][40] >= 0.9 * r[0][-1] for r in res])
+            print(f"  {ch}：之前 {base:.1%} → {at}　（40 題時個人回到 90% 的有 {back:.0%}，出的題猜中 {np.mean([r[1] for r in res]):.0%}，"
                   f"答一題最慢 {max(r[2] for r in res) * 1000:.0f} 毫秒）", flush=True)
 
 

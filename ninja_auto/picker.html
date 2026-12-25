@@ -479,6 +479,7 @@ function render(v) {
         <div class="sk">${o.skills.map(k => `<span><img src="${skillImg(k.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(k.name)}${
           k.own === true ? `<span class="chip info">${k.sub ? "角色副" : "角色"}</span>` : ""}${
           k.boss ? `<span class="chip ${k.boss === "免疫" ? "warn" : "bad"}">${k.boss === "吸收" ? "Boss吸收" : k.boss === "打不到" ? "無法命中Boss" : "Boss免疫"}</span>` : ""}</span>`).join("")}</div>
+        <div class="nt">已回答 ${o.answered} 題</div>
         ${o.own ? "" : `<div class="nt">尚未在控制面板標示角色自帶技能</div>`}
       </button>`).join("")}</div></div>`
       : `<div class="choose"><h2>尚未設定出戰組合</h2>

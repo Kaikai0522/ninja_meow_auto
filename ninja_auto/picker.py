@@ -97,7 +97,7 @@ class App:
         row = lambda c, v: {"name": c, "icon": sim.icon_of(c), "v": round(v, 2)}
         # 「在不在意」看權重的大小：預設是扣分的特徵（例如 Boss 吸收），學到扣得更多 = 更在意
         diff = sorted(((k, abs(w[k]) - abs(v)) for k, v in brainmod.DEFAULT_W.items()), key=lambda kv: -abs(kv[1]))
-        return {**sim.stats(), "like": [row(c, v) for c, v in fam[:5] if v > 0.02],
+        return {**self.session.stats(), "like": [row(c, v) for c, v in fam[:5] if v > 0.02],
                 "dislike": [row(c, v) for c, v in fam[::-1][:3] if v < -0.02],
                 "weights": [{"name": brainmod.LABEL[k], "d": round(v, 2)} for k, v in diff[:5] if abs(v) >= 0.05]}
 

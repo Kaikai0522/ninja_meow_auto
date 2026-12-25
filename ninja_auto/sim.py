@@ -106,11 +106,11 @@ def ult_images():
     return {k: v[0] for k, v in best.items()}
 
 
-def _by_mtime(cache, path, build, extra=()):
+def _by_mtime(cache, path, build):
     """紀錄檔沒變（mtime、大小一樣）就用上次的結果；cache = [key, 結果]，檔案不在時 build 自己處理"""
     try:
         st = path.stat()
-        key = (st.st_mtime_ns, st.st_size, *extra)
+        key = (st.st_mtime_ns, st.st_size)
     except OSError:
         key = None
     if key is None or cache[0] != key:
@@ -222,7 +222,6 @@ class Decisions:
 
 
 _OUTCOMES = [None, {}]
-_ANSWERED = [None, set()]
 _CHARS = [None, {}]
 
 
@@ -245,12 +244,6 @@ def run_outcomes():
         return out
 
     return _by_mtime(_OUTCOMES, RUNS, build)
-
-
-def answered_real():
-    """已經回答過的實戰題目 qid"""
-    return _by_mtime(_ANSWERED, SIM_LOG, lambda: {r.get("qid") for r in brainmod.load_answers(SIM_LOG)
-                                                   if str(r.get("qid", "")).startswith(REAL)})
 
 
 def icon_of(cat):
@@ -303,6 +296,25 @@ class Session:
     def cap(self):
         return max(1, int(self.cfg.get("max_trees", 5)))
 
+    # ---------- 答過的題目（brain 學的時候已經讀過紀錄檔，用它記的摘要，不用再讀一次） ----------
+    def answered(self):
+        return [r for _, r in self.brain.rows if r]
+
+    def answered_qids(self):
+        return {r["qid"] for r in self.answered()}
+
+    def run_no(self):
+        """第幾場模擬（實戰題目不算）"""
+        return 1 + len({r["run"] for r in self.answered() if not str(r["run"]).startswith(REAL)})
+
+    def stats(self):
+        """回答幾題、幾場、最近的預測對了幾成（預測的時候還沒學過那一題，是真的考試）"""
+        rows = self.answered()
+        recent = [r for r in rows if r["hit"] is not None][-50:]
+        mean = lambda k: round(sum(r[k] for r in recent) / len(recent), 3) if recent else None
+        return {"n": len(rows), "runs": len({r["run"] for r in rows}), "recent_n": len(recent),
+                "hit_recent": mean("hit"), "random": mean("random")}
+
     # ---------- 開一場 ----------
     def loadout_options(self):
         """面板「配裝」頁設定好技能的組：[{slot, name, skills}]（第幾組 = 遊戲下拉選單由上往下）"""
@@ -315,9 +327,10 @@ class Session:
             i = int(k)
             name = names[i - 1] if 0 < i <= len(names) and names[i - 1] else ""
             own, sub = brainmod.own_sub(self.cfg, slot=i)
+            char = loadouts.char_of(slot=i, cfg=self.cfg, names=names, hist=hist)
             out.append({"slot": i, "name": name if name and name != str(i) else "", "own": own, "sub": sub,
-                        "char": self.char_view(loadouts.char_of(slot=i, cfg=self.cfg, names=names, hist=hist),
-                                               self._ult_for({"slot": i, "name": name})),
+                        "char": self.char_view(char, self._ult_for({"slot": i, "name": name})),
+                        "answered": self.brain.person({"char": char}, own, fams).n,  # 每個角色分開學：看哪個角色還答得少
                         "skills": [{"name": c, "icon": icon_of(c), "boss": self._boss_note(c),
                                     "own": None if own is None else c in own, "sub": c in sub}
                                    for c in fams[:self.cap()]]})
@@ -340,7 +353,7 @@ class Session:
     def wait(self):
         """等你選這場用哪一組配裝（還沒開始）"""
         # Boss 先抽好：跟遊戲一樣，進關前先看「?」裡的 Boss，再決定帶哪一組配裝
-        self.run = {"id": "", "no": self._run_no(), "start": [], "picks": [], "bosses": self._draw_bosses(),
+        self.run = {"id": "", "no": self.run_no(), "start": [], "picks": [], "bosses": self._draw_bosses(),
                     "done": False, "choosing": True}
         self.state = treemod.TreeState(self.tree, self.levels())
         self.offer, self.need, self.history, self.last = [], NEED, [], None
@@ -352,12 +365,6 @@ class Session:
             return []
         return [{"id": b["id"], "name": b["name"]} for b in self.rnd.sample(pool, min(len(pool), self.rnd.choice((1, 1, 2))))]
 
-    @staticmethod
-    def _run_no():
-        """第幾場模擬：sim.jsonl 每場第一題算一場（實戰題目不算）"""
-        return 1 + sum(1 for line in (SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else [])
-                       if '"pick": 0,' in line and '"by": "real"' not in line)
-
     def new_run(self, slot=None):
         """用第 slot 組配裝的技能開場；slot 是 None（一組都沒設定）就隨機 2~3 個技能"""
         t = self.tree
@@ -367,7 +374,7 @@ class Session:
         start = [s["name"] for s in lo["skills"]] if lo else self.rnd.sample(t.categories, self.rnd.choice((2, 2, 3)))
         start = start[:self.cap()]
         bosses = self.run.get("bosses", []) if self.run.get("choosing") else self._draw_bosses()
-        self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self._run_no(),
+        self.run = {"id": f"sim-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}", "no": self.run_no(),
                     "start": start, "own": lo["own"] if lo else None, "sub": lo["sub"] if lo else [], "picks": [], "bosses": bosses,
                     "done": False, "loadout": {"slot": lo["slot"], "name": lo["name"]} if lo else None,
                     "ult": self._ult_for(lo),
@@ -408,14 +415,14 @@ class Session:
 
     def real_summary(self):
         """選配裝畫面顯示：還有幾場實戰沒答、其中輸的幾場、共幾題"""
-        done, oc = answered_real(), run_outcomes()
+        done, oc = self.answered_qids(), run_outcomes()
         left = self.real.sync().left(done, oc)
         return {"runs": len(left), "lost": sum(1 for r, _ in left if oc.get(r) == "輸了"),
                 "qs": sum(1 for _, qs in left for q in qs if q["qid"] not in done)}
 
     def new_real(self):
         """開一場實戰題目：還有沒答的題目、最近打完的那場，從第一題沒答的開始"""
-        done, oc = answered_real(), run_outcomes()
+        done, oc = self.answered_qids(), run_outcomes()
         left = self.real.sync().left(done, oc)
         if not left:
             return False
@@ -425,7 +432,7 @@ class Session:
         mons = _monsters()
         lo = stage.get("loadout")
         slot = loadouts.slot_of(lo) if lo else None
-        self.run = {"id": REAL + run, "real": run, "no": self._run_no(), "start": [], "picks": [], "done": False,
+        self.run = {"id": REAL + run, "real": run, "no": self.run_no(), "start": [], "picks": [], "done": False,
                     "bosses": [{"id": m["id"], "name": (mons.get(m["id"]) or {}).get("name") or "Boss"}
                                for m in stage.get("monsters") or [] if m.get("boss") and m.get("id")],
                     "loadout": {"slot": slot, "name": lo} if slot else None,
@@ -447,7 +454,7 @@ class Session:
         if [q["qid"] for q in qs] != [q.get("qid") for q in old]:  # 題目變了：上一題重選的紀錄對不上，清掉
             self.history = []
             cur = old[min(self.run.get("idx", 0), len(old) - 1)].get("qid") if old else None
-            done = answered_real()
+            done = self.answered_qids()
             self.run["idx"] = next((i for i, q in enumerate(qs) if q["qid"] == cur and not self.run.get("done")),
                                    next((i for i, q in enumerate(qs) if q["qid"] not in done), len(qs)))
             self.run["done"] = self.run["idx"] >= len(qs)
@@ -506,7 +513,7 @@ class Session:
         self.need = NEED
         offers = [o for o in (self.draw() for _ in range(TRY)) if len(o) > NEED]
         self.offer = offers[0] if offers else []
-        if not offers or self.brain is None:
+        if not offers:
             return
         if self.goals[0] != self.run["id"]:
             rows = [([self.card_input(n) for n in q["offer"]], brainmod.state_from_snapshot(self.tree, q["state"]),
@@ -792,17 +799,6 @@ def boss_tags(n, stage):
                 and tr.get("projectile_block")):
             out.append(("warn", f"{name}會遮斷投射體，穿透無效"))
     return out
-
-
-# ---------- 統計 ----------
-def stats():
-    """回答幾題、幾場、最近的預測對了幾成（預測的時候還沒學過那一題，是真的考試）"""
-    rows = brainmod.load_answers(SIM_LOG)
-    recent = [r for r in rows if r.get("pred") is not None][-50:]
-    mean = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
-    return {"n": len(rows), "runs": len({r.get("run") for r in rows}), "recent_n": len(recent),
-            "hit_recent": mean([brainmod.hit_rate(r) for r in recent]),
-            "random": mean([len(brainmod.chosen_of(r)) / len(r["options"]) for r in recent])}
 
 
 def selftest():

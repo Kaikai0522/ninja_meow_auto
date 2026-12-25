@@ -1964,7 +1964,7 @@ class Panel(tk.Tk):
         elif cats and set(cats) - set(lv):
             out.append((f"忍術等級還有 {len(set(cats) - set(lv))} 個技能未讀取",
                         "讀取等級", lambda: self.show_page("選技能")))
-        if not self._sim_answers()[0]:
+        if not self._answered():
             out.append(("選卡尚未套用個人選法：請先在模擬選卡回答幾場", "開啟模擬選卡", self._open_picker))
         return out
 
@@ -2105,6 +2105,14 @@ class Panel(tk.Tk):
                      wraplength="5.2i").pack(side="left", fill="x", expand=True)
         if not self.check_box.winfo_manager():
             self.check_box.pack(fill="x", pady=(0, d(GAP)), before=self.status_box)
+
+    @staticmethod
+    def _answered():
+        """模擬選卡回答過沒有。每 3 秒查一次，所以不讀內容"""
+        try:
+            return SIM_LOG.stat().st_size > 0
+        except OSError:
+            return False
 
     @staticmethod
     def _sim_answers():

@@ -8,7 +8,6 @@
   depth       這個系列這場已經點了幾張（聚焦）
   big         這張是合成／進化卡（例如「陽電磁砲」= 太陽光線進化），這場還沒選過
   synergy     跨系列加成（需要另一個系列才會出的卡）
-  repeat      這張這場已經選過（技能卡會重複出現）
   boss_immune 這關的 Boss 免疫／吸收這張的屬性或技能，或 Boss 會飛、這張是土遁（打不到）。
               取最糟的那隻 Boss：吸收 = 1.5（打了反而幫 Boss 回血，這技能完全沒用）；
               免疫 = 0.25（使用者 2026-12-04：飾品的效果 75% 機率無視免疫，還打得到）；會飛打不到土遁 = 1
@@ -16,13 +15,12 @@
   boss_status 這張附帶的效果（冰凍、麻痺、燃燒…）Boss 免疫，或這張是穿透升級但 Boss 會投射體遮斷
   Boss 特性是關卡「?」裡點 Boss 頭像讀的（stageinfo.parse_traits），存在 state.stage.monsters[].traits
 
-學習：學到的選法 = logs/sim.jsonl 每一題照順序學過一遍的結果，不另外存檔。每答一題當場學會（約 2 毫秒），
+學習：學到的選法 = logs/sim.jsonl 每一題照順序學過一遍的結果，不另外存檔。每答一題當場學會（不到 1 毫秒），
 主迴圈和模擬選卡各自讀同一個紀錄檔，所以執行中的主迴圈下一次選卡就用新的。
-  - 每個角色分開學（Person）。沒回答過的角色先借「全部回答一起學」的當起點，答幾題後就是自己的。
-  - 每一格權重都記「平均」和「有多不確定」（Belief）：不確定的格子一題就動很多，答過很多次的才穩。
+  - 每個角色分開學，一人一份看法（Belief）。沒回答過的角色先借「全部回答一起學」的當起點，答幾題後就是自己的。
+  - 每一格權重都記「平均」和「有多不確定」：不確定的格子一題就動很多，答過很多次的才穩。
     同系列的升級卡起點就設成會一起動（FAM_VAR），所以沒出過的卡也猜得到。
-  - 換選法：每場開始時都懷疑一次「你從這場起換了選法」（機率 CHANGE），多開一份分數照舊、把握歸零的看法一起學，
-    之後哪一份猜得準就信哪一份。沒換選法時新開的那份猜不贏，不影響；換了就會很快蓋過舊的。
+  - 換選法：每答一題，對每一格的把握都鬆掉一點點（FORGET），所以永遠學得動，不用判斷你換了沒。
 沒有任何回答時用 DEFAULT_W（照規則手寫的）。做過哪些比較、為什麼是這些特徵，見 docs/dev/brain.md。
 """
 import json
@@ -40,7 +38,7 @@ ANSWERS = ROOT / "logs" / "sim.jsonl"  # 模擬選卡的回答（sim.py 寫的�
 # 局面特徵：(名稱, 日誌上的說法, 還沒回答過時的權重)
 STATE = [
     ("new_family", "開新系列", -0.2), ("crowd", "技能欄快滿", -0.8), ("depth", "聚焦同系列", 0.3),
-    ("big", "合成/進化", 1.5), ("synergy", "跨系列加成", 0.3), ("repeat", "再升級", 0.0),
+    ("big", "合成/進化", 1.5), ("synergy", "跨系列加成", 0.3),
     ("boss_immune", "Boss吸收/免疫", -2.5), ("boss_weak", "Boss弱點", 0.4), ("boss_status", "Boss不受這效果影響", -0.4),
 ]
 NAMES = [k for k, _, _ in STATE]
@@ -49,8 +47,7 @@ LABEL = {k: t for k, t, _ in STATE} | {"pref": "你的偏好", "ult": "角色大
 ULT, ULT_W = "ULT", 1.5  # 角色大招那一格、還沒回答過時的權重（選了大招卡才能施放）
 # 起點有多不確定（變異數）：局面特徵；同系列的卡一起動的部分（「獲得X」和 X 的升級卡只連動一半）；每張卡自己的部分
 STATE_VAR, FAM_VAR, FAM_HALF, CARD_VAR = 0.25, 2.0, 1.0, 1.0
-CHANGE = 0.1   # 每一場有多少機率是換了選法的第一場
-KEEP = 4       # 一個角色最多同時留幾份看法
+FORGET = 0.005  # 每答一題，學到的把握鬆掉多少（200 題都沒再問到的，只剩約三分之一）
 
 
 class _UltFamilies:
@@ -180,26 +177,16 @@ def state_from_snapshot(tree, snap, levels=None):
 
 
 # ---------- 回答紀錄 ----------
-def load_answers(path=ANSWERS):
-    """模擬選卡的回答：有選、至少 2 個選項的"""
-    out = []
-    try:
-        for line in Path(path).read_text(encoding="utf-8").splitlines():
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if chosen_of(d) and len(d.get("options") or []) >= 2:
-                out.append(d)
-    except OSError:
-        pass
-    return out
-
-
 def chosen_of(row, key="chosen"):
     """選了第幾張（list）：3 選 1 記一個數字、4 選 2 記兩個；沒記到是空的"""
     v = row.get(key)
     return [v] if isinstance(v, int) else list(v or [])
+
+
+def brief(row):
+    """這題的摘要（統計和「哪些題答過了」用）：哪一場、哪一題、預測對了幾成、隨機猜會對幾成。沒選卡的不算回答，是空的"""
+    c, n = chosen_of(row), len(row.get("options") or [])
+    return {"run": row.get("run"), "qid": row.get("qid"), "hit": hit_rate(row), "random": len(c) / n} if c and n >= 2 else {}
 
 
 def hit_rate(row):
@@ -215,64 +202,34 @@ def softmax(u):
 
 
 class Belief:
-    """對一組權重的看法：平均 m、有多不確定 S（高斯）。學一題會回傳新的，自己不變（收回上一題時直接用回舊的）。
-    S 每份約 270 KB，用 float32 存：準確率跟 float64 一樣，主迴圈少佔一半記憶體"""
-    __slots__ = ("m", "S")
+    """對一組權重的看法：平均 m、有多不確定 S（高斯）、學過幾題 n。學一題會回傳新的，自己不變（收回上一題時直接用回舊的）。
+    S 每份約 270 KB，用 float32 存、算：準確率跟 float64 一樣，快一倍、主迴圈少佔一半記憶體"""
+    __slots__ = ("m", "S", "n")
 
-    def __init__(self, m, S):
-        self.m, self.S = m, S
+    def __init__(self, m, S, n=0):
+        self.m, self.S, self.n = m, S, n
 
-    def learn(self, X, picked):
-        """學一題，回傳 (新的看法, 這個回答在意料之中的程度 0~1)。選的每一張各跟沒選的那些比一次（條件 logit，
-        拉普拉斯近似），4 選 2 = 兩題 3 選 1。只解「選項數 × 選項數」的小方程式，跟技能樹有幾張卡無關"""
-        G = self.S @ X.T
-        C, u0, k = X @ G, X @ self.m, len(X)
+    def learn(self, X, picked, S0):
+        """學一題（S0 = 完全沒把握時的 S）。選的每一張各跟沒選的那些比一次（條件 logit，拉普拉斯近似），
+        4 選 2 = 兩題 3 選 1。只解「選項數 × 選項數」的小方程式，跟技能樹有幾張卡無關"""
+        S, X = self.S + np.float32(FORGET) * (S0 - self.S), np.float32(X)
+        G = S @ X.T
+        C, u0, k = np.float64(X @ G), X @ self.m, len(X)
         sets = np.ones((len(picked), k))  # 每一次比較有哪幾張：這張選的 + 沒選的
         sets[:, picked] = np.eye(len(picked))
-        n = sets.sum(1)
-
-        def probs(u):
-            e = np.exp(u - u.max()) * sets
-            return e / e.sum(1, keepdims=True)
-
-        # 意料之中的程度：不確定的時候往平均拉（卡跟卡之間差多少才算不確定，大家一起高低不算）；選兩張取幾何平均
-        var = sets @ np.diag(C) / n - np.sum(sets @ C * sets, 1) / n ** 2
-        soft = np.array([probs(u0 / np.sqrt(1 + np.pi / 8 * 1.5 * max(v, 0.0)))[i, c]
-                         for i, (c, v) in enumerate(zip(picked, var))])
         hit = np.zeros(k)
         hit[picked] = 1
         a, eye = np.zeros(k), np.eye(k)
         for _ in range(25):  # 牛頓法，多半 4 次就收斂
-            P = probs(u0 + C @ a)
+            u = u0 + C @ a
+            P = np.exp(u - u.max()) * sets
+            P /= P.sum(1, keepdims=True)
             H = np.diag(P.sum(0)) - P.T @ P
             step = np.linalg.solve(eye + H @ C, hit - P.sum(0) - a)
             a = a + step
             if np.abs(step).max() < 1e-6:
                 break
-        S = np.float32(self.S - G @ np.linalg.solve(eye + H @ C, H) @ G.T)
-        return Belief(self.m + G @ a, S), float(np.prod(soft) ** (1 / len(picked)))
-
-
-class Person:
-    """一個角色的選法：幾份看法（Belief）和各自的可信度，最後面那份是「從最近一場起換了選法」的。一樣是學了回傳新的"""
-
-    def __init__(self, views, char=None, run=None):
-        self.views, self.char, self.run = views, char, run
-
-    def mean(self):
-        return sum(p * b.m for b, p in self.views)
-
-    def learn(self, X, picked, run, blank):
-        """blank = 完全沒把握時的 S"""
-        views = self.views
-        if self.run not in (None, run):  # 新的一場：有可能從這場起換了選法
-            views = sorted(views, key=lambda v: -v[1])[:KEEP - 1]
-            tot = sum(p for _, p in views)
-            m = sum(p / tot * b.m for b, p in views)
-            views = [(b, p / tot * (1 - CHANGE)) for b, p in views] + [(Belief(m, blank), CHANGE)]
-        views = [(new, p * max(hit, 1e-3)) for b, p in views for new, hit in [b.learn(X, picked)]]  # 1e-3：一次意外的回答不能決定一切
-        tot = sum(p for _, p in views)
-        return Person([(b, p / tot) for b, p in views], self.char, run)
+        return Belief(self.m + G @ a, S - G @ np.float32(np.linalg.solve(eye + H @ C, H)) @ G.T, self.n + 1)
 
 
 class Brain:
@@ -294,45 +251,51 @@ class Brain:
         self.S0[nf:-1, nf:-1] += (cat[:, None] == cat) * np.where(root[:, None] == root, FAM_VAR, FAM_HALF)
         self.S0 = np.float32(self.S0)
         self._forget()
-        self._stat = 0
+        self._stat = self._marks = 0
         self.refresh(cfg)
 
     # ---------- 跟上回答紀錄 ----------
     def _forget(self):
-        self.people, self.who = {}, {}  # 誰 → Person；大廳頭像編號、角色自帶的技能 → 誰
+        self.people = {}  # 誰（大廳頭像編號；不知道編號就用角色自帶的技能）→ 他的看法
+        self.kits = {}    # 角色自帶的技能 → 誰
         self.everyone = Belief(self.m0, self.S0)  # 全部角色的回答一起學，只拿來當新角色的起點
-        self.seen, self.run = [], None  # 學過的每一行、最後學的是哪一場
-        self.back = 0, self.people, self.who, self.everyone  # 那場從第幾行開始、開始之前的樣子
+        self.rows, self.run = [], None  # 讀過的每一行 (hash, brief 摘要)、最後學的是哪一場
+        self.back = 0, self.people, self.kits, self.everyone  # 那場從第幾行開始、開始之前的樣子
 
     def refresh(self, cfg):
         """設定、回答有變就跟上：新的回答接著學；有回答被收回（重選上一題）就退回這場開始之前，把這場再學一次"""
         self.cfg = cfg
+        marks = repr([cfg.get(k) for k in ("loadout_skills", "loadout_own", "loadout_sub")])
         try:
             st = ANSWERS.stat()
             stat = (st.st_mtime_ns, st.st_size)
-            if stat == self._stat:
+            if (stat, marks) == (self._stat, self._marks):
                 return
             lines = ANSWERS.read_text(encoding="utf-8", errors="replace").splitlines()
         except FileNotFoundError:
             stat, lines = None, []
         except OSError:  # 模擬選卡正好在換這個檔：先用學過的，下次再看
             return
-        self._stat = stat
-        seen = [hash(x) for x in lines]
-        n = next((i for i, (a, b) in enumerate(zip(seen, self.seen)) if a != b), min(len(seen), len(self.seen)))
-        if n < len(self.seen):
+        if marks != self._marks:  # 面板改了角色自帶的標記：沒記角色編號的回答要重新認是誰的
+            self._forget()
+        self._stat, self._marks = stat, marks
+        n = next((i for i, (x, (h, _)) in enumerate(zip(lines, self.rows)) if hash(x) != h), min(len(lines), len(self.rows)))
+        if n < len(self.rows):
             if n < self.back[0]:  # 改到更早的（合併卡片會改以前的紀錄）：全部重學
                 self._forget()
-            n, self.people, self.who, self.everyone = self.back
+            n, self.people, self.kits, self.everyone = self.back
+            del self.rows[n:]
         for i in range(n, len(lines)):
+            note = {}
             try:
                 r = json.loads(lines[i])
+                note = brief(r)
                 if r.get("run") != self.run:
-                    self.run, self.back = r.get("run"), (i, self.people, self.who, self.everyone)
+                    self.run, self.back = r.get("run"), (i, self.people, self.kits, self.everyone)
                 self._learn(r)
             except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
                 print(f"[warn] 模擬選卡第 {i + 1} 筆回答讀不懂，跳過：{e!r}")
-        self.seen = seen
+            self.rows.append((hash(lines[i]), note))
 
     def _learn(self, r):
         picked, opts = chosen_of(r), r.get("options") or []
@@ -341,35 +304,31 @@ class Brain:
         if not picked or not set(picked) <= set(ok) or len(ok) <= len(picked):
             return
         st = r["state"]
-        stage, own, start = st.get("stage") or {}, st.get("own"), st.get("start")
-        if own is None:  # 以前的紀錄沒記角色自帶哪幾個：用現在標的、技能一樣的那組
-            own = own_sub(self.cfg, start=start)[0]
+        stage, start = st.get("stage") or {}, st.get("start")
+        own = own_sub(self.cfg, start=start)[0]  # 用現在標的（技能一樣的那組）：回答之後才標、或改過標記，都還認得出是誰的
+        if own is None:
+            own = st.get("own")
         X = self.matrix([opts[j] for j in ok], state_from_snapshot(self.tree, st), stage, start)
         picked = [ok.index(j) for j in picked]
-        key, p, mine = self._find(stage.get("char"), own, start)
-        if p is None:
-            key, p = stage.get("char") or mine, Person([(Belief(self.everyone.m, self.S0), 1.0)])
-        p = p.learn(X, picked, r.get("run"), self.S0)
-        p.char = stage.get("char") or p.char
-        self.people = {**self.people, key: p}
-        self.who = {**self.who, mine: key} | ({p.char: key} if p.char else {})
-        self.everyone = self.everyone.learn(X, picked)[0]
+        old, kit = self._who(stage.get("char"), own, start)
+        key = stage.get("char") or old or kit
+        new, everyone = (b.learn(X, picked, self.S0) for b in (self.person(stage, own, start), self.everyone))
+        self.people = {**{k: b for k, b in self.people.items() if k != old}, key: new}  # 知道編號了就改用編號記
+        self.kits, self.everyone = {**self.kits, kit: key}, everyone
 
-    def _find(self, char, own, start):
-        """(誰, Person, 角色自帶的技能)：先看大廳頭像編號；不知道編號、或這個編號還沒回答過，就找角色自帶技能一樣的
-        （以前的回答沒記編號；是另一個編號的就不是同一個角色）"""
-        mine = frozenset(start or () if own is None else own)
-        key = self.who.get(char) if char else None
-        if key is None and mine:
-            key = self.who.get(mine)
-            if key is not None and char and self.people[key].char:
-                key = None
-        return key, self.people.get(key), mine
+    def _who(self, char, own, start):
+        """(誰, 角色自帶的技能)：先看大廳頭像編號；不知道編號、或這個編號還沒回答過，就找角色自帶技能一樣的
+        （以前的回答沒記編號；已經知道是另一個編號的就不是同一個角色）。沒回答過是 None"""
+        kit = frozenset(start or () if own is None else own)
+        if char in self.people:
+            return char, kit
+        key = self.kits.get(kit) if kit else None
+        return (None if char and isinstance(key, str) else key), kit
 
     def person(self, stage=None, own=None, start=None):
         """現在這個角色的選法；還沒回答過就是全部回答一起學的"""
-        p = self._find((stage or {}).get("char"), own, start)[1]
-        return p or Person([(Belief(self.everyone.m, self.S0), 1.0)])
+        key = self._who((stage or {}).get("char"), own, start)[0]
+        return self.people.get(key) or Belief(self.everyone.m, self.S0)
 
     # ---------- 特徵 ----------
     @staticmethod
@@ -402,7 +361,6 @@ class Brain:
                                               and self.tree.nodes[k].category == cat) / 6)
                     f["big"] = float(is_big(n) and not s.done(n.id))
                     f["synergy"] = float(bool(n.cross))
-                    f["repeat"] = float(s.done(n.id))
             for k, v in f.items():
                 x[NAMES.index(k)] = v
         return X
@@ -410,7 +368,7 @@ class Brain:
     # ---------- 選卡 ----------
     def choose(self, cards, s, start=None, stage=None, own=None):
         """回傳 (第幾張, [(總分, [(特徵, 貢獻), ...]), ...])"""
-        w = self.person(stage, own, start).mean()
+        w = self.person(stage, own, start).m
         nf, out = len(STATE), []
         for c, x in zip(cards, self.matrix(cards, s, stage, start)):
             parts = [("ult" if self.is_ult(c) else "pref", float(x[nf:] @ w[nf:]))]
@@ -428,22 +386,22 @@ class Brain:
 
     def likes(self, person):
         """[(系列, 分數)]，最想要的在前：這個角色對每個系列升級卡的平均分數，跟全部系列的平均比"""
-        w = person.mean()
+        w = person.m
         v = {c: float(w[ix].mean()) for c, ix in self.ups.items()}
         mid = sum(v.values()) / len(v)
         return sorted(((c, x - mid) for c, x in v.items()), key=lambda kv: -kv[1])
 
     def weights(self, person):
         """局面特徵的權重 {名稱: 權重}（跟 DEFAULT_W 比就知道更在意什麼）"""
-        return dict(zip(NAMES, map(float, person.mean())))
+        return dict(zip(NAMES, map(float, person.m)))
 
     # ---------- 出題 ----------
     def best_question(self, offers, goals, person):
         """這幾組卡問哪一組最有用：答了之後，實戰的選擇（goals：實戰出過的一批卡，見 goal_rows）會變得最確定的那組"""
-        S = person.views[-1][0].S
+        S = person.S
         GS, best = goals @ S, (-1.0, 0)
         for i, X in enumerate(offers):
-            p = softmax(X @ person.mean())
+            p = softmax(X @ person.m)
             H = np.diag(p) - np.outer(p, p)
             D = GS @ X.T
             v = float(np.sum((D @ np.linalg.solve(np.eye(len(X)) + H @ X @ S @ X.T, H)) * D))
