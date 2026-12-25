@@ -6,7 +6,7 @@
 
 1. 真實回答：把 logs/sim.jsonl 從第一題重來一遍，每題先猜再學，看猜中幾成、學一題多久。
    對照 = 紀錄裡的 pred（回答當時的程式猜的）。
-2. 換選法：從學到的選法抽出「模擬使用者」，照他的喜好回答真正的出題（sim.Session），從某一場起換選法。
+2. 換選法：從學到的選法抽出「模擬使用者」，照他的喜好回答真正的出題（sim.Quiz），從第 0 題起換選法。
    每隔幾題拿實戰出過的卡考一次（這些場次不拿來挑題），跟他換選法之前的準確率比。
    模擬使用者的喜好形狀跟 brain.py 假設的一樣，所以只能比「哪種做法學得快」，準確率本身以第 1 項為準。
 """
@@ -97,7 +97,7 @@ def exam(real, tree, char, rnd):
 def a_user(brain, char, rng):
     """模擬使用者的喜好：從這個角色學到的選法抽一個"""
     b = brain.people[char]
-    return rng.multivariate_normal(b.m, b.S, method="cholesky")
+    return rng.multivariate_normal(b.m, b.S, method="eigh")
 
 
 def new_taste(brain, w, k, rng):
@@ -144,22 +144,22 @@ def one_user(char, change, seed):
     tree, cfg = _W["tree"], _W["cfg"]
     with tempfile.TemporaryDirectory() as tmp:
         brainmod.ANSWERS = sim.SIM_LOG = Path(tmp) / "sim.jsonl"
-        sim.SESSION = Path(tmp) / "session.json"
         sim.SIM_LOG.write_bytes(_W["log"])
         b = copy.copy(_W["brain"])
         b.rows = list(b.rows)  # refresh 會直接改這個清單，別跟下一個模擬使用者共用
-        s = sim.Session(tree, cfg, b)
-        s.rnd = random.Random(seed)
         if char not in _W["exam"]:
             qs, used = exam(_W["real"], tree, char, random.Random(1))
-            _W["exam"][char] = used, [(q["need"], b.matrix([s.card_input(n) for n in q["offer"]],
+            _W["exam"][char] = used, [(q["need"], b.matrix([sim.card_input(tree, n) for n in q["offer"]],
                                                           brainmod.state_from_snapshot(tree, q["state"]),
                                                           q["state"].get("stage"), q["state"].get("start"))) for q in qs]
         used, qs = _W["exam"][char]
-        s.real = copy.copy(_W["real"])
-        s.real.runs = {k: v for k, v in s.real.runs.items() if k not in used}
-        s.real.sync = lambda: s.real
-        slots = [o["slot"] for o in s.loadout_options() if (o["char"] or {}).get("id") == char]
+        real = copy.copy(_W["real"])
+        real.runs = {k: v for k, v in real.runs.items() if k not in used}
+        real.sync = lambda: real
+        quiz = sim.Quiz(tree, cfg, b, real)
+        quiz.select(char)
+        quiz.rnd = random.Random(seed)
+        quiz.ask()
         rng = np.random.default_rng(seed)
         w0 = a_user(b, char, rng)
         w1 = w0 if CHANGES[change] == 0 else new_taste(b, w0, CHANGES[change], rng)
@@ -171,12 +171,9 @@ def one_user(char, change, seed):
         for i in range(ASK_AT[-1] + 1):
             if i in ASK_AT:
                 got[i] = score(w1)
-            if s.run.get("choosing") or s.run.get("done"):
-                s.wait()
-                s.new_run(slots[rng.integers(len(slots))])
-            X = b.matrix([s.card_input(n) for n in s.offer], s.state, s.stage_info(), s.run["start"])
+            u = quiz.X @ w1
             t = time.perf_counter()
-            last = s.pick(answer(rng, X @ w1, s.need))
+            last = quiz.pick(answer(rng, u, sim.NEED))
             slow = max(slow, time.perf_counter() - t)
             asked.append(len(set(last["pred"]) & set(last["chosen"])) / len(last["chosen"]))
     return got, float(np.mean(asked)), slow

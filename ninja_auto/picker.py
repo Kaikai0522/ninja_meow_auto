@@ -84,10 +84,19 @@ class App:
         cfg = load_cfg()
         self.brain = brainmod.Brain(self.tree, cfg)
         self.session = sim.Session(self.tree, cfg, self.brain)
+        self._quiz = None
 
     def fresh(self):
         self.session.cfg = cfg = load_cfg()
         self.brain.refresh(cfg)
+        if self._quiz:
+            self._quiz.refresh(cfg)
+
+    def quiz(self):
+        """新畫面（/quiz）的出題：打開那一頁才準備，要讀實戰紀錄"""
+        if self._quiz is None:
+            self._quiz = sim.Quiz(self.tree, self.session.cfg, self.brain, self.session.real)
+        return self._quiz
 
     def learn_view(self):
         """右側「程式學得怎樣」：預測準確率，和這場這個角色學到的選法"""
@@ -141,6 +150,12 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         if path == "/":
             return self._send(200, (ROOT / "picker.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/quiz":
+            return self._send(200, (ROOT / "quiz.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/quiz":
+            with APP.lock:
+                APP.fresh()
+                return self._send(200, APP.quiz().view())
         if path == "/favicon.png":
             got = _file(ROOT / "icon.png", "image/png")
             return self._send(*((200, *got) if got else (404, b"", "text/plain")))
@@ -203,10 +218,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "找不到這張卡"})
             with APP.lock:
                 APP.session.images = sim.card_images(APP.tree)
+                if APP._quiz:
+                    APP._quiz.images, APP._quiz.ult_imgs = APP.session.images, sim.ult_images()
             return self._send(200, {"cards": card_list()})
         with APP.lock:
             APP.fresh()
             s = APP.session
+            if u.path.startswith("/api/quiz/"):
+                q, ok = APP.quiz(), False
+                if u.path == "/api/quiz/char":
+                    ok = q.select(b.get("key"))
+                elif b.get("q") != q.asked:  # 題目已經換了（面板改過出戰組合、別的分頁答過）：不記，直接顯示現在這題
+                    ok = True
+                elif u.path == "/api/quiz/pick":
+                    ok = q.pick([int(i) for i in b.get("i") or []])
+                elif u.path == "/api/quiz/undo":
+                    ok = q.undo()
+                return self._send(200, q.view()) if ok else self._send(400, {"error": "畫面已過期，請重新整理"})
             if u.path == "/api/pick":
                 if s.pick([int(i) for i in b.get("i") or []]) is None:
                     return self._send(400, {"error": "這場已選完"})

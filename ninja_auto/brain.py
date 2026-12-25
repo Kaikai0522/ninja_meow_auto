@@ -14,6 +14,8 @@
   boss_weak   Boss 弱點 − 耐性（%/100），看這張的屬性、技能名、投射體
   boss_status 這張附帶的效果（冰凍、麻痺、燃燒…）Boss 免疫，或這張是穿透升級但 Boss 會投射體遮斷
   Boss 特性是關卡「?」裡點 Boss 頭像讀的（stageinfo.parse_traits），存在 state.stage.monsters[].traits
+除了 pref，其他都是看局面的，權重固定用 DEFAULT_W（照規則手寫的）、不從回答學：真實回答猜得一樣準，
+而且模擬選卡可以只問「想要哪張卡」，不用先看 Boss。
 
 學習：學到的選法 = logs/sim.jsonl 每一題照順序學過一遍的結果，不另外存檔。每答一題當場學會（不到 1 毫秒），
 主迴圈和模擬選卡各自讀同一個紀錄檔，所以執行中的主迴圈下一次選卡就用新的。
@@ -21,7 +23,7 @@
   - 每一格權重都記「平均」和「有多不確定」：不確定的格子一題就動很多，答過很多次的才穩。
     同系列的升級卡起點就設成會一起動（FAM_VAR），所以沒出過的卡也猜得到。
   - 換選法：每答一題，對每一格的把握都鬆掉一點點（FORGET），所以永遠學得動，不用判斷你換了沒。
-沒有任何回答時用 DEFAULT_W（照規則手寫的）。做過哪些比較、為什麼是這些特徵，見 docs/dev/brain.md。
+做過哪些比較、為什麼是這些特徵，見 docs/dev/brain.md。
 """
 import json
 import time
@@ -35,7 +37,7 @@ import tree as treemod
 ROOT = Path(__file__).resolve().parent
 ANSWERS = ROOT / "logs" / "sim.jsonl"  # 模擬選卡的回答（sim.py 寫的），一行一題
 
-# 局面特徵：(名稱, 日誌上的說法, 還沒回答過時的權重)
+# 局面特徵：(名稱, 日誌上的說法, 權重)
 STATE = [
     ("new_family", "開新系列", -0.2), ("crowd", "技能欄快滿", -0.8), ("depth", "聚焦同系列", 0.3),
     ("big", "合成/進化", 1.5), ("synergy", "跨系列加成", 0.3),
@@ -45,8 +47,10 @@ NAMES = [k for k, _, _ in STATE]
 DEFAULT_W = {k: w for k, _, w in STATE}
 LABEL = {k: t for k, t, _ in STATE} | {"pref": "你的偏好", "ult": "角色大招", "skip": "不選這種卡"}
 ULT, ULT_W = "ULT", 1.5  # 角色大招那一格、還沒回答過時的權重（選了大招卡才能施放）
-# 起點有多不確定（變異數）：局面特徵；同系列的卡一起動的部分（「獲得X」和 X 的升級卡只連動一半）；每張卡自己的部分
-STATE_VAR, FAM_VAR, FAM_HALF, CARD_VAR = 0.25, 2.0, 1.0, 1.0
+# 起點有多不確定（變異數）：角色大招；同系列的卡一起動的部分（「獲得X」和 X 的升級卡只連動一半）；每張卡自己的部分。
+# 局面特徵是 0：完全確定，所以怎麼學都不會動
+ULT_VAR, FAM_VAR, FAM_HALF, CARD_VAR = 2.25, 2.0, 1.0, 1.0
+REGRET = 0.85   # 差這麼多分 = 明顯不想要：同一題他有七成以上會選別張
 FORGET = 0.005  # 每答一題，學到的把握鬆掉多少（200 題都沒再問到的，只剩約三分之一）
 
 
@@ -247,7 +251,7 @@ class Brain:
         self.m0[:nf], self.m0[-1] = [w for _, _, w in STATE], ULT_W
         cat = np.array([tree.nodes[n].category for n in ids])
         root = np.array([tree.nodes[n].root for n in ids])
-        self.S0 = np.diag([STATE_VAR] * nf + [CARD_VAR] * len(ids) + [FAM_VAR + STATE_VAR])
+        self.S0 = np.diag([0.0] * nf + [CARD_VAR] * len(ids) + [ULT_VAR])
         self.S0[nf:-1, nf:-1] += (cat[:, None] == cat) * np.where(root[:, None] == root, FAM_VAR, FAM_HALF)
         self.S0 = np.float32(self.S0)
         self._forget()
@@ -407,6 +411,19 @@ class Brain:
             v = float(np.sum((D @ np.linalg.solve(np.eye(len(X)) + H @ X @ S @ X.T, H)) * D))
             best = max(best, (v, -i))
         return -best[1]
+
+    def unwanted(self, person, exam, draws):
+        """自動選技能有幾成會選到「他明顯不想要的」。真正的喜好不知道，就照這份看法抽很多個「可能的他」來估：
+        選的那幾張跟他最想要的那幾張，平均差超過 REGRET 分才算。exam：[(選幾張, 每張卡一列特徵)]；
+        draws：抽籤用的常態亂數（每次用同一份，數字才不會自己跳動）"""
+        nf, bad, n = len(STATE), 0.0, 0
+        L = np.linalg.cholesky(np.float64(person.S[nf:, nf:]) + 1e-6 * np.eye(len(person.m) - nf)) @ draws
+        for need, X in exam:
+            u = X @ person.m
+            U = u[:, None] + X[:, nf:] @ L
+            mine, best = U[np.argsort(-u)[:need]].sum(0), np.sort(U, 0)[-need:].sum(0)
+            bad, n = bad + float(((best - mine) / need > REGRET).mean()), n + 1
+        return bad / max(1, n)
 
     def goal_rows(self, rows):
         """[(cards, TreeState, stage, start)] → 每張卡跟同一組平均的差，疊成一個矩陣"""

@@ -20,11 +20,16 @@
   卡面用那張卡真的截圖；任務是 3 選 1、陰陽之鏡是 4 選 2。你的回答跟模擬的一樣寫進 sim.jsonl
   （by = "real"、qid 以 real- 開頭），一起學；答完顯示實戰時選了哪張。下一題的局面是實戰真的走下去的（不是照你選的）。
 """
+import copy
 import json
 import random
+import re
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
+
+import numpy as np
 
 import brain as brainmod
 import localdata
@@ -548,10 +553,7 @@ class Session:
         return pick
 
     def card_input(self, n):
-        """給 brain 的卡片（跟實戰一樣：node + 系列名；角色大招沒有 node）"""
-        if is_ult(n):
-            return {"node": None, "name": n[len(ULT):], "ult": True}
-        return {"node": n, "name": self.tree.nodes[n].category}
+        return card_input(self.tree, n)
 
     def label(self, n):
         return n[len(ULT):] if is_ult(n) else card_name(self.tree.nodes[n])
@@ -617,16 +619,7 @@ class Session:
         if not self.history:
             return False
         h = self.history[-1]
-        rows = SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else []
-        text = "".join(r + "\n" for r in rows if f'"qid": "{h["qid"]}"' not in r)
-        for wait in (0.05, 0.1, 0.2, 0.4, None):
-            try:
-                localdata.write_atomic(SIM_LOG, text)
-                break
-            except PermissionError:  # 主迴圈正好在讀（幾毫秒），Windows 不讓換掉：等一下再換
-                if wait is None:
-                    raise
-                time.sleep(wait)
+        drop_answer(h["qid"])
         self.history.pop()  # 檔案改好才算數：還是換不掉的話，再按一次就好
         self.brain.refresh(self.cfg)  # 收回那題學到的
         self.run["done"] = False
@@ -735,6 +728,278 @@ class Session:
                 "el": treemod.ELEMENT.get(n.category, ""), "desc": n.desc, "root": n.root,
                 "img": img or self.images.get(nid), "times": s.level(nid) if not n.root else 0,
                 "tags": [{"k": k, "t": x} for k, x in tags], "unlock": unlock[:6], "block": block[:6]}
+
+
+class Battle:
+    """模擬的一場走到哪：跟遊戲一樣從出戰組合的技能開始，只出現在拿得到的卡，選了什麼會影響後面出什麼
+    （選了「獲得太陽光線」，後面才會出太陽光線的升級卡）。選了卡回傳新的一份、自己不變，重選上一題直接用回舊的"""
+
+    def __init__(self, tree, cfg, start, ult, seen):
+        self.tree, self.cap, self.start = tree, max(1, int(cfg.get("max_trees", 5))), start
+        self.ult, self.seen = ult, seen  # 角色大招卡，選過就是 None；{新技能卡: 實戰出現過幾次}，常出現的多出
+        self.state, self.picks = treemod.TreeState(tree, cfg.get("skill_levels") or {}), 0
+        for c in start:
+            self.state.add_family(c)
+
+    def after(self, nids):
+        b = copy.copy(self)
+        b.state, b.picks = self.state.copy(), self.picks + len(nids)
+        for nid in nids:
+            if is_ult(nid):
+                b.ult = None
+            else:
+                b.state.take(nid)
+        return b
+
+    def deals(self, k, rnd):
+        """抽 k 組：([這些組會用到的卡], [每組是第幾張])。這場選滿了、或卡不夠出就沒有"""
+        s, free = self.state, self.cap - len(self.state.families)
+        cards, w, base = [], [], ROOT_W / (1 + sum(self.seen.values()) / len(self.tree.categories))
+        for nid, n in self.tree.nodes.items():
+            if s.can_take(nid) and (free > 0 if n.root else s.level(nid) < n.max_level):  # 選滿的不再出（實戰幾乎不會）
+                cards.append(nid)
+                w.append(base * (1 + self.seen[nid]) if n.root else UPGRADE_W)
+        out = [self._deal(cards, w, free, rnd) for _ in range(k if cards and self.picks < RUN_PICKS else 0)]
+        return cards + ([self.ult] if self.ult else []), [o for o in out if len(o) > NEED]
+
+    def _deal(self, cards, w, free, rnd):
+        """照出現機率抽 DEAL 張。新技能不超過技能欄的空格；同一張遊戲卡的不同級（月光折射之1、之2）、兩個系列都有的同名卡不同時出"""
+        out, used = [], set()
+        for i in rnd.choices(range(len(cards)), w, k=DEAL * 25):
+            n = self.tree.nodes[cards[i]]
+            name = cards[i] if n.root else re.sub(r"之\d+$", "", treemod._base(n.name))  # 暗影之爪增幅、暗影之爪快速是不同的卡
+            if name in used or (n.root and free <= 0):
+                continue
+            out.append(i)
+            used.add(name)
+            free -= n.root
+            if len(out) == DEAL:
+                break
+        if out and self.ult and rnd.random() < ULT_P:  # 角色大招卡不在技能樹裡，跟技能欄滿不滿無關
+            out[rnd.randrange(len(out))] = len(cards)
+        return out
+
+
+class Quiz:
+    """選一個角色，一題接一題問到換角色：每題出 DEAL 張、選 NEED 張，選滿 RUN_PICKS 張就自動從頭開始新的一場（Battle）。
+    不管 Boss：看局面的權重是固定的（brain.STATE），要學的只有「他想要哪張卡」。
+    夠不夠、該問哪張，看的是這個角色最近的實戰題目；沒進過關的新角色用模擬出的題目代替，所以也能先答"""
+    POOL = 300      # 用幾題實戰代表「這個角色會遇到的卡」
+    DRAWS = 200     # 估「夠不夠」時抽幾個「可能的他」
+    ENOUGH = 0.08   # 選到明顯不想要的低於這個比例 = 已足夠
+    STEP, FAR = 5, 100  # 「還差幾題」每 5 題算一次、最多算到 100 題
+    PART = 20       # 幾題記成同一場：收回上一題時，brain 會把那一場重學一次
+
+    def __init__(self, tree, cfg, brain, real=None):
+        self.tree, self.brain = tree, brain
+        self.real = real or Decisions(tree)
+        self.rnd = random.Random()
+        self.images, self.ult_imgs = card_images(tree), ult_images()
+        self.draws = np.random.default_rng(0).standard_normal((len(tree.nodes) + 1, self.DRAWS))
+        self._pools, self._rates, self._left = {}, {}, {}  # 角色 → 會遇到的卡；(看法, 估出來的比例)；(答過幾題, 還差幾題)
+        self.key = None
+        self._reset()
+        self.refresh(cfg)
+
+    def _reset(self):
+        self.battle, self.offer, self.history, self.last = None, [], [], None
+        self.asked = None  # 這一題的編號：網頁送回來的不一樣 = 他看到的不是這一題
+
+    # ---------- 角色 ----------
+    def refresh(self, cfg):
+        """換成最新的設定（面板可能剛改過出戰組合，下一場開始用）；正在問的角色不在了就換一個"""
+        self.cfg, self.chars = cfg, self._chars(cfg)
+        if self.key not in self.chars:
+            self.key = None
+            self._reset()
+            self.select(self.default())
+
+    def _chars(self, cfg):
+        """出戰組合填過技能的角色 {key: {"char", "own", "start", "name": 出戰組合名稱, "ult": 角色大招卡}}，照第幾組排；
+        同一個角色有好幾組就用第一組"""
+        names, hist = loadouts.load_names(), _by_mtime(_CHARS, RUNS, loadouts.char_history)
+        ults, cap, out = self.real.sync().ults, max(1, int(cfg.get("max_trees", 5))), {}
+        for k, sk in sorted((cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
+            start = [treemod.ALIAS.get(c, c) for c in sk or [] if self.tree.category_of(c)][:cap]
+            if start:
+                own = brainmod.own_sub(cfg, slot=int(k))[0]
+                char = loadouts.char_of(slot=int(k), cfg=cfg, names=names, hist=hist)
+                name = loadouts.norm(names[int(k) - 1]) if 0 < int(k) <= len(names) else ""
+                ult = ults.get(name)
+                out.setdefault(char or "+".join(sorted(own or start)),
+                               {"char": char, "own": own, "start": start,
+                                "name": name if name and not loadouts.is_numbered(name) else loadouts.label(int(k)),
+                                "ult": ULT + (ult.most_common(1)[0][0] if ult else brainmod.ULT_FAMILIES.GENERIC)})
+        return out
+
+    def default(self):
+        """一開始問誰：還不夠的角色裡最近在玩的；都夠了就是最近在玩的"""
+        played = {}
+        for qs in self.real.sync().runs.values():
+            if qs:
+                played[qs[-1]["char"]] = max(qs[-1]["time"], played.get(qs[-1]["char"], ""))
+        return max(self.chars, key=lambda k: (self.rate(k) >= self.ENOUGH, played.get(self.chars[k]["char"], "")), default=None)
+
+    def select(self, key):
+        """換角色。沒有這個角色就回傳 False"""
+        if key not in self.chars:
+            return False
+        for old in (self._pools, self._rates, self._left):  # 之後又打了幾場：重抓會遇到的卡
+            old.pop(key, None)
+        self._reset()
+        self.key = key
+        self.run = f"quiz-{time.strftime('%m%d-%H%M%S')}-{self.rnd.randrange(1000):03d}"
+        self.ask()
+        return True
+
+    def person(self, key):
+        c = self.chars[key]
+        return self.brain.person({"char": c["char"]}, c["own"], c["start"])
+
+    def rate(self, key):
+        """估計自動選技能有幾成會選到這個角色明顯不想要的卡（brain.unwanted）；這個角色沒有新的回答就用上次算的"""
+        p = self.person(key)
+        if self._rates.get(key, (None,))[0] is not p.m:
+            self._rates[key] = p.m, self.brain.unwanted(p, self.pool(key)["exam"], self.draws)
+        return self._rates[key][1]
+
+    def left(self, key):
+        """估計還要答幾題才夠（0 = 已足夠）：照現在的看法抽一個「可能的他」一直答下去，每 STEP 題看一次。
+        算過就每答一題少一題，數完還不夠才再算（一次可能要 1 秒）"""
+        if self.rate(key) < self.ENOUGH:
+            return 0
+        p, c, pool = self.person(key), self.chars[key], self.pool(key)
+        at, n = self._left.get(key, (p.n, 0))
+        if p.n - at >= n:
+            at, n, q, b, rnd, rng = p.n, 0, p, None, random.Random(0), np.random.default_rng(0)
+            w = rng.multivariate_normal(p.m, p.S, method="eigh")
+            while n < self.FAR and (n == 0 or self.brain.unwanted(q, pool["exam"], self.draws) >= self.ENOUGH):
+                for _ in range(self.STEP):
+                    b, offer, X = self._next(b, c, q, pool["goals"], pool["seen"], rnd)
+                    got = list(np.argsort(-(X @ w + rng.gumbel(size=len(X))))[:NEED])
+                    q, b = q.learn(X, got, self.brain.S0), b.after([offer[i] for i in got])
+                n += self.STEP
+            self._left[key] = at, n
+        return n - (p.n - at)
+
+    # ---------- 出題 ----------
+    def pool(self, key):
+        """這個角色會遇到的題目：{"exam": [(選幾張, 每張卡一列特徵)], "goals": 挑題的目標}"""
+        if key not in self._pools:
+            c, rnd = self.chars[key], random.Random(0)
+            real = self.real.sync().recent(c["char"], self.POOL, rnd)
+            exam = [(q["need"], self.brain.matrix([card_input(self.tree, x) for x in q["offer"]],
+                                                  brainmod.state_from_snapshot(self.tree, q["state"]), q["state"].get("stage"), q["state"].get("start")))
+                    for q in real]
+            seen = Counter(x for q in real for x in q["offer"] if not is_ult(x) and self.tree.nodes[x].root)
+            b, p, rng = None, self.person(key), np.random.default_rng(0)
+            while len(exam) < self.POOL:  # 實戰題目不夠：照現在猜的選法模擬幾場來補
+                b, offer, X = self._next(b, c, p, None, seen, rnd)
+                exam.append((NEED, X))
+                b = b.after([offer[i] for i in np.argsort(-(X @ p.m + rng.gumbel(size=len(X))))[:NEED]])
+            self._pools[key] = {"exam": exam, "seen": seen, "goals": np.vstack([X - X.mean(0) for _, X in exam[:GOALS]])}
+        return self._pools[key]
+
+    def _next(self, b, c, person, goals, seen, rnd):
+        """b 這場的下一題：抽 TRY 組，挑答了之後最能讓實戰選擇變確定的那組（沒給 goals 就用抽到的第一組）。
+        還沒開始、或這場選完了就開新的一場。回傳 (哪一場, 出的卡, 每張卡一列特徵)"""
+        cards, offers = b.deals(TRY if goals is not None else 1, rnd) if b else ([], [])
+        if not offers:
+            b = Battle(self.tree, self.cfg, c["start"], c["ult"], seen)
+            while not offers:
+                cards, offers = b.deals(TRY, rnd)
+        X = self.brain.matrix([card_input(self.tree, x) for x in cards], b.state, None, c["start"])
+        o = offers[self.brain.best_question([X[o] for o in offers], goals, person) if goals is not None else 0]
+        return b, [cards[i] for i in o], X[o]
+
+    def ask(self):
+        """出下一題"""
+        p = self.pool(self.key)
+        self.battle, self.offer, self.X = self._next(self.battle, self.chars[self.key], self.person(self.key), p["goals"], p["seen"], self.rnd)
+        self.asked = uuid.uuid4().hex
+
+    # ---------- 回答 ----------
+    def pick(self, chosen):
+        """回答一題：chosen = 選了第幾張的 list（剛好 NEED 張）。先記下選之前的預測，再學，再出下一題"""
+        if len(set(chosen)) != NEED or not all(0 <= i < len(self.offer) for i in chosen):
+            return None
+        c, b, n = self.chars[self.key], self.battle, len(self.history)
+        pred = [int(i) for i in np.argsort(-(self.X @ self.person(self.key).m))[:NEED]]
+        run = f"{self.run}-{n // self.PART}"
+        row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "qid": f"{run}-{n}", "run": run,
+               "state": {"start": b.start, "own": c["own"], **b.state.to_json(), "picks": b.picks,
+                         "stage": {"char": c["char"]} if c["char"] else None},
+               "options": [{"node": None, "family": i[len(ULT):], "ult": True} if is_ult(i) else
+                           {"node": i, "family": self.tree.nodes[i].category} for i in self.offer],
+               "chosen": chosen, "pred": pred, "by": "quiz"}
+        LOGS.mkdir(exist_ok=True)
+        with open(SIM_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.brain.refresh(self.cfg)
+        self.history.append((row["qid"], b, self.offer, self.X, self.asked))
+        self.last = {"chosen": chosen, "pred": pred}
+        self.battle = b.after([self.offer[i] for i in chosen])
+        self.ask()
+        return self.last
+
+    def undo(self):
+        """重選上一題：拿掉那筆回答，回到那時候的狀態、同一組卡再出一次"""
+        if not self.history:
+            return False
+        drop_answer(self.history[-1][0])
+        _, self.battle, self.offer, self.X, self.asked = self.history.pop()  # 檔案改好才算數：換不掉的話再按一次就好
+        self.brain.refresh(self.cfg)
+        self.last = None
+        return True
+
+    # ---------- 給網頁 ----------
+    def view(self):
+        chars = [{"key": k, "name": c["name"], "char": c["char"], "icon": icon_of((c["own"] or c["start"])[0]), "left": self.left(k)}
+                 for k, c in self.chars.items()]
+        s = self.battle.state if self.battle else None
+        return {"chars": chars, "key": self.key, "q": self.asked, "need": NEED, "offer": [self.card_view(i) for i in self.offer],
+                "bar": [{"name": f, "icon": icon_of(f), "ups": self._ups(f)} for f in s.families] if s else [],
+                "cap": self.battle.cap if s else 0, "can_undo": bool(self.history)}
+
+    def _ups(self, cat):
+        """這個技能這場升級過幾次"""
+        return sum(v for k, v in self.battle.state.taken.items() if self.tree.nodes[k].category == cat and not self.tree.nodes[k].root)
+
+    def card_view(self, nid):
+        if is_ult(nid):
+            return {"name": nid[len(ULT):], "icon": icon_of(nid[len(ULT):]), "img": self.ult_imgs.get(nid[len(ULT):]),
+                    "desc": "角色大招", "ups": None, "open": [], "block": []}
+        n, s = self.tree.nodes[nid], self.battle.state
+        v = {**self._small(nid), "ups": None if n.root else self._ups(n.category), "open": [], "block": []}
+        if not n.root:  # 選了才會出現的卡、選了就不會再出的卡
+            now, then = set(s.available()), self.battle.after([nid]).state.available()
+            v["open"] = [self._small(m) for m in then if m not in now and not self.tree.nodes[m].root]
+            v["block"] = [self._small(m) for m in s.would_block(nid)]
+        return v
+
+    def _small(self, nid):
+        n = self.tree.nodes[nid]
+        return {"name": card_name(n), "icon": icon_of(n.category), "img": self.images.get(nid), "desc": n.desc}
+
+
+def card_input(tree, n):
+    """給 brain 的卡片（跟實戰一樣：node + 系列名；角色大招沒有 node）"""
+    if is_ult(n):
+        return {"node": None, "name": n[len(ULT):], "ult": True}
+    return {"node": n, "name": tree.nodes[n].category}
+
+
+def drop_answer(qid):
+    """從紀錄檔拿掉一題回答"""
+    rows = SIM_LOG.read_text(encoding="utf-8").splitlines() if SIM_LOG.exists() else []
+    text = "".join(r + "\n" for r in rows if f'"qid": "{qid}"' not in r)
+    for wait in (0.05, 0.1, 0.2, 0.4, None):
+        try:
+            return localdata.write_atomic(SIM_LOG, text)
+        except PermissionError:  # 主迴圈正好在讀（幾毫秒），Windows 不讓換掉：等一下再換
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def card_name(n):
