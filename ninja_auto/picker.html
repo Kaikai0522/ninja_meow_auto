@@ -104,7 +104,7 @@
   .none { color: var(--dim); font-size: 13px; }
   .trail { display: flex; gap: 4px; flex-wrap: wrap; max-height: 48px; overflow: hidden; }
 
-  /* 三張卡 */
+  /* 出的卡 */
   .opts { flex: 1; min-height: 210px; display: flex; gap: 20px; justify-content: center; align-items: flex-start; padding: 14px 0 4px; }
   /* 視窗太矮、直的放不下時：說明放卡面右邊（fitCards 切換） */
   .opts.side .opt { flex-direction: row; align-items: flex-start; gap: 10px; }
@@ -116,7 +116,7 @@
          display: flex; flex-direction: column; gap: 6px; border-radius: var(--r-xl); }
   .opt .face { position: relative; aspect-ratio: 430 / 760; flex: none; border-radius: 22px; outline: 3px solid transparent; overflow: hidden;
                background: var(--card); transition: transform .18s var(--ease), outline-color .18s var(--ease); }
-  .opt:hover .face, .opt:focus-visible .face { outline-color: var(--primary); transform: translateY(-4px); }
+  .opt:hover .face, .opt:focus-visible .face, .opt.on .face { outline-color: var(--primary); transform: translateY(-4px); }
   .opt .face img.shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
   /* 截圖上的等級（例如 1»2）是當時那場的，蓋掉換成這場的 */
   .opt .lvband { position: absolute; left: 0; right: 0; top: 61.7%; transform: translateY(-50%); text-align: center;
@@ -128,6 +128,7 @@
             display: grid; place-items: center; border: 1px solid var(--line); border-bottom-width: 3px;
             transition: color .18s var(--ease), border-color .18s var(--ease); }
   .opt:hover .k, .opt:focus-visible .k { color: var(--primary); border-color: var(--primary); }
+  .opt.on .k { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }  /* 選兩張時，已經選的那張 */
   /* 沒有截圖時的文字卡 */
   .tcard { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px 14px;
            background: linear-gradient(#3A3F4E 0 34%, #23262E 34%); text-align: center; }
@@ -201,8 +202,6 @@
   .state { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex: none; }
   .dot.on { background: var(--ok); }
-  .dot.busy { background: var(--warn); animation: blink 1s infinite; }
-  @keyframes blink { 50% { opacity: .3; } }
   .fam { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 0; }
   .fam img { width: 22px; height: 22px; border-radius: 50%; background: #D9D9D9; }
   .fam .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; }
@@ -327,8 +326,6 @@
     <div class="box">
       <div class="state"><span class="dot" id="applyDot"></span><span id="applyText"></span></div>
       <div class="note" id="trainNote" style="margin-top:4px"></div>
-      <div class="note" id="cvNote" style="margin-top:4px"></div>
-      <button class="btn" id="train" style="margin-top:10px">立即學習</button>
     </div>
     <div class="box" id="likeBox" hidden>
       <h3>最想要的技能</h3>
@@ -348,9 +345,9 @@
   <p class="lead2">此處選的卡會用來調整「自動選技能」的選法，<b>不需開啟遊戲</b>。</p>
   <div class="step"><span class="n">1</span><div><b>選擇出戰組合</b><span>和進關前一樣，先看這關的 Boss，再選一組在控制面板「出戰組合」頁填好技能的組，該組技能就是這場的開場技能。</span></div></div>
   <div class="step"><span class="n">2</span><div><b>查看目前狀況</b><span>上方是技能欄（開場技能＋這場學到的）和這關的 Boss（紅字＝會吸收、黃字＝免疫、綠字＝弱點）。</span></div></div>
-  <div class="step"><span class="n">3</span><div><b>選卡</b><span>和遊戲一樣，每次升級出現 3 張卡。選擇實際會選的那張，或按 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>。選完技能欄會更新，下一輪的卡也會跟著改變。</span></div></div>
-  <div class="step"><span class="n">4</span><div><b>一場 18 次選卡</b><span>選完後按 <kbd>Enter</kbd> 開始下一場：換 Boss，再選一組出戰組合（可按數字鍵）。全程可只用鍵盤操作。選錯時按「重選上一題」（<kbd>Z</kbd>）。</span></div></div>
-  <div class="step"><span class="n">5</span><div><b>自動學習</b><span>每回答 10 題學習一次；比預設選法準確時套用到「自動選技能」，執行中也會立即更新。預測準確率顯示在右側。</span></div></div>
+  <div class="step"><span class="n">3</span><div><b>選卡</b><span>和陰陽之鏡一樣，每次出現 4 張卡。選擇實際會選的 2 張，或按 <kbd>1</kbd>～<kbd>4</kbd>。選完技能欄會更新，下一輪的卡也會跟著改變。</span></div></div>
+  <div class="step"><span class="n">4</span><div><b>一場 9 次選卡</b><span>選完後按 <kbd>Enter</kbd> 開始下一場：換 Boss，再選一組出戰組合（可按數字鍵）。全程可只用鍵盤操作。選錯時按「重選上一題」（<kbd>Z</kbd>）。</span></div></div>
+  <div class="step"><span class="n">5</span><div><b>自動學習</b><span>每回答 1 題學習一次，並套用到「自動選技能」，執行中也會立即更新。預測準確率顯示在右側。</span></div></div>
   <div class="tip">卡片下方的標籤只列出事實（例如「Boss 會吸收」「選了會封鎖某張卡」），並非建議。請依自己的判斷選擇，不確定時選平常習慣的。</div>
   <button class="btn fill" id="gOk">開始選卡</button>
 </div></div>
@@ -371,8 +368,10 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const names = xs => xs.map(x => `「${x}」`).join("");
+const same = xs => xs.length > 1 ? `實戰也選這 ${xs.length} 張` : "實戰也選這張";
 const pct = v => v == null ? "—" : Math.round(v * 100) + "%";
-let V = null, busy = false, page = "play", toastT = 0, cards = [], prevFams = [];
+let V = null, chosen = [], busy = false, page = "play", toastT = 0, cards = [], prevFams = [];
 const skillImg = n => `/skill/${encodeURIComponent(n)}.png`;
 
 function toast(msg) {
@@ -417,12 +416,12 @@ const charName = c => c.name || (c.ult ? `（大招 ${c.ult}）` : c.id);
 // 數字鍵提示：1～3 個就一顆顆列出來，多了寫 1～n（數字鍵只到 9）
 const KEYS = n => (n = Math.min(9, Math.max(1, n))) <= 3
   ? Array.from({ length: n }, (_, i) => `<kbd>${i + 1}</kbd>`).join(" ") : `<kbd>1</kbd>～<kbd>${n}</kbd>`;
-const HOWTO = $("howto").innerHTML;
+const PICK2 = n => n > 1 ? `（${n} 張）` : "";
 function render(v) {
-  V = v;
+  V = v; chosen = [];
   const s = v.sim, r = s.run;
   const lo = r.loadout ? `・第 ${r.loadout.slot} 組${r.loadout.name ? "「" + r.loadout.name + "」" : ""}` : "";
-  const rl = r.real ? `實戰・第 ${r.real.stage ?? "?"} 關${r.real.outcome ? "（" + r.real.outcome + "）" : ""}${lo}` : "";
+  const rl = r.real ? `實戰・${r.real.mirror ? "陰陽之鏡" : `第 ${r.real.stage ?? "?"} 關`}${r.real.outcome ? "（" + r.real.outcome + "）" : ""}${lo}` : "";
   $("title").textContent = r.choosing ? `第 ${r.no} 場・先選出戰組合`
     : r.real ? (r.done ? `${rl}・已答完` : `${rl}・第 ${r.pick}／${r.total} 題`)
     : r.done ? `第 ${r.no} 場・已完成${lo}` : `第 ${r.no} 場${lo}・第 ${r.pick}／${r.total} 次選卡`;
@@ -504,15 +503,16 @@ function render(v) {
     $("nextRun").onclick = newRun;
   } else {
     $("howto").hidden = false;
-    $("howto").innerHTML = r.real ? `以下是實戰出現過的卡，局面和當時相同。<b>選擇會選的技能</b>，回答後顯示實戰時選了哪張。` : HOWTO;
+    $("howto").innerHTML = r.real ? `以下是實戰出現過的卡，局面和當時相同。<b>選擇會選的技能${PICK2(s.need)}</b>，回答後顯示實戰時選了哪張。`
+      : `依照目前的技能欄和 Boss，<b>選擇在遊戲中會選的技能${PICK2(s.need)}</b>。`;
     $("opts").innerHTML = s.offer.map((c, i) => cardHtml(c, i)).join("") || `<div class="empty">已無可出現的卡，按 <kbd>Enter</kbd> 換一場。</div>`;
-    $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => pick(+el.dataset.i));
+    $("opts").querySelectorAll(".opt").forEach(el => el.onclick = () => toggle(+el.dataset.i));
   }
   if ($("realGo")) $("realGo").onclick = realRun;
   // 最下面的鍵盤說明：只列這個畫面按得到的鍵
   const ks = r.choosing ? [`${KEYS(s.loadouts.length)} 選出戰組合`, `<kbd>N</kbd> 換一場`]
     : r.done ? [`<kbd>Enter</kbd> ${r.real && s.real_left && s.real_left.runs ? "下一場實戰" : "下一場"}`]
-    : s.offer.length ? [`${KEYS(s.offer.length)} 選卡`] : [`<kbd>Enter</kbd> 換一場`];
+    : s.offer.length ? [`${KEYS(s.offer.length)} 選卡${PICK2(s.need)}`] : [`<kbd>Enter</kbd> 換一場`];
   if (s.can_undo) ks.push(`<kbd>Z</kbd> 重選上一題`);
   if ($("realGo") && !(r.done && r.real)) ks.push(`<kbd>R</kbd> 實戰題目`);
   $("kbd").innerHTML = ks.join(`<span class="sep"></span>`);
@@ -546,7 +546,7 @@ function cardHtml(c, i) {
   const lines = [];
   if (c.unlock.length) lines.push(`<div class="ln" title="${esc(c.unlock.join("、"))}"><b>選了會開放：</b>${esc(c.unlock.join("、"))}</div>`);
   if (c.block.length) lines.push(`<div class="ln" title="${esc(c.block.join("、"))}" style="color:var(--warn)"><b>選了會封鎖：</b>${esc(c.block.join("、"))}</div>`);
-  return `<button class="opt" data-i="${i}" aria-label="選第 ${i + 1} 張：${esc(c.name)}">
+  return `<button class="opt" data-i="${i}" aria-pressed="false" aria-label="選第 ${i + 1} 張：${esc(c.name)}">
     <span class="k" aria-hidden="true">${i + 1}</span>
     <div class="face" data-text="${esc(text)}">${face}</div>
     <div class="meta">
@@ -556,19 +556,28 @@ function cardHtml(c, i) {
     </div></button>`;
 }
 
-async function pick(i) {
+/* 點一張（再點一次取消）；點滿這題要選的張數就送出 */
+function toggle(i) {
   if (busy || !V || V.sim.run.done || guideOn()) return;
+  mark(chosen.includes(i) ? chosen.filter(x => x !== i) : [...chosen, i]);
+  if (chosen.length >= V.sim.need) pick();
+}
+function mark(ix) {
+  chosen = ix;
+  $("opts").querySelectorAll(".opt").forEach(el => {
+    const on = ix.includes(+el.dataset.i);
+    el.classList.toggle("on", on); el.setAttribute("aria-pressed", on);
+  });
+}
+async function pick() {
   busy = true;
   try {
-    const name = V.sim.offer[i].name;
-    const v = await api("/api/pick", { i });
+    const v = await api("/api/pick", { i: chosen });
     render(v);
     const l = v.sim.last;
-    if (v.learn.training) setTimeout(refresh, 2000);
-    const rt = l && l.real ? (l.real_same ? "・實戰也選這張" : `・實戰時選了「${l.real}」`) : "";
-    if (l && l.pred) toast((l.hit ? `已選「${name}」・預測相同` : `已選「${name}」・預測為「${l.pred}」`) + rt);
-    else toast(`已選「${name}」${rt}`);
-  } catch (e) { toast(e.message); }
+    toast(`已選${names(l.chosen)}・` + (l.hit ? "預測相同" : `預測為${names(l.pred)}`)
+      + (l.real ? (l.real_same ? `・${same(l.real)}` : `・實戰時選了${names(l.real)}`) : ""));
+  } catch (e) { mark([]); toast(e.message); }
   busy = false;
 }
 async function undo() {
@@ -603,23 +612,16 @@ function renderLearn(L, last) {
   $("hitNote").textContent = L.hit_recent == null ? "回答幾題後顯示準確率。預測在回答前進行，數字為實際結果。"
     : `隨機猜約 ${pct(L.random)}（直線）。越往右預測越準。`;
   const lb = $("last");
-  if (last && last.pred) {
+  if (last) {
     lb.hidden = false;
     lb.className = "last " + (last.hit ? "hit" : "miss");
-    lb.innerHTML = (last.hit ? `上一題：選擇「${esc(last.chosen)}」，預測相同 ✓` : `上一題：選擇「${esc(last.chosen)}」，預測為「${esc(last.pred)}」`)
-      + (last.real ? (last.real_same ? "；實戰也選這張" : `；實戰時選了「${esc(last.real)}」`) : "");
+    lb.textContent = `上一題：選擇${names(last.chosen)}，` + (last.hit ? "預測相同 ✓" : `預測為${names(last.pred)}`)
+      + (last.real ? (last.real_same ? `；${same(last.real)}` : `；實戰時選了${names(last.real)}`) : "");
   } else lb.hidden = true;
 
-  $("applyDot").className = "dot " + (L.training ? "busy" : L.applied ? "on" : "");
-  $("applyText").textContent = L.training ? "學習中…" : L.applied ? "已套用到自動選技能"
-    : L.report ? (L.report.cv ? "尚未套用：學習結果尚未比預設選法準確（自動選技能使用預設選法）"
-    : "尚未套用：答滿 2 場才能測試，比預設選法準確時套用（自動選技能使用預設選法）") : "尚未學習（自動選技能使用預設選法）";
-  $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）・再回答 ${L.next} 題自動學習` : `每回答 ${L.every} 題自動學習一次`;
-  const rp = L.report;
-  $("cvNote").textContent = L.error ? `上次學習失敗：${L.error}` : rp && rp.cv
-    ? `上次學習（${rp.time}）用未學習過的場次測試：個人選法準確率 ${pct(rp.cv.learned)}，預設選法 ${pct(rp.cv.default)}`
-    : rp ? `上次學習：${rp.time}（答滿 2 場才能測試）` : "";
-  $("train").disabled = !L.n || L.training;
+  $("applyDot").className = "dot " + (L.n ? "on" : "");
+  $("applyText").textContent = L.n ? "已套用到自動選技能" : "尚未學習（自動選技能使用預設選法）";
+  $("trainNote").textContent = L.n ? `已回答 ${L.n} 題（${L.runs} 場）` : "";
 
   const famRow = (f, max, neg) => `<div class="fam ${neg ? "neg" : ""}"><img src="${skillImg(f.icon)}" alt="" onerror="this.style.visibility='hidden'">
     <span style="width:72px">${esc(f.name)}</span><span class="bar"><i style="width:${Math.min(100, Math.abs(f.v) / max * 100)}%"></i></span></div>`;
@@ -631,14 +633,7 @@ function renderLearn(L, last) {
   $("wBox").hidden = !L.weights.length;
   $("weights").innerHTML = L.weights.map(w => `<div class="wl">${w.d > 0 ? "更在意" : "較不在意"} <b>${esc(w.name)}</b></div>`).join("");
 }
-$("train").onclick = async () => {
-  try { render(await api("/api/train", {})); toast("開始學習，數秒後顯示結果"); setTimeout(refresh, 2500); } catch (e) { toast(e.message); }
-};
-async function refresh() {
-  const v = await api("/api/sim");
-  render(v);
-  if (v.learn.training) setTimeout(refresh, 2000);
-}
+async function refresh() { render(await api("/api/sim")); }
 
 /* ---------- 卡片頁 ---------- */
 async function loadCards() { cards = (await api("/api/cards")).cards; renderGrid(); }
@@ -687,7 +682,7 @@ async function cardOp(path, body, msg) {
 $("mClose").onclick = closeModal;
 $("modal").onclick = e => { if (e.target === $("modal")) closeModal(); };
 
-/* Enter：做畫面上的主要動作（實心按鈕），配合 1／2／3 不用滑鼠一直選下去。
+/* Enter：做畫面上的主要動作（實心按鈕），配合數字鍵不用滑鼠一直選下去。
    實戰題目答完、還有沒答的實戰就接著答實戰 */
 function primary() {
   const s = V.sim, r = s.run;
@@ -711,7 +706,7 @@ document.addEventListener("keydown", e => {
     else if (e.key === "n" || e.key === "N") newRun();
     return;
   }
-  if (n >= 1 && n <= V.sim.offer.length) pick(n - 1);
+  if (n >= 1 && n <= V.sim.offer.length) toggle(n - 1);
   else if (e.key === "z" || e.key === "Z") undo();
   else if ((e.key === "n" || e.key === "N") && V.sim.run.done) newRun();
 });

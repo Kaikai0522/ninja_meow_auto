@@ -133,7 +133,6 @@ PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊
 )
 TREE_FILE = ROOT / "data" / "skill_tree.json"
 SIM_LOG = ROOT / "logs" / "sim.jsonl"          # 模擬選卡的回答（picker.py / sim.py 寫的）
-SIM_REPORT = ROOT / "logs" / "sim_model.json"  # 上次學習的結果
 BOSS_STORE = localdata.Store("monsters")   # Boss 特性（stageinfo.Gallery 寫的；共用 monsters/ + 本機 local/monsters/）
 LOADOUTS = ROOT / "logs" / "loadouts.json"     # 從遊戲配裝選單讀到的名稱（loadouts.save_names 寫的）
 RUNS = ROOT / "logs" / "runs.jsonl"
@@ -601,8 +600,8 @@ class Panel(tk.Tk):
                        "讀取忍術等級", lambda: self._run_tool("levels", "--levels"))
         self._last_box.pack(fill="x", pady=(0, g))
         self._tool_box(right, "train", "學習個人選法",
-                       "在模擬戰鬥中選卡，不需開啟遊戲。學習結果比預設選法準確時自動套用。",
-                       ["按下方按鈕開啟網頁", "選擇想選的技能", "每回答 10 題自動學習一次"],
+                       "在模擬戰鬥中選卡，不需開啟遊戲。學習結果自動套用。",
+                       ["按下方按鈕開啟網頁", "選擇想選的技能", "每回答 1 題自動學習一次"],
                        "開啟模擬選卡", self._open_picker).pack(fill="x", pady=(0, g))
         self._levels_editor(right)
         self._refresh_tools()
@@ -1950,11 +1949,8 @@ class Panel(tk.Tk):
         elif cats and set(cats) - set(lv):
             out.append((f"忍術等級還有 {len(set(cats) - set(lv))} 個技能未讀取",
                         "讀取等級", lambda: self.show_page("選技能")))
-        if not self._taste_applied(cfg):
-            n, runs, _ = self._sim_answers()
-            out.append(((f"選卡尚未套用個人選法：已回答 {n} 題（{len(runs)} 場），比預設選法準確後才會套用"
-                         if n else "選卡尚未套用個人選法：請先在模擬選卡回答幾場"),
-                        "開啟模擬選卡", self._open_picker))
+        if not self._sim_answers()[0]:
+            out.append(("選卡尚未套用個人選法：請先在模擬選卡回答幾場", "開啟模擬選卡", self._open_picker))
         return out
 
     @staticmethod
@@ -2097,7 +2093,7 @@ class Panel(tk.Tk):
 
     @staticmethod
     def _sim_answers():
-        """模擬選卡的回答：(題數, 場次 id 的集合, 程式事先猜中與否的清單)"""
+        """模擬選卡的回答：(題數, 場次 id 的集合, 每題 (預測對了幾成, 隨機猜會對幾成) 的清單)；4 選 2 記的是兩個編號"""
         n, runs, graded = 0, set(), []
         try:
             for line in SIM_LOG.read_text(encoding="utf-8").splitlines():
@@ -2105,19 +2101,15 @@ class Panel(tk.Tk):
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(rec.get("chosen"), int):
+                picked, pred = ({v} if isinstance(v, int) else set(v or []) for v in (rec.get("chosen"), rec.get("pred")))
+                if picked:
                     n += 1
                     runs.add(rec.get("run"))
-                    if rec.get("pred") is not None:
-                        graded.append(rec["pred"] == rec["chosen"])
+                    if pred:
+                        graded.append((len(picked & pred) / len(picked), len(picked) / max(1, len(rec.get("options") or []))))
         except OSError:
             pass
         return n, runs, graded
-
-    @staticmethod
-    def _taste_applied(cfg):
-        """自動選技能已經套用從模擬選卡學到的選法"""
-        return bool(cfg.get("brain_taste") or cfg.get("brain_weights"))
 
     def _refresh_tools(self):
         """從 config.json、技能樹、紀錄檔算出兩個工具目前的狀態"""
@@ -2154,20 +2146,11 @@ class Panel(tk.Tk):
         t = self.tools["train"]
         t["status"].configure(text=f"已回答 {n} 題（{len(runs)} 場）" if n else "尚未回答")
         recent = graded[-50:]
-        hit = f"預測準確率：{sum(recent) / len(recent):.0%}（最近 {len(recent)} 題，隨機猜約 33%）" if recent else ""
-        try:
-            rp = json.loads(SIM_REPORT.read_text(encoding="utf-8"))
-            applied, tested = rp.get("applied", True), bool(rp.get("cv"))
-        except (OSError, ValueError):
-            applied, tested = None, False
-        if self._taste_applied(cfg):
-            now = "選卡方式：個人選法"
-        elif applied is False:
-            now = ("選卡方式：預設（個人選法尚未比預設準確）" if tested
-                   else "選卡方式：預設（答滿 2 場才會測試）")
-        else:
-            now = "選卡方式：預設（尚未學習）"
-        t["sub"].configure(text=hit + now)
+        hit = ""
+        if recent:
+            right, rand = (sum(x) / len(recent) for x in zip(*recent))
+            hit = f"預測準確率：{right:.0%}（最近 {len(recent)} 題，隨機猜約 {rand:.0%}）"
+        t["sub"].configure(text=hit + ("選卡方式：個人選法" if n else "選卡方式：預設（尚未學習）"))
 
     def _run_tool(self, key, arg):
         """背景跑 auto_skill.py 的單次指令；結果顯示在那個工具的卡片上（也寫進狀態頁的紀錄）"""
@@ -2568,12 +2551,10 @@ class Panel(tk.Tk):
                         self.counts["star3"] += 1
             self._refresh_counts()
         if tag == "pick" and msg.startswith("陰陽之鏡") and "→ 選 " in msg:
-            # 4 選 2：列出每張卡的分數（第一輪、4 張都還在時打的）和選了哪兩張，加上第一張的前兩個理由；
-            # 第二輪（當作拿了第一張再重算）只在原始紀錄裡
+            # 4 選 2：列出每張卡的分數和選了哪兩張，加上分數最高那張的前兩個理由
             body, chosen = msg.rsplit("→ 選 ", 1)
-            first = body.split(" ／ ")[0]
             opts = re.findall(r"(?:(\S+) )?([+-][\d.]+)(?:\(([^)]*)\))?(?:, |$)",
-                              first.split("依局面 ", 1)[1].strip()) if "依局面 " in first else []
+                              body.split("依局面 ", 1)[1].strip()) if "依局面 " in body else []
             if opts:
                 best = max(opts, key=lambda o: float(o[1]))
                 line = (f"[pick] 陰陽之鏡 {' / '.join(f'{n} {float(v):+.2f}' for n, v, _ in opts)}  →  {chosen.strip()}"

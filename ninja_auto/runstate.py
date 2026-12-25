@@ -45,9 +45,10 @@ CHARS = LOGS / "characters.json"
 RUNSHOTS = LOGS / "runshots"
 RUNSHOT_W = 720      # 證據截圖縮成這個寬（jpg 約 60 KB）
 RUNSHOT_MAX = 4000   # 最多留幾張（約 250 MB），舊的先刪
-REC_V = 4            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
+REC_V = 5            # 紀錄格式版本：2 = 2026-12-12 加了 end/timeline/events/skill_levels/scores 等（見 brain.md）
 #                      3 = 2026-12-17 傷害量照技能欄格子對系列（end.damage 的 slot），不再記 icon/sim
 #                      4 = 2026-12-25 傷害量認得遊戲改版後的 K、M 單位（改版後的 v3 紀錄傷害量不能用，見 brain.md）
+#                      5 = 2026-12-25 選法改成從 logs/sim.jsonl 學，不再記 brain_weights；陰陽之鏡兩張的 score 一樣（見 brain.md）
 TIMELINE_GAP = 60    # 波數沒變時，戰鬥進度至少隔幾秒記一筆
 
 BAR_SIM = 0.6       # 技能欄圖示相似度至少這樣才採用
@@ -340,7 +341,6 @@ class RunState:
             "start_extra": self.start_extra or None, "unknown_pick": self.unknown_pick,
             # 忍術等級（貓莊園 → 忍術）：傷害跟著它走，不同時期的紀錄要靠它比
             "skill_levels": dict(self.cfg.get("skill_levels") or {}) or None,
-            "brain_weights": self.cfg.get("brain_weights"),  # null = 預設權重（自動選卡當時用的打分）
             "taken": dict(self.state.taken),
             "where": self.where or None,
             "end": end,
@@ -815,8 +815,7 @@ class RunState:
         opts = [{"id": c.get("id", ""), "family": c.get("name", ""), "node": c.get("node")} for c in cards]
         if scores and len(scores) == len(opts):
             for o, sc in zip(opts, scores):
-                if sc is not None:  # 陰陽之鏡第二張：第一張已經選走，那張沒有這一輪的分數
-                    o["score"] = round(float(sc), 3)
+                o["score"] = round(float(sc), 3)
         _append(DECISIONS, {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "run": self.run_id, "mode": self.mode(), "state": snap,
                             "options": opts, "chosen": i, "by": by, "how": how})
         if i is None:  # 不知道選了哪張：升級次數變了也分不出是哪張卡

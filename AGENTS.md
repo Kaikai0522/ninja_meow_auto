@@ -18,7 +18,7 @@
 | 主迴圈：畫面分類、選卡畫面時機、轉盤、角色大招、結算星數、任務失敗、座標 | `auto_skill.py`、`templates/` | [screens.md](docs/dev/screens.md) |
 | 打法／進關方式、切關、陰陽之鏡、任務與陰陽之鏡循環 | `navigate.py`、`mirror.py`、`cycle.py` | [screens.md](docs/dev/screens.md) |
 | 卡片資料庫、同卡判斷、系列圖示、卡片 → 技能樹節點、本機／共用資料兩層 | `cards.py`、`localdata.py`、`collect.py`、`tree.py` 的 `match_card`、`skills/` | [cards.md](docs/dev/cards.md) |
-| 選卡打分、學習、這場狀態、每場紀錄（訓練資料）、技能樹規則、模擬出卡 | `brain.py`、`runstate.py`、`battleinfo.py`、`speedwatch.py`（遊戲變慢）、`tree.py`、`sim.py` | [brain.md](docs/dev/brain.md) |
+| 選卡打分、學習、這場狀態、每場紀錄（訓練資料）、技能樹規則、模擬出卡 | `brain.py`、`runstate.py`、`battleinfo.py`、`speedwatch.py`（遊戲變慢）、`tree.py`、`sim.py`、`learncheck.py`（檢查學習） | [brain.md](docs/dev/brain.md) |
 | 大廳、關卡「?」、Boss 特性、換配裝、角色頭像、忍術等級 | `stageinfo.py`、`loadouts.py`、`skilllevels.py` | [stage.md](docs/dev/stage.md) |
 | 看廣告領獎勵、關掉廣告、攔截廣告網頁 | `ads.py`（走到哪裡看）、`adwatch.py`（看完一支）、`adbtn.py`、`adlog.py`、`adlearn.py`、`adstate.py`、`linkguard.py` | [ads.md](docs/dev/ads.md) |
 | Google Play 視窗的截圖和點擊 | `auto_skill.py` 的 `Window` | [device.md](docs/dev/device.md) |
@@ -36,6 +36,7 @@
 - `python auto_skill.py`：主迴圈。`--test 圖.png` 離線辨識，`--shot` 截圖到 `shots/`。
 - `python picker.py --no-browser --port 8766`：測試模擬選卡網頁（平常用 8765）。
 - `python sim.py`：檢查模擬出卡分布。
+- `python learncheck.py`：檢查選卡學得準不準、換選法後多快跟上（不到 1 分鐘，只讀紀錄）。
 - `python tree.py --check`、`--selftest`：看卡片對應、自我測試。
 
 ## 測試
@@ -47,7 +48,7 @@
   3. 照 [stage.md](docs/dev/stage.md) 的做法跑。除非使用者要求，別按「進入關門」（耗體力、會開戰鬥）。
 - **只能有一個主迴圈**：兩個會搶截圖、重複點擊、互相蓋掉卡片資料庫，所以第二個會直接退出。背景任務停掉後確認 python 子程序真的結束了。鎖用具名 mutex，不要改回綁網路埠（原因見 `mainlock.py`）。
 - **`config.json` 會被熱更新**：執行中的主迴圈看 mtime 重新載入，面板和模擬選卡也寫這個檔。測試會寫入它的功能，先備份、測完還原。
-- **測試模擬選卡**會寫 `logs/sim*` 和 config 的 `brain_weights`／`brain_taste`，測完刪掉／還原。
+- **測試模擬選卡**會寫 `logs/sim*`，執行中的主迴圈會馬上照著選，測完還原。
 
 ## 寫程式
 

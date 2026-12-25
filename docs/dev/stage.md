@@ -80,7 +80,7 @@
 
 - **定案**：角色用大廳主角頭像認（共用的 `characters/<id>.png` + 本機的 `local/characters/`）。不同角色可能技能一樣；遊戲「套用造型專屬特效」開著時，角色自帶的技能在技能欄是那個角色的造型圖示，靠角色專屬的技能欄樣板 `skills/_bar/<id>/` 認（2026-12-14 擁有者要求支援開著，見 [brain.md](brain.md#這場的狀態runstatepy) 的「角色專屬樣板」；以前是要求關掉）。
 - `logs/characters.json` 以頭像編號為 key：開場技能 `starts`（只記技能欄認出來或這場推得出來的）、用過的配裝。
-- 選卡依角色學偏好見 [brain.md](brain.md#偏好brain_taste)。
+- 選卡依角色學偏好見 [brain.md](brain.md#每個角色分開學)。
 
 ## 忍術等級（`skilllevels.py`）
 

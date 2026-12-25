@@ -1,13 +1,12 @@
 """
-模擬選卡：照技能樹規則模擬一場場戰鬥（開場技能、技能欄、這關的 Boss），每次升級跳出 3 張卡，
-你點你在遊戲裡會選的那張。也可以拿實戰出過的卡出題（sim.Session.new_real，輸的贏的都有）。每答 TRAIN_EVERY 題自動學一次（brain.train），結果寫進 config.json
-（brain_weights、brain_taste），自動選技能就照你的選法挑卡（執行中的也會馬上換）。
+模擬選卡：照技能樹規則模擬一場場戰鬥（開場技能、技能欄、這關的 Boss），每次跳出 4 張卡，你點你在遊戲裡會選的
+2 張。也可以拿實戰出過的卡出題（sim.Session.new_real，輸的贏的都有）。答一題學一題（brain.Brain.refresh），
+自動選技能讀同一個紀錄檔（logs/sim.jsonl），執行中的下一次選卡就照新的選法。
 另外有「卡片」頁可以合併/刪除截圖存錯的技能卡。
 
 用法: python picker.py   （會自動開瀏覽器，網頁都關掉後幾秒自己結束）
 """
 import json
-import os
 import sys
 import threading
 import time
@@ -25,20 +24,10 @@ import tree as treemod
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config.json"
 PORT = 8765
-TRAIN_EVERY = 10   # 每答幾題自動學一次
 
 
 def load_cfg():
     return json.loads(CONFIG.read_text(encoding="utf-8"))
-
-
-def save_keys(values):
-    """只改指定的欄位、重讀再寫（面板、自動選技能可能剛寫過）"""
-    cfg = load_cfg()
-    cfg.update(values)
-    tmp = CONFIG.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, CONFIG)
 
 
 class Tabs:
@@ -92,75 +81,28 @@ class App:
             print("[init] 沒有技能樹資料，從 catshino.org 下載…")
             treemod.update()
             self.tree = treemod.load()
-        self.session = sim.Session(self.tree, load_cfg())
-        self.brain = brainmod.Brain(self.tree, load_cfg(), None)
-        self.training = False
-        self.train_error = None
+        cfg = load_cfg()
+        self.brain = brainmod.Brain(self.tree, cfg)
+        self.session = sim.Session(self.tree, cfg, self.brain)
 
     def fresh(self):
-        cfg = load_cfg()
-        self.session.cfg = cfg
+        self.session.cfg = cfg = load_cfg()
         self.brain.refresh(cfg)
-        return cfg
 
-    # ---------- 學習 ----------
-    def maybe_train(self, force=False):
-        st = sim.stats()
-        rep = sim._read_json(sim.REPORT, {})
-        if self.training or not st["n"] or (not force and st["n"] - rep.get("n", 0) < TRAIN_EVERY):
-            return False
-        self.training = True
-        threading.Thread(target=self._train, daemon=True).start()
-        return True
-
-    def _train(self):
-        try:
-            cfg = load_cfg()
-            br = brainmod.Brain(self.tree, cfg, None)
-            w, taste, rep = brainmod.train(br, sim.SIM_LOG, cfg)
-            if w is not None:
-                # 拿沒學過的場次考，學到的比預設準才套用；不到 2 場考不了、或沒比預設準（資料還太少或選得很隨機）
-                # 就先不套用，自動選技能用預設選法
-                cv = rep.get("cv")
-                rep["applied"] = bool(cv) and cv["learned"] > cv["default"]
-                save_keys({"brain_weights": w, "brain_taste": taste} if rep["applied"]
-                          else {"brain_weights": None, "brain_taste": None})
-                tmp = sim.REPORT.with_suffix(".tmp")
-                tmp.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
-                tmp.replace(sim.REPORT)
-                for line in rep["text"].splitlines():
-                    print("[train] " + line)
-            self.train_error = None
-        except Exception as e:  # 學失敗不影響繼續選
-            self.train_error = str(e)
-            print(f"[warn] 學習失敗：{e}")
-        finally:
-            self.training = False
-
-    def learn_view(self, cfg):
-        st = sim.stats()
-        rep = sim._read_json(sim.REPORT, {})
-        # 這場的角色看得到的偏好 = 共用的 + 角色自帶那套 + 這個角色自己的（還沒選配裝時只看共用的）
-        run = self.session.run or {}
-        owned = brainmod.owned_set(run.get("start"), run.get("own")) if run.get("start") else set()  # 副技能也是角色自帶的那套偏好
-        taste = {c: self.brain.pref({"name": c}, owned, run.get("char")) for c in self.tree.categories}
-        fam = sorted(((c, v) for c, v in taste.items() if abs(v) > 1e-3), key=lambda kv: -kv[1])
-        w = cfg.get("brain_weights") or {}
+    def learn_view(self):
+        """右側「程式學得怎樣」：預測準確率，和這場這個角色學到的選法"""
+        run = self.session.run
+        who = self.brain.person({"char": run.get("char")}, run.get("own"), run.get("start"))
+        fam, w = self.brain.likes(who), self.brain.weights(who)
+        row = lambda c, v: {"name": c, "icon": sim.icon_of(c), "v": round(v, 2)}
         # 「在不在意」看權重的大小：預設是扣分的特徵（例如 Boss 吸收），學到扣得更多 = 更在意
-        diffs = sorted(((k, abs(w[k]) - abs(brainmod.DEFAULT_W[k])) for k in w if k in brainmod.DEFAULT_W),
-                       key=lambda kv: -abs(kv[1]))
-        return {**st, "training": self.training, "error": self.train_error, "every": TRAIN_EVERY,
-                "next": max(0, TRAIN_EVERY - (st["n"] - rep.get("n", 0))) if st["n"] else TRAIN_EVERY,
-                "applied": bool(cfg.get("brain_taste") or cfg.get("brain_weights")),
-                "report": {k: rep.get(k) for k in ("time", "n", "runs", "cv", "random", "train_acc", "applied")} if rep else None,
-                "like": [{"name": c, "icon": sim.icon_of(c), "v": round(v, 2)} for c, v in fam[:5] if v > 0.02],
-                "dislike": [{"name": c, "icon": sim.icon_of(c), "v": round(v, 2)} for c, v in fam[::-1][:3] if v < -0.02],
-                "weights": [{"name": brainmod.LABEL[k], "d": round(v, 2), "w": round(w[k], 2)}
-                            for k, v in diffs[:5] if abs(v) >= 0.05]}
+        diff = sorted(((k, abs(w[k]) - abs(v)) for k, v in brainmod.DEFAULT_W.items()), key=lambda kv: -abs(kv[1]))
+        return {**sim.stats(), "like": [row(c, v) for c, v in fam[:5] if v > 0.02],
+                "dislike": [row(c, v) for c, v in fam[::-1][:3] if v < -0.02],
+                "weights": [{"name": brainmod.LABEL[k], "d": round(v, 2)} for k, v in diff[:5] if abs(v) >= 0.05]}
 
     def view(self):
-        cfg = self.fresh()
-        return {"sim": self.session.view(self.brain), "learn": self.learn_view(cfg)}
+        return {"sim": self.session.view(), "learn": self.learn_view()}
 
 
 APP = None
@@ -207,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path == "/api/sim":
             with APP.lock:
+                APP.fresh()
                 return self._send(200, APP.view())
         if path == "/api/cards":
             return self._send(200, {"cards": card_list()})
@@ -265,9 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             APP.fresh()
             s = APP.session
             if u.path == "/api/pick":
-                if s.pick(int(b.get("i", -1)), APP.brain) is None:
+                if s.pick([int(i) for i in b.get("i") or []]) is None:
                     return self._send(400, {"error": "這場已選完"})
-                APP.maybe_train()
             elif u.path == "/api/undo":
                 if not s.undo():
                     return self._send(400, {"error": "這場尚未選卡，沒有上一題"})
@@ -281,9 +223,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "請選擇一組出戰組合"})
                 elif not s.new_run(None if b["slot"] is None else int(b["slot"])):
                     return self._send(400, {"error": "這組出戰組合尚未填技能，請到控制面板「出戰組合」頁填寫"})
-            elif u.path == "/api/train":
-                if not APP.maybe_train(force=True) and not APP.training:
-                    return self._send(400, {"error": "尚未回答，請先回答幾題"})
             else:
                 return self._send(404, b"", "text/plain")
             return self._send(200, APP.view())
@@ -299,21 +238,18 @@ def main():
     except OSError:
         url = f"http://127.0.0.1:{port}/"
         print(f"模擬選卡已在執行（{url}），直接開啟瀏覽器。")
-        webbrowser.open(url)
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
         return
     APP = App()
     url = f"http://127.0.0.1:{port}/"
     print(f"模擬選卡已開啟：{url}  （關閉網頁即結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
-    with APP.lock:
-        APP.maybe_train()  # 上次關掉前還有沒學到的回答
 
     def watch():
         while not TABS.should_exit():
             time.sleep(1)
-        while APP.training:  # 學到一半別關
-            time.sleep(0.5)
         print("[exit] 網頁都關了，模擬選卡結束")
         srv.shutdown()
 

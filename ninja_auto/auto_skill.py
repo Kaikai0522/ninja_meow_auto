@@ -972,7 +972,7 @@ class MirrorPicker:
         else:
             return
         cards = self._read(s, det, rs)
-        want, msg, scores, per_pick = self._choose(cards, cfg, rs, br, brainmod)
+        want, msg, scores = self._choose(cards, cfg, rs, br, brainmod)
         self.offer = {"sig": sig, "prog": prog, "cards": cards, "want": want, "taps": 0,
                       "aim": None, "late": 0, "miss": 0}  # aim = 上一下點的（第幾張, 點之前有沒有選中），late／miss = 總共／連續等到逾時幾次
         self.warned = False  # 新的一組卡：點不動的話要再通知
@@ -981,8 +981,8 @@ class MirrorPicker:
         if rs is not None:
             before = rs.snapshot() if rs.active else None
             rs.on_offer(cards)
-            for k, i in enumerate(want):
-                rs.on_pick(cards, i, "auto", "mirror", before, per_pick[k] if k < len(per_pick) else None)
+            for i in want:
+                rs.on_pick(cards, i, "auto", "mirror", before, scores)
                 before = None
         self._tap_next(dev, s, cfg)
 
@@ -1037,26 +1037,17 @@ class MirrorPicker:
         if br is not None and rs is not None:
             br.refresh(cfg)
             if rs.active:
-                want, rounds = br.choose_many(cards, rs.state, n, rs.start_guess(), rs.stage, *rs.own_sub())
+                want, out = br.choose_many(cards, rs.state, n, rs.start_guess(), rs.stage, rs.own())
             else:
                 import tree as treemod
-                want, rounds = br.choose_many(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}), n)
-            msg = " ／ ".join("依局面 " + brainmod.explain(out, [cards[j]["label"] for j in left]) for left, out in rounds)
-            scores = [out[0] for out in rounds[0][1]] if rounds else []  # 第一輪：4 張都還在、照畫面順序
-            # 每一張選的是哪一輪打分選出來的：照畫面順序，已經選走的那張是 None（選卡紀錄 decisions.jsonl 用）
-            per_pick = []
-            for left, out in rounds:
-                row = [None] * len(cards)
-                for j, o in zip(left, out):
-                    row[j] = o[0]
-                per_pick.append(row)
-            return want, msg, scores, per_pick
+                want, out = br.choose_many(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}), n)
+            return want, "依局面 " + brainmod.explain(out, [c["label"] for c in cards]), [o[0] for o in out]
         # 沒有技能樹：照面板的優先順序（排越前越先），沒排的照畫面順序，「不要」的最後
         pri, avoid = list(cfg.get("priority", [])), set(cfg.get("avoid", []))
         rank = lambda i: (cards[i]["name"] in avoid,
                           pri.index(cards[i]["name"]) if cards[i]["name"] in pri else len(pri), i)
         order = sorted(range(len(cards)), key=rank)
-        return order[:n], "沒有技能樹資料，照優先順序：" + " / ".join(c["label"] for c in cards), [], []
+        return order[:n], "沒有技能樹資料，照優先順序：" + " / ".join(c["label"] for c in cards), []
 
     def _tap_next(self, dev, s, cfg):
         """照綠框補點：該選沒選、不該選卻選了的點一下；都對了就按確認。上一下還沒看到反應就先等"""
@@ -1744,8 +1735,8 @@ def setup_state(cfg, det):
 
         rs.on_learn = learn
         rs.on_char = det.set_char
-        br = brainmod.Brain(t, cfg, det.db)
-        learned = "照你在模擬選卡學到的選法" if cfg.get("brain_taste") or cfg.get("brain_weights") else "預設選法（還沒在模擬選卡學過）"
+        br = brainmod.Brain(t, cfg)
+        learned = "照你在模擬選卡學到的選法" if br.people else "預設選法（還沒在模擬選卡學過）"
         print(f"[init] 技能樹 {len(t.nodes)} 個節點（{t.meta.get('fetched', '')}），依局面選卡：{learned}")
         return rs, br, brainmod
     except Exception as e:
@@ -2858,7 +2849,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
                 if rs.active:
-                    i, out = br.choose(cards, rs.state, rs.start_guess(), rs.stage, *rs.own_sub())
+                    i, out = br.choose(cards, rs.state, rs.start_guess(), rs.stage, rs.own())
                 else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
                     import tree as treemod
                     i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))
