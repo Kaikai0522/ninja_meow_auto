@@ -270,6 +270,7 @@ class Controller:
     BAN_WAIT = 1.0    # 選的隊伍連續這麼多秒都看到禁止符號才算不能用（換頁動畫中可能看錯，看錯就整個停掉了）
     BAN_SEEN = 3      # 而且至少看到這麼多次
     BAN_GAP = 10      # 隔這麼多秒才又看到屬性頁 = 離開過，重新算（電腦慢時一輪可能超過 2 秒，不能設太短）
+    NO_BADGE = 5.0    # 連續這麼多秒都看不出選著哪組，就直接點要用的隊伍（不然會一直停在屬性頁）
     TEAM_TAPS = 4     # 點選的隊伍這麼多次還沒選到就算不能用
     BACK_MISS = 4     # 要返回卻找不到返回鍵幾次（每次隔 ACT_GAP）就通知
 
@@ -284,6 +285,7 @@ class Controller:
         self.ban_t = 0.0       # 從什麼時候開始看到選的隊伍有禁止符號（0 = 沒有）
         self.ban_n = 0         # 連續看到幾次
         self.team_taps = 0     # 連續點了選的隊伍幾次還沒選到
+        self.team_seen = None  # 屬性頁上次看到的 ((屬性, 選著第幾組), 從什麼時候開始)
         self.team_try = None   # 上面三個是算哪個 (屬性, 第幾組) 的：執行中換了就重算
         self.level = None      # 剛打的是第幾層（任務成功畫面讀的）
         self.sel_seen = None   # 屬性選擇頁上次看到的 (開放的屬性, 時間)
@@ -424,6 +426,17 @@ class Controller:
                 self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"
             return None
         self.ban_t = 0.0
+        # 換頁動畫中金色編號可能看錯，記下去任務之後會一直換成錯的組：隔 SEL_SETTLE 秒看到的都一樣才算
+        if self.team_seen is None or self.team_seen[0] != (el, chosen) or gap > self.BAN_GAP:
+            self.team_seen = ((el, chosen), now)
+            return None
+        if now - self.team_seen[1] < (self.SEL_SETTLE if chosen is not None else self.NO_BADGE):
+            return None
+        try:  # 任務也會跟著換成這組：記下任務原本用哪組，循環回到任務時換回去
+            import loadouts
+            loadouts.mirror_team(chosen, slot)
+        except Exception as e:
+            print(f"[warn] 記錄任務的出戰組合失敗：{e}")
         if chosen != slot:
             if self.team_taps >= self.TEAM_TAPS:
                 self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"

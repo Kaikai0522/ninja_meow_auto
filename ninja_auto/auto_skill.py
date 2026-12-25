@@ -92,6 +92,7 @@ MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化
 ENTER_HOLD = 5                # 循環：按了進入關門後幾秒內不看飯糰（還沒換頁，數字可能已經扣掉）
 POPUP_TRIES = 5               # 循環：「恢復飯糰」視窗關這麼多次還在，就交給「找不到關卡」的通知
 STRAY_RESULT = 3              # 循環：在陰陽之鏡看到任務結算畫面，持續幾秒才當真（按確認離開）
+BACK_TRIES = 2                # 循環：進入任務前換回任務的出戰組合最多試幾次，還是不行就不進入任務
 MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
@@ -1836,6 +1837,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     # 所以號碼沒讀到就每 LOBBY_RETRY 秒重讀，最多等 LOBBY_SETTLE 秒
     lobby_wait_t = 0.0
     stage_bosses, loadout_done = {}, set()  # 關卡號碼 → 讀過特性的 Boss；這關換過（或看過不用換）配裝了
+    back_n = 0  # 循環：進入任務前換回任務的出戰組合試了幾次（BACK_TRIES = 不用再試）
     info_for = None  # 程式點「?」時大廳的關卡號碼：讀完用這個記「看過了」（「?」視窗裡讀到的號碼可能讀錯）
     # 只打一場（有勾看關卡資訊、沒勾 3 星自動下一關）：按了進入關門的時間、試了幾次、這次開始後打過一場了沒、
     # 上一次是不是這個模式（勾選改了又改回來 = 再打一場）
@@ -1958,6 +1960,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 cyc_side, phase = cyc.side, "idle"
                 lobby, lobby_t, lobby_wait_t, goal_wait_t = {}, 0.0, 0.0, 0.0
                 enter_t, enter_tries = 0.0, 0  # 飯糰不足擋下的不算進關失敗
+                back_n = 0
                 if not cyc_known:  # 開始時猜錯邊：剛才那場不是任務。其他時候留著，「只進入一次」才知道打過了
                     once_fought = False
             cyc_known = cyc.known
@@ -2371,6 +2374,46 @@ def run(cfg, adv_flag=False, ads_flag=False):
         stable = seen >= cfg.get("stable_frames", 2)
         tapped = False
 
+        def stop_run(title, msg):
+            """任務結束：通知。平常主迴圈接著停止；循環時只是這次執行不再進入任務，接著陰陽之鏡（使用者 2026-12-25）"""
+            nonlocal phase, retry_stage
+            phase, retry_stage = "halted", None  # 循環還會繼續跑：之後再進入任務時重新算重試
+            if cyc.on:
+                cyc.stop_task(msg)
+            if cyc.on and not cyc.mirror_off:
+                notify("忍者喵喵：任務已停止", msg + "，本次執行不再進入任務")
+            else:
+                notify(title, msg + "，已停止")
+
+        # ---------- 陰陽之鏡換過出戰組合：進入任務前換回任務用的那組（要在依 Boss 換之前） ----------
+        if kind == "lobby" and det.stage is not None and stable and lobby and now - info_tap_t > 2:
+            import loadouts
+            if not cyc.on:
+                try:
+                    loadouts.mirror_clear()  # 沒開循環：照「任務」頁面目前顯示的
+                except OSError as e:
+                    print(f"[warn] 清除出戰組合紀錄失敗：{e}")
+            elif back_n < BACK_TRIES:
+                try:
+                    done = restore_task_loadout(dev, det, lobby.get("loadout"))
+                except GameClosed:
+                    raise
+                except Minimized:  # 不算一次：主迴圈會等視窗還原，之後再換
+                    seen = 0
+                    continue
+                except Exception as e:
+                    print(f"[warn] 換回任務的出戰組合失敗：{e}")
+                    done = False
+                back_n = back_n + 1 if done is False else BACK_TRIES
+                if done is False and back_n >= BACK_TRIES:  # 不用錯的組合進入任務（2026-12-26 使用者選的）
+                    stop_run("忍者喵喵：自動通關未達成", f"無法換回出戰組合{loadouts.task_label()}")
+                    print(f"[auto] 無法換回出戰組合{loadouts.task_label()}")
+                    continue
+                if done is not None:
+                    lobby_t = 0.0  # 重讀大廳（配裝名稱、主角）
+                    seen = 0
+                    continue
+
         # ---------- 依這關 Boss 的免疫換配裝：讀完「?」回到大廳、進關前，每關一次 ----------
         # read_stage_info = 面板「自動換出戰組合」：2026-12-23 擁有者要求「?」一定會讀，這個開關只管換不換（欄位名沒改）
         st_now = lobby.get("stage")
@@ -2408,17 +2451,6 @@ def run(cfg, adv_flag=False, ads_flag=False):
         if mode in ("once", "repeat") or latest_fail(cfg) != "retry":
             retry_stage = None
         repeat_n = max(1, int(cfg.get("repeat_times", 10) or 1))
-
-        def stop_run(title, msg):
-            """任務結束：通知。平常主迴圈接著停止；循環時只是這次執行不再進入任務，接著陰陽之鏡（使用者 2026-12-25）"""
-            nonlocal phase, retry_stage
-            phase, retry_stage = "halted", None  # 循環還會繼續跑：之後再進入任務時重新算重試
-            if cyc.on:
-                cyc.stop_task(msg)
-            if cyc.on and not cyc.mirror_off:
-                notify("忍者喵喵：任務已停止", msg + "，本次執行不再進入任務")
-            else:
-                notify(title, msg + "，已停止")
 
         def finish_repeat(done):
             """重複打同一關打滿場數：寫這場紀錄、通知、程式停止（結算畫面不按確認，留給使用者看）"""
@@ -2997,6 +3029,32 @@ def test(cfg, path):
             hit = ICON_ALIAS.get(n, n) in want and sc >= ULT_SLOT_SIM
             mark = (" ← 看的技能" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if hit else ""
             print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
+
+
+def restore_task_loadout(dev, det, current):
+    """任務與陰陽之鏡循環：陰陽之鏡換過出戰組合的話，在「任務」頁面換回任務用的那組。
+    current = 頁面上顯示的名稱。回傳 None = 不用換、True = 換好了、False = 沒換成"""
+    import loadouts
+    slot = loadouts.task_back(current)
+    if slot is None:
+        return None
+    what = "出戰組合" + loadouts.task_label()
+    print(f"[load] 陰陽之鏡換過出戰組合，換回任務使用的{what}")
+    ch = loadouts.Chooser(dev, det, [])
+    if not ch.pick_slot(slot):
+        print(f"[warn] 出戰組合選單沒有打開，或拖不到選單的頭尾，未換回{what}")
+        return False
+    got = det.stage.read_lobby(S_scaled(dev.screencap())).get("loadout")
+    if slot not in loadouts.slots_named(got):  # 名稱沒讀過、或遊戲裡改過：重讀名稱再比一次
+        new = ch.scan()
+        ch.close()
+        if new:
+            loadouts.save_names(new)
+        if slot not in loadouts.slots_named(got):
+            print(f"[warn] 未換回{what}，「任務」頁面目前顯示「{got}」")
+            return False
+    loadouts.mirror_clear()
+    return True
 
 
 def choose_loadout(dev, det, current, bosses, cfg=None):

@@ -46,6 +46,7 @@ DIGIT_FIX = str.maketrans({"q": "9", "g": "9", "o": "0", "O": "0", "l": "1", "I"
                            "s": "5", "S": "5", "z": "2", "Z": "2", "b": "6", "B": "8"})
 W_IMM, W_WEAK = 2.5, 0.4
 CACHE = ROOT / "logs" / "loadouts.json"
+TASK = ROOT / "logs" / "task_loadout.json"  # 任務用第幾組、陰陽之鏡換成第幾組（見 mirror_team）
 SLOTS = 10
 MAX_SKILLS = 5
 TAP_TRIES = 3  # 點了畫面沒變（電腦版背景點擊偶爾沒吃到）最多點幾下
@@ -99,12 +100,65 @@ def set_edited(slot, name):
     _write(c)
 
 
-def _write(c):
+def _write(c, path=None):
     import os
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CACHE.with_suffix(".tmp")
+    path = path or CACHE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(c, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, CACHE)
+    os.replace(tmp, path)
+
+
+# ---------- 任務與陰陽之鏡循環：換回任務的出戰組合 ----------
+# 遊戲裡任務和陰陽之鏡共用「目前的出戰組合」，在鏡選隊伍，任務那邊也跟著變（2026-12-26 使用者回報）。
+# 記在檔案裡：停在陰陽之鏡、下次按開始才進入任務也換得回去
+def _task():
+    try:
+        d = json.loads(TASK.read_text(encoding="utf-8"))
+        return d.get("task"), list(d.get("mirror") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None, []
+
+
+def _save_task(task, mirror):
+    if (task, mirror) != _task():
+        _write({"task": task, "mirror": mirror}, TASK)
+
+
+def mirror_team(chosen, slot):
+    """陰陽之鏡的屬性頁要用第 slot 組（點隊伍前、按入場前都呼叫）。chosen = 頁面上現在選的組（None = 看不出來）：
+    不是程式在鏡裡換的，就是任務用的那組，記下來"""
+    task, ours = _task()
+    if chosen is not None and chosen not in ours:
+        task, ours = chosen, []
+    # 剛點的不一定點到，原本那組也留著；確定選到了才只剩這組
+    _save_task(task, [slot] if chosen == slot else [s for s in ours if s != slot] + [slot])
+
+
+def mirror_clear():
+    """現在的出戰組合就是任務要用的（換回來了、或使用者自己改過）"""
+    _save_task(_task()[0], [])
+
+
+def task_label():
+    """任務用的那組，例：「第 5 組（大河）」"""
+    slot, names = _task()[0], load_names()
+    return label(slot, names[slot - 1] if slot and slot <= len(names) else "")
+
+
+def task_back(name, names=None):
+    """「任務」頁面顯示的出戰組合名稱 → 要換回第幾組；不用換回傳 None"""
+    task, ours = _task()
+    if not ours or task is None:
+        return None
+    cur = slots_named(name, names)
+    if cur and not set(cur) & set(ours):  # 使用者自己換成別組了
+        mirror_clear()
+        return None
+    if task in cur and (task in ours or len(cur) == 1):
+        mirror_clear()
+        return None
+    return task  # 讀不出是哪一組、或跟鏡用的那組同名時也點一次：本來就是那組的話點了沒差
 
 
 def slots_named(name, names=None):
@@ -619,3 +673,40 @@ def decide(exclude, bosses, names, categories, cfg=None):
         notes.append(("每一套" if len(ok_slots) == SLOTS else "開啟「可換成這組」的") + "已知技能的出戰組合都有技能會被這關的 Boss 吸收")
         return None, table, notes
     return min(ok, key=rank_key(cfg))[0], table, notes
+
+
+def _selftest():
+    import tempfile
+    global TASK, CACHE
+    old = TASK, CACHE
+    with tempfile.TemporaryDirectory() as d:
+        TASK, CACHE = Path(d) / "task.json", Path(d) / "loadouts.json"
+        try:
+            names = ["甲", "乙", "丙", "丁", "大河", "同名", "同名"]
+            assert task_back("大河", names) is None            # 沒進過陰陽之鏡
+            mirror_team(5, 4)                                  # 任務用第 5 組，鏡點第 4 組（沒點到再點一次）
+            mirror_team(5, 4)
+            mirror_team(4, 4)
+            mirror_team(4, 2)                                  # 換屬性：第 4 組是鏡換的，不能當成任務的
+            assert task_back("丁", names) == 5 and task_back("乙", names) == 5  # 點了第 2 組還沒確認就離開
+            mirror_team(2, 2)
+            assert task_back("乙", names) == 5 and task_back("", names) == 5
+            assert task_back("大河", names) is None and task_back("乙", names) is None  # 換回來後，使用者再選第 2 組就照他的
+            mirror_team(2, 4)
+            mirror_team(4, 4)
+            assert task_back("丁", names) == 2
+            assert task_back("甲", names) is None and task_back("丁", names) is None    # 使用者自己換成別組
+            mirror_team(4, 4)                                  # 任務和鏡用同一組
+            assert task_back("丁", names) is None
+            mirror_team(6, 7)
+            mirror_team(7, 7)
+            assert task_back("同名", names) == 6               # 同名看不出是哪組：照記的點
+        finally:
+            TASK, CACHE = old
+    print("loadouts selftest ok")
+
+
+if __name__ == "__main__":
+    import sys
+    sys.stdout.reconfigure(encoding="utf-8")
+    _selftest()
