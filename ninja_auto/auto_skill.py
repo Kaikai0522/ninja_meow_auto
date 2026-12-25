@@ -87,6 +87,7 @@ LIVE_EVERY, END_RETRY, END_EVERY, END_MAX, END_WAIT = 5, 0.3, 1.0, 12, 5
 LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
+CLOSED_WAIT = 5               # 遊戲視窗關閉幾秒就通知並停止（等幾秒是怕遊戲自己重開、視窗短暫消失）
 MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化時抓不到畫面，程式什麼都做不了）
 ENTER_HOLD = 5                # 循環：按了進入關門後幾秒內不看飯糰（還沒換頁，數字可能已經扣掉）
 POPUP_TRIES = 5               # 循環：「恢復飯糰」視窗關這麼多次還在，就交給「找不到關卡」的通知
@@ -257,6 +258,10 @@ class Minimized(RuntimeError):
     """遊戲視窗被最小化：抓不到畫面"""
 
 
+class GameClosed(RuntimeError):
+    """找到過的遊戲視窗不見了：遊戲被關掉（一開始就還沒開遊戲不算，照舊等使用者打開）"""
+
+
 CARD_RETRY_GAPS = (1.5, 3.0, 5.0)  # 同一組卡第 2、3、4 下之後各等幾秒再看有沒有選到
 
 
@@ -358,6 +363,7 @@ class Window:
         self.u, self.g = ctypes.windll.user32, ctypes.windll.gdi32
         self.title = title
         self.top = self.game = None
+        self.found = False    # 找到過遊戲視窗：之後找不到就是遊戲關了（GameClosed）
         self.surf, self.surf_client, self.surf_t = None, None, 0.0  # 遊戲繪圖面大小（見 _probe）
         self.last_tap = None  # 上一下點的視窗座標（見 tap）
         self.wgc = None        # Windows Graphics Capture 的 (擷取的頂層視窗, CaptureControl)
@@ -398,15 +404,28 @@ class Window:
 
             u.EnumChildWindows(top, each_kid, 0)
             if kids:
-                self.top, self.game = top, max(kids)[1]
+                self.top, self.game, self.found = top, max(kids)[1], True
                 print(f"[win ] 找到遊戲視窗（標題含「{self.title}」）")
                 return
+        if self.found:
+            raise GameClosed("遊戲視窗已關閉")
         raise RuntimeError(f"找不到 Google Play 遊戲的視窗（標題含「{self.title}」）。遊戲開了嗎？")
 
     def _hwnd(self):
-        if self.game is None or not self.u.IsWindow(self.game):
+        # 關掉遊戲時 Google Play 只把視窗藏起來、不銷毀，IsWindow 還是 True，要連看不看得見一起查
+        # （2026-12-25 只查 IsWindow：關遊戲後一直印「視窗大小在變」空轉 1.5 小時）。最小化時 IsWindowVisible 仍是 True
+        if self.game is None or not self.u.IsWindow(self.game) or not self.u.IsWindowVisible(self.top):
+            lost_t = time.time() if self.game is not None else 0.0  # 剛不見才等；已經等過的直接丟
+            self._wgc_stop()  # 舊視窗的擷取別留在背景，最後一張舊畫面也不能再拿來判斷
             self.top = self.game = self.surf = None
-            self._find()
+            while True:  # 等在這裡，截圖和點擊碰到視窗短暫消失都適用
+                try:
+                    self._find()
+                    break
+                except GameClosed:
+                    if time.time() - lost_t >= CLOSED_WAIT:
+                        raise
+                    time.sleep(0.5)
         return self.game
 
     def _client(self):
@@ -1809,6 +1828,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     if det.stage is not None:
         ult.name_of = lambda mid: (det.stage.monsters.data.get(mid) or {}).get("name") or mid
     rs, br, brainmod = setup_state(cfg, det)  # 這一場的狀態（技能樹上學了什麼）＋依局面評分
+    run.rs = rs  # 遊戲被關掉時 main() 要寫這場紀錄（看廣告等流程會直接丟出 GameClosed，不經過下面的迴圈）
     lobby = {}                     # 最近一次讀到的大廳資訊
     lobby_t, info_tap_t, info_tries = 0.0, 0.0, {}  # 進關前點「?」：每個關卡最多試 2 次
     # 這次回到大廳的時間。剛從結算回大廳時關卡卡片還在換下一關的動畫，關卡號碼和「?」都讀不到
@@ -1890,6 +1910,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                        "視窗最小化時無法讀取遊戲畫面。請還原 Google Play 遊戲視窗（被其他視窗遮住不影響），之後會自動繼續")
             time.sleep(1)
             continue
+        except GameClosed:
+            raise  # main() 寫這場紀錄、通知並停止（看廣告時關掉遊戲也走那裡）
         except Exception as e:
             print(f"[warn] {e}")
             time.sleep(1)
@@ -3229,7 +3251,11 @@ def main():
             run(cfg, a.advance, a.ads)
         except KeyboardInterrupt:
             print("\n已停止")
-        except Exception:  # 例：看廣告時遊戲視窗被關掉。面板會顯示「意外停止」，人不在電腦前看不到，也要通知
+        except GameClosed:  # 使用者關掉遊戲不是出錯：通知後正常結束，面板顯示「已停止」
+            if getattr(run, "rs", None) is not None:
+                run.rs.finish()
+            notify("忍者喵喵：遊戲已關閉", "找不到遊戲視窗，已停止")
+        except Exception:  # 面板會顯示「意外停止」，人不在電腦前看不到，也要通知
             notify("忍者喵喵：意外停止", "請查看面板「狀態」頁的紀錄")
             raise
 

@@ -297,11 +297,14 @@ class AdRunner:
         import subprocess
         from ctypes import wintypes
         u = ctypes.windll.user32
+        top = self.dev.top
         try:
             self.dev._hwnd()
+            top = self.dev.top
         except Exception:
-            return True   # 已經沒有遊戲視窗
-        top = self.dev.top
+            if not top or not u.IsWindow(top):
+                return True   # 已經沒有遊戲視窗
+            # 視窗只是被藏起來（關掉遊戲就是這樣）：遊戲程序還在，要往下結束它，不然重新啟動會回到卡住的廣告
         pid = wintypes.DWORD()
         u.GetWindowThreadProcessId(top, ctypes.byref(pid))
         u.PostMessageW(top, 0x0010, 0, 0)   # WM_CLOSE

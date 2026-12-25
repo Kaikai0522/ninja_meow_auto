@@ -22,6 +22,7 @@ Windows 關機/登出途中新開的程式會啟動失敗，跳「應用程式�
   - 佐證：作者電腦（RTX 4070 Ti SUPER、驅動 610.88）主螢幕 dxdiag 寫 MPO MaxPlanes 4，但登錄檔早就設了 `OverlayTestMode=5`，所以一直重現不出來。[NVIDIA 論壇](https://www.nvidia.com/en-us/geforce/forums/geforce-graphics-cards/5/591636/google-play-games-on-pc-crosvmvulkan-window-flick/)的 RTX 5080 回報換成內顯就好，也符合（內顯不把這種畫面升到疊加層）。crosvm 繪圖程序載入 `vulkan-1`/`nvoglv64` + `d3d11`/`dcomp`：Vulkan 畫、D3D11 + DirectComposition 呈現。
   - 一次認定裡濾掉 `LOG_DROPS`（3）張才寫日誌：靜止畫面（例如選卡停手、等使用者自己選）偶爾被誤判、只濾掉 1 張，日誌寫出來使用者會以為又出錯（2026-12-14）。
   - 一次認定裡濾掉 `NOTIFY_DROPS`（10）張時（每個程序一次，`GhostFilter.hinted`）跳 `notify`「截圖會閃爍」（2026-12-10 使用者要求：有閃爍要通知，不能只寫日誌）。不是一認定就通知：同一天關了 MPO 的電腦在選卡畫面誤判一次（靜止畫面剛好回來 3 次，只濾掉 1 張、畫面沒閃），跳了通知；真的殘影每 0.1 秒夾一次，1～2 秒就到 10 張。通知內容：沒設 `OverlayTestMode=5` 就寫「雙擊 .reg 檔、重新開機」（日誌也印），已經關了 MPO 還閃就請使用者出錯時按「回報問題」。問題回報「環境.txt」寫顯示卡、驅動、crosvm 用哪張卡（`bugreport.gpu_info`）和 MPO 有沒有關（`bugreport.mpo_state`）。
+- **關掉遊戲只會隱藏視窗**（2026-12-25 實測）：Google Play 不銷毀視窗，`IsWindow` 還是 True，大小也變了；以前只查 `IsWindow`，關遊戲後每秒印「遊戲視窗大小在變」空轉 1.5 小時、沒有通知。所以 `_hwnd` 連 `IsWindowVisible(top)` 一起查（最小化時仍是 True），不見了就停掉擷取、重新找視窗，5 秒都找不到才丟 `GameClosed`。
 - WGC 開不起來（沒裝、系統不支援、3 秒沒送畫面）才退回下面的 PrintWindow。
 - 退回時：`PrintWindow(PW_RENDERFULLCONTENT)` 擷取標題含 `win_title` 的頂層視窗底下 class `CROSVM_*` 的子視窗 = 只有遊戲畫面（頂層視窗含 Google Play 的標題列/側欄）。被蓋住也抓得到，最小化抓不到。
 - **PrintWindow 給的是遊戲內部繪圖面，不會縮成視窗大小**（例：視窗 1344×2389，繪圖面 2011×3579；畫布只開視窗大小時只抓到左上角約 2/3）。所以 `_probe` 先用 2.5 倍畫布量有內容的範圍（比例不對就下次再量，每 30 秒/視窗變大小時重量）。截圖是繪圖面座標，`tap` 再按比例換回視窗座標。每張約 0.08 秒。
