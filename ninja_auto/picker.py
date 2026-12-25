@@ -260,17 +260,16 @@ def main():
     global APP
     sys.stdout.reconfigure(encoding="utf-8")
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
+    url = f"http://127.0.0.1:{port}/quiz"  # 舊畫面在 /，不會自動開
     ThreadingHTTPServer.allow_reuse_address = False  # Windows 上 True 會讓兩個選擇器搶同一個埠
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        url = f"http://127.0.0.1:{port}/"
         print(f"模擬選卡已在執行（{url}），直接開啟瀏覽器。")
         if "--no-browser" not in sys.argv:
             webbrowser.open(url)
         return
     APP = App()
-    url = f"http://127.0.0.1:{port}/"
     print(f"模擬選卡已開啟：{url}  （關閉網頁即結束）")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
