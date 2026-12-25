@@ -68,7 +68,7 @@ SECTIONS = [
         # 2026-12-23 擁有者要求：怪物資訊一定會讀，這個開關只管換不換出戰組合（欄位名沒改）
         ("check", "read_stage_info", "自動換出戰組合", True, None, ""),
         # 2026-12-18 擁有者要求：飯糰冷卻 5 分鐘，「看廣告」不再乾等，改成打任務時回到「任務」頁面、冷卻好了就看一支
-        # （預設關；擁有者要放在這裡）。只在自動進關時看，「不自動進關」、陰陽之鏡不看
+        # （預設關；擁有者要放在這裡）。只在進入任務時看，陰陽之鏡不看
         ("check", "ads_rice_in_task", "回到任務頁面時觀看飯糰廣告", False, None, ""),
         # 2026-12-19 協作者要求：自動進關時在結算畫面按「AD 獲得2倍!」，任務失敗不看；預設關。
         # 原本是「看廣告」頁的卡片，2026-12-20 擁有者要求移到這裡、選的文字
@@ -101,15 +101,19 @@ SECTIONS = [
         # 看廣告 2026-12-18 改成獨立的「看廣告」頁（擁有者要求另外一顆按鈕開始），不在這裡
         ("choice", "play_target", "", "task", {"opts": [("task", "任務"), ("mirror", "陰陽之鏡")]}, ""),
         ("choice", "play_mode", "進關", "once",
-         {"opts": [("manual", "不自動進關"), ("once", "只進入一次"), ("latest", "一直進入最新一關"), ("repeat", "重複進入同一關")],
-          "wrap": 2, "notes": {"manual": "手動進關，只自動選卡、跳過轉盤、施放大招", "once": "進入「任務」頁面目前顯示的關卡，完成後停止"},
+         {"opts": [("once", "只進入一次"), ("latest", "一直進入最新一關"), ("repeat", "重複進入同一關")],
+          "notes": {"once": "進入「任務」頁面目前顯示的關卡，完成後停止"},
           "parent": "play_target", "when": "task"}, ""),
         # 2026-12-22 擁有者要求：最新一關可以選下層／上層／極意（文字沿用「重複進入同一關」的）
         ("choice", "latest_tab", "任務種類", "lower",
          {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
           "parent": "play_mode", "when": "latest"}, ""),
         ("choice", "latest_partial", "通關但未達 3 星時", "stop",
-         {"opts": [("next", "進入下一關"), ("retry", "重試關卡一次"), ("stop", "停止")],
+         {"opts": [("next", "進入下一關"), ("stop", "停止")],
+          "parent": "play_mode", "when": "latest"}, ""),
+        # 2026-12-25 擁有者要求：任務失敗重試一次，再失敗才停止；「不自動進關」、未達 3 星的「重試關卡一次」同時拿掉
+        ("choice", "latest_fail", "任務失敗時", "stop",
+         {"opts": [("retry", "重試關卡一次"), ("stop", "停止")],
           "parent": "play_mode", "when": "latest"}, ""),
         ("choice", "repeat_tab", "任務種類", "lower",
          {"opts": [("lower", "下層"), ("upper", "上層"), ("extreme", "極意")],
@@ -482,12 +486,23 @@ class Panel(tk.Tk):
         except (TypeError, ValueError):
             pass
         if "play_mode" not in self.cfg:  # 舊設定（兩個勾選）換成「打法」單選，算法跟 auto_skill.play_mode 一樣
-            mode = ("latest" if self.cfg.get("auto_advance") else
-                    "once" if self.cfg.get("read_stage_info", True) else "manual")
+            mode = "latest" if self.cfg.get("auto_advance") else "once"
             part = "next" if self.cfg.get("advance_any_clear") else "stop"
             try:
                 save_keys({"play_mode": mode, "latest_partial": part})
                 self.cfg.update(play_mode=mode, latest_partial=part)
+            except Exception:
+                pass
+        # 2026-12-25 拿掉的選項換成現有的，算法跟 auto_skill.play_mode／latest_partial／latest_fail 一樣
+        moved = {}
+        if self.cfg.get("play_mode") == "manual":
+            moved["play_mode"] = "once"
+        if self.cfg.get("latest_partial") == "retry":
+            moved.update(latest_partial="next", latest_fail=self.cfg.get("latest_fail", "retry"))
+        if moved:
+            self.cfg.update(moved)
+            try:
+                save_keys(moved)
             except Exception:
                 pass
         old = [k for k in OBSOLETE_KEYS if k in self.cfg]
@@ -2411,10 +2426,8 @@ class Panel(tk.Tk):
         except (OSError, ValueError):
             cfg = {}
         if not ads and (cfg.get("play_target") == "mirror" or cfg.get("cycle")):
-            # 陰陽之鏡一定要選屬性和每個屬性的出戰組合；循環還要會自動進關
-            missing = self._mirror_missing(cfg) or (
-                "任務與陰陽之鏡循環：「進關」請選擇「不自動進關」以外的選項。"
-                if cfg.get("cycle") and cfg.get("play_mode") == "manual" else "")
+            # 陰陽之鏡一定要選屬性和每個屬性的出戰組合
+            missing = self._mirror_missing(cfg)
             if missing:
                 self.show_page("設定")
                 self._show_mirror_warn(missing)

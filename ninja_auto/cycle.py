@@ -127,15 +127,12 @@ class Cycle:
     def due(self, now=None):
         """在陰陽之鏡、或停在主畫面等的時候：該回主畫面看飯糰了嗎"""
         now = now or time.time()
-        if self.task_off or self.manual() or now < self.hold:
+        if self.task_off or now < self.hold:
             return False
         t = self.ready_at()
         return t is not None and now >= t
 
     # ---------- 決定去哪邊 ----------
-    def manual(self):
-        return self.cfg.get("play_mode") == "manual"  # 「不自動進關」：循環只剩陰陽之鏡（面板開始前會擋）
-
     def _rest(self):
         return "mirror" if not self.mirror_off else "wait"
 
@@ -143,7 +140,7 @@ class Cycle:
         """讀完飯糰後決定 side。ad = 回到「任務」頁面就有飯糰廣告可以看（已經在進入任務時先去看，不急著換）"""
         old = (self.side, self.known)
         n = self.rice[0] if self.rice else None
-        if self.task_off or self.manual():
+        if self.task_off:
             self.side = self._rest()
         elif n is None:
             if not self.known:
@@ -213,7 +210,7 @@ class Cycle:
         """陰陽之鏡的屬性都結束了。回傳 True = 任務還可以進入（等飯糰）"""
         self.mirror_off = why
         self.side, self.known, self.parked = "wait", True, False
-        return not self.task_off and not self.manual()
+        return not self.task_off
 
     def new_day(self):
         """凌晨換日（開放的屬性換了）、或改了要進入的屬性：陰陽之鏡重新算"""
