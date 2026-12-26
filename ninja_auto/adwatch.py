@@ -68,6 +68,8 @@ COUNTDOWN = re.compile(r"\d+(s|秒|sec)|rewardin|skipin|獎勵.*\d|\d.*秒")
 COUNT_HOLD = 4          # 同樣的字停這麼久沒變就不算倒數
 RESUME = ("resumevideo", "resume", "繼續觀看", "繼續播放", "恢復播放", "继续观看", "继续播放")
 CONTINUE = ("點擊螢幕繼續", "點擊畫面繼續")
+# 「點擊螢幕繼續」的圖形（templates/continue.png，四周多留 CONT_PAD 像素算背景）：視窗 270～1300 寬都 ≥ 0.93，其他 414 張畫面 ≤ 0.79
+CONT_AREA, CONT_PAD, CONT_TH = (1500, 2500, 400, 1050), 40, 0.87
 # Meta 廣告下方的進度條：滿的時候某一列 ≥ 0.85 是亮灰。▶| 可能在滿之前就出現，太早按可能拿不到獎勵；
 # 播完不按會從頭重播（進度條又歸零），所以滿過一次就算（2026-12-25 實測）
 BAR_AREA, BAR_FULL = (2200, 2520, 40, 1400), 0.85
@@ -111,8 +113,27 @@ def same_btn(a, b):
     return abs(a[0] - b[0]) <= SAME_BTN and abs(a[1] - b[1]) <= SAME_BTN
 
 
+_CONT = []   # 「點擊螢幕繼續」樣板（_cont_feat 算好的）
+
+
+def _cont_feat(bgr_or_gray):
+    """只留亮的細筆畫：先糊掉視窗大小造成的銳利度差別，再扣掉背景（字後面疊著半透明的遊戲畫面，每次不一樣）"""
+    g = bgr_or_gray if bgr_or_gray.ndim == 2 else cv2.cvtColor(bgr_or_gray, cv2.COLOR_BGR2GRAY)
+    return cv2.morphologyEx(cv2.GaussianBlur(g, (0, 0), 3), cv2.MORPH_TOPHAT, np.ones((35, 35), np.uint8))
+
+
 def continue_btn(s):
-    """獎勵視窗的「點擊螢幕繼續」位置，沒有回 None"""
+    """獎勵視窗的「點擊螢幕繼續」位置，沒有回 None。先比圖形：視窗小的時候 OCR 會讀錯字
+    （2026-12-26：604 寬讀成「點擊萤幕繼」，領獎勵卡住、重開 2 次後停止），比不到才讀字"""
+    if not _CONT:
+        t = cv2.imdecode(np.fromfile(str(ROOT / "templates" / "continue.png"), np.uint8), cv2.IMREAD_GRAYSCALE)
+        _CONT.append(_cont_feat(t)[CONT_PAD:-CONT_PAD, CONT_PAD:-CONT_PAD])
+    tpl, (y0, y1, x0, x1) = _CONT[0], CONT_AREA
+    img = s[y0:y1, x0:x1]
+    if img.shape[0] >= tpl.shape[0] and img.shape[1] >= tpl.shape[1]:
+        _, v, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(_cont_feat(img), tpl, cv2.TM_CCOEFF_NORMED))
+        if v >= CONT_TH:
+            return x0 + x + tpl.shape[1] // 2, y0 + y + tpl.shape[0] // 2
     h = _find(_boxes(s[1500:2500], 1500), CONTINUE)
     return _center(h[1]) if h else None
 

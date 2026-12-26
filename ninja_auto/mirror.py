@@ -13,9 +13,10 @@ import time
 import cv2
 import numpy as np
 
+from scaling import BASE_W, scaled
+
 ELEMENTS = ("秘遁", "火遁", "風遁", "雷遁", "水遁", "土遁")  # 面板的選項；畫面上中間秘遁，外圈 12 點起順時針 火風雷水土
 SLOTS = 10
-BASE_W = 1440
 
 # ---------- 座標（寬 1440，Google Play 版 751×1335 視窗實機量的，2026-12-11）----------
 MAIN_TRIAL = (1237, 1860)          # 主畫面「大廳」分頁右邊的「試煉」按鈕
@@ -72,11 +73,6 @@ def no_team(cfg):
 
 
 # ---------- 認畫面 ----------
-def scaled(raw):
-    k = BASE_W / raw.shape[1]
-    return raw if raw.shape[1] == BASE_W else cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-
-
 def _crop(s, box):
     y0, y1, x0, x1 = box
     return s[y0:y1, x0:x1]

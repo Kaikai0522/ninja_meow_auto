@@ -102,6 +102,7 @@ class AdLog:
         self.events = []
         self.ok = False      # 讀得到而且有在寫
         self.scale = None    # 1 dp 在寬 1440 的畫面上是幾像素；不知道是 None
+        self.size = None     # 遊戲的「螢幕解析度」(寬, 高)，read_scale 一起讀
         self._pos, self._id, self._rest, self._last = None, None, b"", 0.0
         self._off = deque(maxlen=30)   # 每次讀到時，這台電腦的時間 - 最新一行的時間
 
@@ -186,7 +187,7 @@ class AdLog:
                     for m in reversed(sizes):
                         w, h = int(m[2]), int(m[3])
                         if m[1] in dpis and h > w > 0 and dpis[m[1]] > 0:
-                            self.scale = 1440 / w * dpis[m[1]] / 160
+                            self.scale, self.size = 1440 / w * dpis[m[1]] / 160, (w, h)
                             return self.scale
                     end, tail = a, b[:4096]
         except OSError:

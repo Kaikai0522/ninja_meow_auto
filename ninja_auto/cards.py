@@ -190,8 +190,17 @@ def _pad(a, shape, d):
 
 
 def card_similarity(ma, mb):
-    """回傳 (標題 IoU, 效果 IoU)"""
+    """回傳 (標題 IoU, 效果 IoU)。兩邊都沒有效果文字時效果算 0：空白對空白不是「一樣」，是沒東西可比
+    （2026-12-26 誤併：重型冰矛、穿透強化都是彈出動畫中壓扁的卡，標題區截到圖示圓底的上緣也有 0.88）"""
+    if ma[1].sum() < 30 and mb[1].sum() < 30:
+        return _norm_iou(ma[0], mb[0]), 0.0
     return _norm_iou(ma[0], mb[0]), _norm_iou(ma[1], mb[1])
+
+
+def half_open(card, masks=None):
+    """卡片還在彈出動畫、被壓扁的半成品：效果區是空的（每張正常的卡都有效果文字）。
+    這種的不存成新卡，圖示也壓扁了，不能當參考圖"""
+    return int((masks or _masks(card))[1].sum()) < 30
 
 
 def _title_ok(title, stored, t):
@@ -483,7 +492,7 @@ class CardDB:
 
     def observe(self, card, family, icon=None, found=None, tree=None):
         """看到一張卡：認得就回傳舊 id，沒看過就新增。回傳 (id, 是否新卡)；
-        被東西蓋住又認不出來的卡不存，回傳 (None, False)
+        被東西蓋住（occluded）、還在彈出動畫（half_open）又認不出來的卡不存，回傳 (None, False)
         found = lookup() 的結果，給了就不再重查（點擊後才存檔用）
         tree = 技能樹：同系列找不到時，再跟對到同一個節點、系列不一樣的卡比（合成卡：2026-12-08 以前存的三角冰矛
         c0158 系列是「冰矛」，之後圖示改用節點名存，認出來是「三角冰矛」）"""
@@ -501,7 +510,7 @@ class CardDB:
             self.data[cid]["last"] = now
             self.save()
             return cid, False
-        if occluded(card):
+        if occluded(card) or half_open(card, masks):
             return None, False
         cid = localdata.new_id("c", self.data)  # 亂數編號：別台電腦新增的卡不會撞號
         _imwrite(self.store.local_path(cid), card)

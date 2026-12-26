@@ -12,9 +12,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from scaling import BASE_W, scaled
+
 ROOT = Path(__file__).resolve().parent
 TPL = ROOT / "templates"
-BASE_W = 1440
 
 TABS = ("lower", "upper", "extreme")
 TAB_NAMES = {"lower": "下層任務", "upper": "上層任務", "extreme": "極意任務"}
@@ -87,11 +88,6 @@ STAMINA_TH = 0.85
 
 def _imread(p):
     return cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_GRAYSCALE)
-
-
-def scaled(screen):
-    k = BASE_W / screen.shape[1]
-    return screen if screen.shape[1] == BASE_W else cv2.resize(screen, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
 
 
 def _cream(img):

@@ -23,9 +23,9 @@ import cv2
 import numpy as np
 
 import localdata
+from scaling import BASE_W, scaled  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent
-BASE_W = 1440
 
 Q_BTN = (1196, 922)                 # 大廳關卡卡片右上角的「?」（下層任務；上層任務的關門造型不同，在 (1192, 1000)）
 Q_AREA = (780, 1200, 1000, 1400)    # 用 templates/q_btn.png 找「?」的範圍；兩種大廳 ≥ 0.99，其他畫面 ≤ 0.5
@@ -79,12 +79,6 @@ def _imread(p):
 
 def _imwrite(p, img):
     cv2.imencode(".png", img)[1].tofile(str(p))
-
-
-def scaled(screen):
-    k = BASE_W / screen.shape[1]
-    return screen if screen.shape[1] == BASE_W else cv2.resize(screen, None, fx=k, fy=k,
-                                                                interpolation=cv2.INTER_AREA)
 
 
 def _crop(s, r):

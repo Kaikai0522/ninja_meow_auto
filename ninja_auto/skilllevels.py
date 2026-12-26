@@ -21,6 +21,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from scaling import scaled
+
 ROOT = Path(__file__).resolve().parent
 UNKNOWN_DIR = ROOT / "logs" / "digits_unknown"
 COLS = [220, 552, 884, 1216]   # 4 欄的中心
@@ -39,11 +41,6 @@ MIN_SIM = 0.3        # 退回一格一格認時，相似度低於這個不算
 MARGIN = 0.08        # 退回一格一格認時，第一名要贏第二名多少才算
 ORDER_MARGIN = 0.04  # 照排列：最好的捲動位置平均相似度要贏第二好的多少
 ORDER_BAD = 0.25     # 照排列：某格排到的系列比它最像的系列低這麼多（而且最像的 ≥ 0.5）= 排列對不上
-
-
-def scaled(screen):
-    k = 1440 / screen.shape[1]
-    return screen if screen.shape[1] == 1440 else cv2.resize(screen, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
 
 
 def label_bands(s, x):

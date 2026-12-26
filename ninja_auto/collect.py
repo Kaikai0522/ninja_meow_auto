@@ -63,6 +63,9 @@ class Collector:
     def cards(self, local):
         for k, e in sorted(_local_entries(local, "cards").items()):
             png = local / "cards" / f"{k}.png"
+            if cm.half_open(cm._imread(png)):
+                print(f"  卡片 {k} {e.get('family', '')}「{e.get('title', '')}」：彈出動畫中壓扁的，不收")
+                continue
             same, masks = self.db.find_file(png, e)
             label = f"{k} {e.get('family', '')}「{e.get('title', '')}」"
             if same:

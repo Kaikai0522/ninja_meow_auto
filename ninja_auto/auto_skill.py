@@ -34,6 +34,7 @@ import numpy as np
 import localdata
 import cycle
 import mirror
+from scaling import BASE_W, scaled
 
 ROOT = Path(__file__).resolve().parent
 # 技能圖示：共用的 skills/ 和本機的 local/skills/ 兩邊都讀，新存的寫本機（localdata.icon_files / new_icon_path）
@@ -42,8 +43,7 @@ ULT = "_ult"  # 角色大招的圖示放 skills/_ult/；這個資料夾就是大
 TPL_DIR = ROOT / "templates"
 SHOT_DIR = ROOT / "shots"
 
-# 所有座標都以「寬 1440 px」的畫面為基準（最早從 1440x2560 的實機截圖量出來的；截圖先縮放到這個寬度）
-BASE_W = 1440
+# 所有座標都以「寬 1440 px」的畫面為基準（BASE_W，在 scaling.py；最早從 1440x2560 的實機截圖量出來的）
 ICON_OFFSETS = [(-441, -1012), (4, -1013), (446, -1012)]  # 技能圖示中心相對「重新抽出」按鈕中心
 ICON_R = 135  # 圖示裁切半徑
 NORM = 64     # 圖示比對尺寸
@@ -87,6 +87,12 @@ LIVE_EVERY, END_RETRY, END_EVERY, END_MAX, END_WAIT = 5, 0.3, 1.0, 12, 5
 LOST_WARN = 3                 # 一直認不出畫面（不在關卡/戰鬥）幾秒就通知使用者開到要打的關卡
 LOST_AFTER_TAP = 15           # 程式點擊後這幾秒內不通知（進關、回大廳的載入畫面）
 LOST_RECENT = 30              # 這幾秒內認出過畫面也不通知：戰鬥特效多時戰鬥判定會漏好幾秒（2026-12-09 實機 8 秒）
+MIN_WIN_W = 500               # 遊戲畫面比這窄就自動放大（小字會讀錯；橫的 1080p 螢幕最大化是 560，做得到）
+GOOD_WIN_W = 808              # 自動放大到這麼寬，螢幕放不下就放到最大
+FIT_BOOT = 60                 # 遊戲視窗剛出現的這幾秒內可以再放大（遊戲載入時可能自己改回預設大小），之後變小當作使用者縮的
+FIT_TRIES = 3
+LOW_RES_W = 400               # 遊戲的「螢幕解析度」寬度到這個以下就通知（選項有 304、400、608、808、1208）
+HALF_WAIT = 3                 # 選卡時有認不出圖示、還壓扁的卡，最多等它展開幾秒
 CLOSED_WAIT = 5               # 遊戲視窗關閉幾秒就通知並停止（等幾秒是怕遊戲自己重開、視窗短暫消失）
 MIN_WARN = 3                  # 遊戲視窗最小化幾秒就通知（最小化時抓不到畫面，程式什麼都做不了）
 ENTER_HOLD = 5                # 循環：按了進入關門後幾秒內不看飯糰（還沒換頁，數字可能已經扣掉）
@@ -374,6 +380,75 @@ class Window:
         self.wgc_t = 0.0
         import threading
         self.wgc_lock = threading.Lock()
+        self.fit = None       # 視窗太小時自動放大（watch_size 打開）；None = 不管視窗大小
+        self.fit_game, self.fit_t, self.fit_n, self.fit_done = None, 0.0, 0, False
+
+    # ---------- 視窗大小 ----------
+    def watch_size(self, notify):
+        """打開「視窗太小就自動放大」：每次截圖前檢查，重開遊戲後的新視窗也會。放大不了才 notify(標題, 內容)。
+        只有主迴圈和看廣告用；--shot、讀出戰組合這些不動使用者的視窗"""
+        self.fit = notify
+
+    def _fit(self):
+        """遊戲畫面比 MIN_WIN_W 窄就放大，不搶前景、不改視窗上下順序。
+        視窗出現 FIT_BOOT 秒之後才變小的是使用者自己縮的，不放大、只通知一次"""
+        cw, ch = self._client()
+        if self.fit_game != self.game:   # 第一次看到，或遊戲重開換了視窗
+            self.fit_game, self.fit_t, self.fit_n, self.fit_done = self.game, time.time(), 0, False
+            check_resolution(self.fit)
+        if self.fit_done or cw < 100 or ch < 100 or cw >= MIN_WIN_W:
+            return
+        if self.fit_n < FIT_TRIES and time.time() - self.fit_t < FIT_BOOT:
+            self.fit_n += 1
+            room = self._enlarge(cw, ch)
+            now = self._client()[0]
+            if now >= MIN_WIN_W:
+                print(f"[win ] 遊戲視窗過小（寬 {cw}），已放大為寬 {now}")
+                return
+            if not room:   # 螢幕放不下更大的：通知了使用者也做不到
+                self.fit_done = True
+                print(f"[win ] 遊戲視窗寬 {now}，已是螢幕能顯示的最大寬度，小字可能辨識錯誤")
+                return
+            if self.fit_n < FIT_TRIES and time.time() - self.fit_t < FIT_BOOT:
+                return   # 遊戲還在載入，下次截圖再試
+        self.fit_done = True
+        now = self._client()[0]
+        self.fit("忍者喵喵：遊戲視窗過小", f"遊戲畫面目前寬度 {now}，建議 {MIN_WIN_W} 以上。請放大 Google Play 遊戲視窗，以免辨識錯誤")
+
+    def _enlarge(self, cw, ch):
+        """把遊戲視窗放大到遊戲畫面寬 GOOD_WIN_W，放不下就到螢幕（扣掉工作列）能放的最大，維持長寬比、留在原本的螢幕。
+        回傳螢幕還有沒有空間放到 MIN_WIN_W"""
+        c, W, u = self.c, self.W, self.u
+
+        class MonitorInfo(c.Structure):
+            _fields_ = [("cbSize", W.DWORD), ("rcMonitor", W.RECT), ("rcWork", W.RECT), ("dwFlags", W.DWORD)]
+        u.MonitorFromWindow.restype = W.HMONITOR
+        u.MonitorFromWindow.argtypes = [W.HWND, W.DWORD]
+        u.GetMonitorInfoW.argtypes = [W.HMONITOR, c.c_void_p]
+        r, mi = W.RECT(), MonitorInfo()
+        mi.cbSize = c.sizeof(mi)
+        u.GetWindowRect(self.top, c.byref(r))
+        if not u.GetMonitorInfoW(u.MonitorFromWindow(self.top, 2), c.byref(mi)):   # 2 = 最近的螢幕
+            return True
+        a, bw, bh = mi.rcWork, r.right - r.left - cw, r.bottom - r.top - ch   # bw、bh = 標題列和邊框
+        k = min(GOOD_WIN_W / cw, (a.right - a.left - bw) / cw, (a.bottom - a.top - bh) / ch)
+        room = cw * k >= MIN_WIN_W
+        if u.IsZoomed(self.top) or (k <= 1.02 and not room):   # 已經最大化，或沒有空間
+            return False
+        w, h = int(cw * k) + bw, int(ch * k) + bh
+        x = min(max((r.left + r.right - w) // 2, a.left), a.right - w)
+        y = min(max(r.top, a.top), a.bottom - h)
+        u.SetWindowPos(self.top, None, x, y, w, h, 0x0014)   # SWP_NOZORDER | SWP_NOACTIVATE
+        t0 = time.time()   # 等視窗改好、WGC 送來新大小的畫面，不然下一張會是「大小在變」
+        while time.time() - t0 < 2:
+            time.sleep(0.1)
+            size = self._client()
+            if size[0] <= cw:
+                continue
+            f = self._wgc_scale() if self.wgc is not None else None
+            if self.wgc is None or (f is not None and f.shape[1::-1] == size):
+                break
+        return room
 
     def _find(self):
         c, W, u = self.c, self.W, self.u
@@ -419,6 +494,7 @@ class Window:
             lost_t = time.time() if self.game is not None else 0.0  # 剛不見才等；已經等過的直接丟
             self._wgc_stop()  # 舊視窗的擷取別留在背景，最後一張舊畫面也不能再拿來判斷
             self.top = self.game = self.surf = None
+            self.fit_game = None   # 重開遊戲可能沿用同一個視窗（只是藏起來過），大小要重新檢查
             while True:  # 等在這裡，截圖和點擊碰到視窗短暫消失都適用
                 try:
                     self._find()
@@ -582,6 +658,8 @@ class Window:
         self._hwnd()
         if self.u.IsIconic(self.top):
             raise Minimized("遊戲視窗被最小化了：最小化時抓不到畫面（被其他視窗蓋住沒關係）")
+        if self.fit is not None:
+            self._fit()
         cw, ch = self._client()
         if cw < 100 or ch < 100:
             raise RuntimeError("遊戲視窗太小")
@@ -666,6 +744,28 @@ class Window:
             u.PostMessageW(h, 0x0200, 1, (y << 16) | x)  # WM_MOUSEMOVE（按著左鍵）
         time.sleep(0.15)  # 停一下再放開，不然會變成甩動慣性捲很遠
         u.PostMessageW(h, 0x0202, 0, (pts[-1][1] << 16) | pts[-1][0])
+
+
+def check_resolution(notify):
+    """遊戲的「螢幕解析度」太低就通知：視窗放再大也沒有更多細節，技能卡會認不出來。
+    從 Google Play 遊戲的紀錄檔讀（adlog），在背景跑；遊戲剛開時可能還沒寫，等一下再讀，讀不到就算了"""
+    def work():
+        import adlog
+        try:
+            for _ in range(6):
+                log = adlog.AdLog()
+                log.read_scale()
+                if log.size:
+                    w, h = log.size
+                    if w <= LOW_RES_W:
+                        notify("忍者喵喵：螢幕解析度過低",
+                               f"目前為 {w}×{h}，技能卡可能無法辨識。請在 Google Play 遊戲選單改為 608×1080 以上")
+                    return
+                time.sleep(10)
+        except Exception as e:
+            print(f"[warn] 讀取遊戲的螢幕解析度失敗：{e}")
+    import threading
+    threading.Thread(target=work, daemon=True).start()
 
 
 def make_device(cfg):
@@ -815,13 +915,24 @@ def is_ult_card(card):
         return False
 
 
-def family_by_title(c, det, tree=None):
+def half_open(card):
+    """卡片還在彈出動畫、被壓扁（cards.half_open）"""
+    try:
+        import cards as cardsmod
+        return cardsmod.half_open(card)
+    except Exception as e:
+        print(f"[warn] 判斷卡片有沒有展開失敗：{e}")
+        return False
+
+
+def family_by_title(c, det, tree=None, save=True):
     """圖示認不出來時用卡片標題對技能樹找系列（tree.family_by_title）。找到就把這張圖示存成
     skills/系列_N.png、加進圖示庫，下次直接認得（例：電腦版截的月光線圖示大小不同，相似度 0.598 差一點沒到門檻）。
     卡面暗紫的合成/進化卡（cards.is_evolve_card）圖示是卡片自己的，存成節點名稱（skills/火焰苦無.png，
     跟 陽電磁砲、雙颱風 一樣），不能當系列的參考圖。藍灰的合成卡不一定：風暴奇點用自己的圖示、光線亂射用太陽光線的，
     分不出來就照 tree.family_by_title 不認、存 _unknown。
     技能樹完全對不到的標題，用標題當名稱（title_family）；卡面是角色大招卡的存到 skills/_ult/，就記成大招了。
+    save = False：圖示不能當參考圖（壓扁的半成品，cards.half_open），只認系列不存，路徑回 None。
     回傳 (系列名 或 None, 圖示檔路徑, kind)；kind = "tree" 技能樹的系列、"own" 合成卡自己的圖示、"title" 標題當名稱"""
     try:
         import tree as treemod
@@ -854,6 +965,8 @@ def family_by_title(c, det, tree=None):
         return None, None, None
     if not fam:
         return None, None, None
+    if not save:
+        return fam, None, kind
     p = localdata.new_icon_path(fam, ULT if kind == "title" and ult else "")
     imwrite(p, c["icon"])
     if p.parent.name == ULT:  # 大招清單最多每秒看一次資料夾，剛存的要馬上算進去
@@ -881,7 +994,7 @@ def fix_family_by_title(c, det, tree, title=None):
     圖示名稱就是節點名稱的、標題對節點不夠像的（「獲得X」直接看 X 是不是系列名）。
     改了回傳 (原本的系列, 新系列, 圖示檔路徑)，沒改回傳 None"""
     name = c.get("name") or ""
-    if tree is None or name.startswith("?"):
+    if tree is None or name.startswith("?") or half_open(c["card"]):
         return None
     try:
         import cards as cardsmod
@@ -966,6 +1079,7 @@ class MirrorPicker:
 
     def __init__(self):
         self.sig, self.sig_t = None, 0.0
+        self.half_t = self.half_seen = 0.0  # 從什麼時候開始等壓扁的卡展開、最後一次看到壓扁的（見 step）
         self.offer = None      # 這組卡的 {sig, prog, cards, want, taps, aim, late, miss}
         self.tap_t = 0.0
         self.warned = False
@@ -1000,6 +1114,14 @@ class MirrorPicker:
                 return
         else:
             return
+        # 彈出動畫中壓扁的卡也可能連續兩張一樣（同任務的選卡）：認不出圖示又壓扁的再等，最多 HALF_WAIT 秒
+        if any(half_open(c["card"]) and identify(c["icon"], det.lib)[1] < det.cfg["icon_threshold"]
+               for c in mirror.crop_cards(s, ICON_R)):
+            if now - self.half_seen > 1.5:   # 隔這麼久沒看到 = 換了一組卡，重新計時
+                self.half_t = now
+            self.half_seen = now
+            if now - self.half_t < HALF_WAIT:
+                return
         cards = self._read(s, det, rs)
         want, msg, scores = self._choose(cards, cfg, rs, br, brainmod)
         self.offer = {"sig": sig, "prog": prog, "cards": cards, "want": want, "taps": 0,
@@ -1025,8 +1147,12 @@ class MirrorPicker:
             name, score = identify(c["icon"], det.lib)
             c.update(name=name if score >= det.cfg["icon_threshold"] else "?", score=score)
             if c["name"] == "?":
-                fam, p, _ = family_by_title(c, det, tree)
-                if fam:
+                half = half_open(c["card"])
+                fam, p, _ = family_by_title(c, det, tree, save=not half)
+                if half:
+                    c["name"] = fam or "?"
+                    print(f"[new ] 陰陽之鏡：卡片還沒完全展開，{f'用標題認成 {fam}，' if fam else ''}圖示不存")
+                elif fam:
                     c["name"] = fam
                     print(f"[new ] 陰陽之鏡：圖示沒認出來（{score:.2f}），用標題認成 {fam}，圖示存成 {p.relative_to(ROOT)}")
                 else:
@@ -1629,7 +1755,7 @@ class Detector:
         """回傳 dict: kind = 'cards' / 'wheel' / 'confirm' / None"""
         h, w = screen.shape[:2]
         k = BASE_W / w
-        s = screen if w == BASE_W else cv2.resize(screen, None, fx=k, fy=k)
+        s = scaled(screen)
         sh = s.shape[0]
         small = cv2.resize(s, None, fx=FAST, fy=FAST, interpolation=cv2.INTER_AREA)
         ssh = small.shape[0]
@@ -1776,6 +1902,7 @@ def setup_state(cfg, det):
 # ---------- 主程式 ----------
 def run(cfg, adv_flag=False, ads_flag=False):
     dev = track_taps(make_device(cfg))
+    dev.watch_size(notify)
     phase, phase_t, last_tap_t, last_battle_t, result_since = "idle", 0.0, 0.0, 0.0, None
     star_hist = []  # 這個結算畫面每張截圖的 (時間, 星星數)
     result_waiting = False  # 已經印過「結算星數還在變」
@@ -1890,6 +2017,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 if any(old.get(k) != cfg.get(k) for k in DEVICE_KEYS):  # 改了遊戲視窗標題
                     dev._wgc_stop()  # 舊的擷取別留在背景跑
                     dev = track_taps(make_device(cfg))
+                    dev.watch_size(notify)
                 auto_pick = cfg.get("auto_pick", True)
                 if rs is not None:
                     rs.cfg = cfg
@@ -2797,6 +2925,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 prev_sig, prev_sig_t = sig, now_t
             # 停住的兩張 diff 約 0.25；卡片差 4 像素就約 3.4
             settled = diff < cfg.get("settle_diff", 3) or now_t - cards_since >= 3  # 一直沒停住也別卡死
+            # 彈出動畫中壓扁的卡也可能連續兩張一樣（2026-12-26 三張都壓扁、圖示都認不出來就存了）：再等
+            if settled and now_t - cards_since < HALF_WAIT and any(c["name"] == "?" and half_open(c["card"]) for c in cards):
+                settled = False
             confirm_more = not settled
             if confirm_more:
                 # 一張截圖只要 0.04 秒，第一張認得就點時卡片常常還在滑進來，遊戲不吃
@@ -2814,15 +2945,22 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 continue
             for c in cards:
                 if c["name"] == "?":
-                    fam, p, kind = family_by_title(c, det, rs.tree if rs is not None else None)
+                    half = half_open(c["card"])
+                    fam, p, kind = family_by_title(c, det, rs.tree if rs is not None else None, save=not half)
                     if fam:
                         c["name"] = fam
+                        if p is None:
+                            print(f"[new ] 卡片還沒完全展開，用標題認成 {fam}，圖示不存")
+                            continue
                         kind = {"tree": f"卡片標題是 {fam} 系列",
                                 "own": f"「{fam}」是合成/進化卡，圖示是它自己的，用節點名稱"}.get(
                             kind, f"技能樹沒有「{fam}」這張卡，用標題當名稱")
                         if p.parent.name == ULT:
                             kind += "；卡面是角色大招卡，記成大招"
                         print(f"[new ] 圖示沒認出來（{c['score']:.2f}），{kind}，圖示存成參考圖 {p.relative_to(ROOT)}")
+                        continue
+                    if half:
+                        print("[new ] 卡片還沒完全展開，圖示和標題都認不出來，不存")
                         continue
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
@@ -2857,7 +2995,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                                                        tree=rs.tree if rs is not None else None)
                         c["id"] = cid or ""
                         if cid is None:
-                            print(f"[card] {c['name']} 的卡片被東西蓋住，不存成新卡")
+                            print(f"[card] {c['name']} 的卡片被東西蓋住或還沒完全展開，不存成新卡")
                         elif is_new:
                             print(f"[card] 新卡片 {c['id']}：{det.db.label(c['id'])}")
                     except Exception as e:

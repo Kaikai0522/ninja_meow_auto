@@ -181,9 +181,9 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     _selftest()
     if len(sys.argv) > 1:
-        import cv2
         import auto_skill as A
+        from scaling import scaled
         for p in sys.argv[1:]:
             raw = A.imread(p)
-            s = cv2.resize(raw, None, fx=1440 / raw.shape[1], fy=1440 / raw.shape[1])
+            s = scaled(raw)
             print(p, read_live(s), read_end(s))

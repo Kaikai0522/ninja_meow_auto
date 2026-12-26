@@ -15,7 +15,8 @@ from collections import namedtuple
 import cv2
 import numpy as np
 
-BASE_W = 1440
+from scaling import BASE_W, scaled  # noqa: F401（adlearn、ads 從這裡拿）
+
 # kind = "x"／"next"（▶|）／"skip"（▶▶|）／"ff"（»）；size = 圖形的高；score = 跟標準圖形的相似度；light = 亮的圖形（白 ✕）或暗的（黑 ✕）；
 # contrast = 圖形和旁邊的平均亮度差
 Mark = namedtuple("Mark", "kind x y size score light contrast")
@@ -30,12 +31,6 @@ FLAT = 3                  # 一塊的灰階標準差低於這個 = 平的
 CHROMA, COLORED = 30, 0.1 # ✕ 裡超過這麼多比例的像素有顏色（RGB 最大最小差 > 30）= 廣告內容。真的 ✕ 都是 0，⚔ 是 0.19～0.21
 EDGE, TOP = 320, 420      # 只看離左右邊、上邊這麼近的（密度高的電腦，按鈕離邊也比較遠）
 REACH = 15                # 按鈕離邊最多是圖形高度的幾倍（小圖形只會貼著角落）
-
-
-def scaled(raw):
-    """截圖縮成寬 1440"""
-    k = BASE_W / raw.shape[1]
-    return raw if raw.shape[1] == BASE_W else cv2.resize(raw, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
 
 
 def _shape(kind, h, thick=0.14, ss=8):
