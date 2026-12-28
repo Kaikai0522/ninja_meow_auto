@@ -472,7 +472,7 @@ class Panel(tk.Tk):
         self.last_line, self.repeat = None, 0
         self.runlog = bugreport.RunLog()  # logs/run.log：問題回報用，原始輸出（[pick] 沒縮短）
         self.prompted = set()   # 這次已經問過「要回報嗎」的來源（主迴圈每次開始重設），一個來源只問一次
-        self.report_win = None
+        self.report_win = self.steps_win = None
         self.report_callback_exception = self._panel_error  # 面板自己出錯（按鈕、計時器裡的例外）
         self.bind_all("<Button-1>", self._blur, add="+")  # 點輸入框以外的地方 = 輸入完了
         threading.excepthook = lambda a: self._panel_error(a.exc_type, a.exc_value, a.exc_traceback)
@@ -2654,7 +2654,7 @@ class Panel(tk.Tk):
         self._report_dialog(source)
 
     def _report_dialog(self, source=None):
-        """回報問題的小視窗：寫描述 → 打包 zip（logs/reports/）→ 開 GitHub 新 issue 或只開資料夾。
+        """回報問題的小視窗：寫描述 → 打包 zip（logs/reports/）→ 開 GitHub 新 issue 並顯示步驟（_report_steps），或只開資料夾。
         source 有值 = 程式出錯自動跳出來的"""
         if self.report_win is not None and self.report_win.winfo_exists():
             self.report_win.lift()
@@ -2693,7 +2693,7 @@ class Panel(tk.Tk):
 
             def work():
                 try:
-                    out["ok"] = bugreport.make_report(desc)
+                    out["ok"] = bugreport.make_report(desc, github)
                 except Exception as e:
                     out["err"] = e
             th = threading.Thread(target=work, daemon=True)
@@ -2712,10 +2712,13 @@ class Panel(tk.Tk):
                         self._append(f"[warn] 打包問題回報失敗：{out['err']}")
                     return
                 path, info = out["ok"]
-                subprocess.Popen(["explorer", "/select,", str(path)])
                 if github:
                     import webbrowser
                     webbrowser.open(bugreport.issue_url(desc, info, path.name))
+                    self._report_steps(path)
+                    self.after(1500, lambda: self._show_file(path))  # 等瀏覽器開好，資料夾才不會被蓋住
+                else:
+                    self._show_file(path)
                 self._append(f"[sys ] 已打包問題回報 {path.name}" + ("，請拖曳到 GitHub 頁面上傳" if github else ""))
                 if alive:
                     win.destroy()
@@ -2726,6 +2729,45 @@ class Panel(tk.Tk):
         Btn(acts, "只打包", "ghost", lambda: go(False), padx=14, pady=6).pack(side="right", padx=(0, d(6)))
         Btn(acts, "取消" if not source else "不回報", "ghost", win.destroy, padx=14, pady=6).pack(side="left")
         self._center(win)
+        dark_titlebar(win)
+
+    @staticmethod
+    def _show_file(path):
+        subprocess.Popen(["explorer", "/select,", str(path)])
+
+    def _report_steps(self, path):
+        """GitHub 不能代為上傳：zip 要使用者自己拖。步驟視窗留在最上層的右下角，瀏覽器打開後還看得到"""
+        if self.steps_win is not None and self.steps_win.winfo_exists():
+            self.steps_win.destroy()
+        win = self.steps_win = tk.Toplevel(self, bg=C["bg"], padx=d(18), pady=d(16))
+        win.withdraw()
+        bind_icon(win)
+        win.title("回報問題")
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        tk.Label(win, text="尚未送出，請完成以下步驟", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
+        steps = tk.Frame(win, bg=C["bg"])
+        steps.pack(anchor="w")
+
+        def text(parent, t, fg=C["text"], weight="normal"):
+            return tk.Label(parent, text=t, bg=C["bg"], fg=fg, font=F(10, weight))
+        first = tk.Frame(steps, bg=C["bg"])  # 檔名紅色粗體（2026-12-29 擁有者要求；C["err"] 偏粉不夠紅）
+        text(first, "將自動打開的資料夾中").pack(side="left")
+        text(first, path.name, "#ff4d4d", "bold").pack(side="left")
+        rows = (("1.", first), ("", text(steps, "拖曳到 GitHub 的文字框")),
+                ("2.", text(steps, "等待檔案上傳完成")), ("3.", text(steps, "按 GitHub 頁面的「Create」")))
+        for r, (no, w) in enumerate(rows):
+            top = d(8) if no else 0
+            text(steps, no).grid(row=r, column=0, sticky="w", pady=(top, 0))
+            w.grid(row=r, column=1, sticky="w", padx=(d(4), 0), pady=(top, 0))
+        acts = tk.Frame(win, bg=C["bg"])
+        acts.pack(fill="x", pady=(d(14), 0))
+        Btn(acts, "完成", "go", win.destroy, padx=16, pady=6).pack(side="right")
+        Btn(acts, "開啟資料夾", "ghost", lambda: self._show_file(path), padx=14, pady=6).pack(side="left")
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        win.geometry(f"+{win.winfo_screenwidth() - w - d(24)}+{win.winfo_screenheight() - h - d(100)}")
+        win.deiconify()
         dark_titlebar(win)
 
     # ---------- 更新（update.py） ----------

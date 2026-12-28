@@ -39,6 +39,9 @@ def _sources(args, tmp):
         if not (local / "cards").exists() and not (local / "skills").exists():
             print(f"[skip] {a}：找不到 local/ 資料夾")
             continue
+        if not any(local.rglob("*.png")):  # bugreport.make_report(github=True) 不放圖片
+            print(f"[skip] {a}：沒有圖片，無法收進共用資料。上傳 GitHub 用的 zip 不含圖片，請對方按「只打包」再傳一次")
+            continue
         out.append((a, local))
     return out
 

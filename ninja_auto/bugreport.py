@@ -5,7 +5,8 @@
 - ShotSaver：主迴圈每秒最多存 1 張縮小的截圖，畫面種類變了也存；只留最近 KEEP_SHOTS 張。
   縮圖、存檔、刪舊檔都在背景執行緒做，主迴圈只把畫面丟進佇列（滿了就丟掉，不會等）。
 - make_report：打包 run.log、截圖、描述、環境資訊、config.json 到 logs/reports/，只留最近 KEEP_REPORTS 個。
-- issue_url：GitHub 新 issue 的網址，標題和內文先填好（zip 要使用者自己拖進去）。
+  上傳到 GitHub 用的（github=True）不放 local/ 的圖片，截圖從最新的開始放，不超過 GITHUB_MAX。
+- issue_url：GitHub 新 issue 的網址，標題和內文先填好（zip 要使用者自己拖進去，面板的 _report_steps 顯示步驟）。
 
 上傳到 GitHub 的內容是公開的：路徑裡的 Windows 使用者名稱換成 ~（scrub）。截圖裡的遊戲暱稱沒辦法自動遮，
 對話框會提醒使用者先看過。
@@ -34,6 +35,7 @@ REPO = "Kaikai0522/ninja_meow_auto"
 KEEP_LINES, KEEP_SHOTS, KEEP_REPORTS, KEEP_HELD = 3000, 180, 10, 10
 SHOT_W, SHOT_GAP = 540, 1.0     # 截圖縮成寬 540；同一種畫面最多每秒 1 張
 MAX_URL = 7500                  # GitHub 網址太長會打不開（中文一個字編碼後 9 個字元）
+GITHUB_MAX = 24_000_000         # GitHub 附件上限 25 MB，超過會上傳失敗（2026-12-29：#8、#9 拖了 zip 都失敗）
 NO_WINDOW = 0x08000000
 TRACEBACK = "Traceback (most recent call last)"
 
@@ -289,8 +291,9 @@ def env_info():
     }
 
 
-def make_report(desc=""):
-    """打包成 logs/reports/回報_時間.zip，回傳 zip 路徑"""
+def make_report(desc="", github=False):
+    """打包成 logs/reports/回報_時間.zip，回傳 (zip 路徑, 環境資訊)。
+    github=True：要上傳到 GitHub，不放 local/ 的圖片（有的人 30 MB 以上），整個 zip 不超過 GITHUB_MAX"""
     REPORTS.mkdir(parents=True, exist_ok=True)
     info = env_info()
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -303,24 +306,28 @@ def make_report(desc=""):
         cfg = ROOT / "config.json"
         if cfg.exists():
             z.writestr("config.json", scrub(cfg.read_text(encoding="utf-8", errors="replace")))
-        # 本機記錄到的卡片、Boss、頭像、技能圖示（作者用 collect.py 收進共用資料）
+        # 本機記錄到的卡片、Boss、頭像、技能圖示（作者用 collect.py 收進共用資料，要有圖片才能收）
         local = ROOT / "local"
+        kinds = (".json",) if github else (".png", ".json")
         for p in sorted(local.rglob("*")) if local.exists() else []:
-            if p.is_file() and p.suffix in (".png", ".json") and p.name != "installed.json":  # 檔案清單很大、沒用
+            if p.is_file() and p.suffix in kinds and p.name != "installed.json":  # 檔案清單很大、沒用
                 try:
                     z.write(p, p.relative_to(ROOT).as_posix(), compress_type=zipfile.ZIP_STORED
                             if p.suffix == ".png" else zipfile.ZIP_DEFLATED)
                 except OSError:
                     pass
-        for p in sorted(SHOTS.glob("*.jpg")) if SHOTS.exists() else []:
-            try:
-                z.write(p, f"截圖/{p.name}", compress_type=zipfile.ZIP_STORED)  # JPEG 壓不小了
-            except OSError:
-                pass  # 剛好被輪替刪掉
         # 每支廣告的經過（adwatch.py 的 Record）。logs/ad_history/ 的圖可能是好幾天前的，跟 HELD 一樣不打包
         ads = LOGS / "ad_history.jsonl"
         if ads.exists():
             z.writestr("ad_history.jsonl", scrub(ads.read_text(encoding="utf-8", errors="replace")))
+        # 截圖最後放、從最新的開始：放不下時少的是最舊的
+        for p in sorted(SHOTS.glob("*.jpg"), reverse=True) if SHOTS.exists() else []:
+            try:
+                if github and z.fp.tell() + p.stat().st_size > GITHUB_MAX:
+                    break
+                z.write(p, f"截圖/{p.name}", compress_type=zipfile.ZIP_STORED)  # JPEG 壓不小了
+            except OSError:
+                pass  # 剛好被輪替刪掉
     for old in sorted(REPORTS.glob("回報_*.zip"))[:-KEEP_REPORTS]:
         try:
             old.unlink()
@@ -334,13 +341,14 @@ def issue_url(desc, info, zip_name):
     first = desc.splitlines()[0][:60] if desc else ""
     title = first or "問題回報 " + time.strftime("%Y-%m-%d %H:%M")
     env = "\n".join(f"- {k}：{v}" for k, v in info.items())
-    tail = (f"\n\n## 環境\n{env}\n\n## 紀錄和截圖\n"
-            f"請把 `{zip_name}` 拖到這個框裡上傳（在 `ninja_auto\\logs\\reports` 資料夾）。\n"
-            "上傳的內容是公開的，請先確認截圖裡沒有不想公開的東西。")
+    # 拖 zip 的提示放第一行：以前放在環境後面，回報的人看不到（2026-12-29）
+    # 編輯框只顯示純文字，不能上色；** 送出後才變粗體，紅字放在面板的步驟視窗
+    head = f"請將自動打開的資料夾中 **{zip_name}** 拖曳到此文字框。沒有這個檔案，將無法查出問題原因\n\n## 發生了什麼事\n"
+    tail = f"\n\n## 環境\n{env}\n\n上傳的內容是公開的，請先確認截圖裡沒有不想公開的東西。"
     body_desc = desc or "（沒有寫描述）"
 
     def build(d):
-        q = urllib.parse.urlencode({"title": title, "labels": "bug", "body": "## 發生了什麼事\n" + d + tail})
+        q = urllib.parse.urlencode({"title": title, "labels": "bug", "body": head + d + tail})
         return f"https://github.com/{REPO}/issues/new?{q}"
     url = build(body_desc)
     while len(url) > MAX_URL and len(body_desc) > 20:  # 太長：描述砍短，完整的在 zip 的 描述.txt

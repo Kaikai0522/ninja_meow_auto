@@ -73,6 +73,6 @@
 - **commit 前**：等使用者說要 commit 或要 code-review 時才跑 `/code-review`，改完程式碼不要自己先跑。這次改了程式碼（`.py`、`.html`、`.bat`）就要先跑過才 commit：回報的問題修掉，或在 commit 訊息寫清楚為什麼不修。只改文件不用跑。
 - **push**：先 `git fetch` 並 rebase 到最新的 `origin/main`，直接 push `main`，不用開 PR。
 - **發佈新版**：兩個人都可以，在 `main` 上跑 `release.py`（`main` 沒有分支保護，就是為了讓它能直接 push）。發佈前確認 `main` 上沒有對方還在實機測的改動。`VERSION` 只由 `release.py` 改。
-- **共用資料只由擁有者收**（`cards/`、`monsters/`、`characters/`、`skills/`、`aliases.json`，用 `collect.py`）：兩人同時改 `index.json` 一定衝突。協作者那邊認出新卡就留在他的 `local/`，要收進共用資料就用面板的問題回報打包給擁有者。
+- **共用資料只由擁有者收**（`cards/`、`monsters/`、`characters/`、`skills/`、`aliases.json`，用 `collect.py`）：兩人同時改 `index.json` 一定衝突。協作者那邊認出新卡就留在他的 `local/`，要收進共用資料就用面板的問題回報按「只打包」，把 zip 傳給擁有者（上傳 GitHub 用的 zip 不含卡片圖片）。
 - **文件衝突**：`docs/dev/*.md` 很多是一段一行，兩人改同一段就衝突。只改跟這次改動有關的那段，別順手重寫整段。
 - **兩台電腦不一樣**：顯示卡、解析度、Windows 縮放、MPO 設定都可能不同（見 [device.md](docs/dev/device.md)）。座標、辨識門檻在自己電腦上調好後，commit 訊息寫出是在哪台、什麼解析度驗證的，別把另一台調好的值改掉。
