@@ -1398,7 +1398,7 @@ class UltTrigger:
       （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
       整顆灰（正在發射）也算。
       面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，選到就按。
-    - 面板「優先施放的 Boss」（ult_bosses）：這關有勾選的 Boss 時，等牠出現才放（hold），兩種施放時機都一樣；
+    - 面板「優先施放的 Boss」（ult_bosses）：這關勾選的 Boss 都出現過才放（hold），兩種施放時機都一樣；
       防壁掉到一半以下照樣馬上放
     - 按了之後頭像不見 = 放出去了，這場不再按；頭像還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次"""
 
@@ -1478,17 +1478,18 @@ class UltTrigger:
         return rs.mode() == "mirror" or (isinstance(stage, int) and stage > 0 and stage % 5 == 0)
 
     def hold(self, rs, cfg):
-        """這關有勾選的 Boss（ult_bosses）而且還沒出現 → 回傳牠的編號（大招先留著）；不用留回傳 None。
-        不知道這關有哪些 Boss、勾選的已經在場、或勾選的都倒了（留著也沒用）都不留"""
+        """這關勾選的 Boss（ult_bosses）還有沒出現的 → 回傳還沒出現的編號（大招先留著）；不用留回傳 None。
+        兩隻都勾就等兩隻都出現（擁有者 2026-12-28 改，以前先出現的先放）：先出現的多半還在場，一次打兩隻；
+        先出現的已經倒了就留給後面那隻。不知道這關有哪些 Boss、勾選的都出現過了都不留"""
         keep = cfg.get("ult_bosses") or []
         ids = rs.boss_ids() if keep and rs is not None else None
-        want = [i for i, b in enumerate(ids or []) if b in keep]
-        if not want or any(self.down <= i < self.came for i in want):
+        wait = [b for i, b in enumerate(ids or []) if b in keep and i >= self.came]
+        if not wait:
             return None
         wave = (rs.live or {}).get("wave")
         if wave and wave[0] >= wave[1] and (not self.boss_last_wave(rs) or self.final_s >= FINAL_WAIT):
             return None  # 勾選的早該出現了（最後一波只有一般妖魔，或開打很久了），是 WARNING 沒認到，別留到最後沒放
-        return next((ids[i] for i in want if i >= self.came), None)
+        return wait
 
     def update(self, res, cfg, rs=None, now=None):
         """一張一般戰鬥畫面（Detector.analyze 的結果）。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
@@ -1564,7 +1565,8 @@ class UltTrigger:
         last_wave = self.boss_last_wave(rs)
         hold = self.hold(rs, cfg)
         if hold:
-            self._say(f"hold_{hold}", f"角色大招留給 {self.name_of(hold)}，出現前只在防壁剩一半以下時施放")
+            names = "、".join(self.name_of(b) for b in hold)
+            self._say(f"hold_{names}", f"角色大招等 {names} 出現後才施放，在那之前只在防壁剩一半以下時施放")
         if asap and not hold:
             why = "可施放時立即施放"
         elif self.wall_streak >= streak_n:
