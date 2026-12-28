@@ -442,6 +442,11 @@ class StageReader:
         blue = (hsv[..., 0] >= 90) & (hsv[..., 0] <= 110) & (hsv[..., 1] >= 80) & (hsv[..., 2] >= 200)
         return NEXT_ARROW if float(blue.mean()) >= NEXT_TH else None
 
+    @staticmethod
+    def read_loadout(s):
+        """「任務」頁面目前的出戰組合名稱"""
+        return _ocr(_crop(s, LOBBY_LOADOUT))
+
     def read_lobby(self, s):
         buff = _ocr(_crop(s, LOBBY_BUFF))
         m = re.search(f"([{ELEMENTS}])遁屬性忍術傷害", buff)
@@ -451,7 +456,7 @@ class StageReader:
         P = PORTRAIT_PAD
         char, new = self.chars.find_shifted(s[y0 - P:y1 + P, x0 - P:x1 + P], P, new_below=CHAR_NEW_TH)
         return {"stage": int(st.group(1)) if st else None, "buff_raw": buff,
-                "buff_element": m.group(1) if m else None, "loadout": _ocr(_crop(s, LOBBY_LOADOUT)),
+                "buff_element": m.group(1) if m else None, "loadout": self.read_loadout(s),
                 "char": char, "char_new": new}
 
     def read_info(self, s):

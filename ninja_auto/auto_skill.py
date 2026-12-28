@@ -60,6 +60,10 @@ ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤�
 # 淺色地板會讓它變淡，2026-12-28 第 701~708 關認不出來、整場沒放）。
 # 2026-12-28 擁有者電腦 1344×2389：頭像還在 1.00、不見了 ≤ 0.32
 ULT_FACE_R, ULT_FACE_SIM = 64, 0.7
+# 選完大招卡，按鈕從畫面右邊滑進來：ULT_STILL_T 秒都一樣（相似度 ≥ ULT_STILL）才算停穩（停穩 1.00；偏 18 像素 0.48、
+# 39 像素 0.06）。只比前後兩張不夠：截圖比遊戲畫面更新快時，兩張會是滑動途中的同一格。
+# 等 ULT_STILL_MAX 秒還沒停穩（頭像會動的角色）照樣按，免得整場沒放
+ULT_STILL, ULT_STILL_T, ULT_STILL_MAX = 0.9, 0.3, 2.0
 ULT_MAX_TAPS = 3              # 頭像還在（沒放出去）最多按幾次
 ULT_RETAP = 5                 # 重按至少隔幾秒（大招動畫期間頭像可能還在）
 ULT_WALL = 0.5                # 防壁掉到這次執行看過最滿的幾成以下，不等 Boss 馬上放
@@ -1400,7 +1404,9 @@ class UltTrigger:
       面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，選到就按。
     - 面板「優先施放的 Boss」（ult_bosses）：這關勾選的 Boss 都出現過才放（hold），兩種施放時機都一樣；
       防壁掉到一半以下照樣馬上放
-    - 按了之後頭像不見 = 放出去了，這場不再按；頭像還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次"""
+    - 頭像停穩了才按（ULT_STILL）：滑進來的途中按，停穩後的頭像對不上，會被當成放出去了
+    - 按了之後頭像不見 = 放出去了，這場不再按；頭像還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次。
+      判斷放出去了之後又看到同一個頭像 = 判斷錯了，取消、繼續重按"""
 
     def __init__(self):
         self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次按的時間
@@ -1425,6 +1431,9 @@ class UltTrigger:
         self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張頭像不見、這場放完了
         self.face = None  # 按的那一刻按鈕位置的畫面（ult_face）；那時按鈕還沒出現就是 None
         self.idle = None  # 選到大招卡之前按鈕位置的畫面（沒有按鈕）
+        self.rest, self.rest_t = None, 0.0  # 按鈕位置最近一次變了之後的畫面、從什麼時候開始沒再變（看停穩了沒）
+        self.ready_t = 0.0  # ready_streak 從什麼時候開始算
+        self.gone, self.back = False, 0  # done 是因為頭像不見、之後連續幾張又看到同一個頭像
         self.said = set()  # 這場說過的日誌（每種一次）
 
     def pause(self, kind=None, now=None):
@@ -1506,9 +1515,16 @@ class UltTrigger:
         streak_n = cfg.get("ult_streak", 2)
         asap = cfg.get("ult_timing", "wait") == "now"  # 面板「施放時機」選立即施放：選到大招卡就按
         self.ready_streak = self.ready_streak + 1 if ready else 0
+        if self.ready_streak == 1:
+            self.ready_t = now
         face = res.get("ult_face")
-        if bright and not self.has_ult(rs):
-            self.idle = face
+        still = False
+        if bright:
+            if self.ready_streak == 1 or face_sim(self.rest, face) < ULT_STILL:
+                self.rest, self.rest_t = face, now
+            still = now - self.rest_t >= ULT_STILL_T
+            if not self.has_ult(rs):
+                self.idle = face
         if res.get("warning", 0.0) >= WARN_LINE:
             if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
                 self.bosses += 1
@@ -1548,11 +1564,17 @@ class UltTrigger:
         self.streak = self.streak + 1 if (pick and lit >= cfg.get("ult_lit_min", 0.2) and gray >= th) else 0
 
         if self.done:
-            return None
+            # 放出去的話按鈕不會再出現：又連續 2 張看到按的那個頭像 = 沒放出去
+            self.back = self.back + 1 if self.gone and ready and face_sim(self.face, face) >= ULT_STILL else 0
+            if self.back < 2:
+                return None
+            self.done = self.gone = False
+            self.off = self.back = 0
+            print("[ult ] 角色大招的頭像還在，沒有放出去")
         if self.taps and bright:  # 按過了：頭像連續 2 張不見 = 放出去了
             self.off = self.off + 1 if face_sim(self.face, face) < ULT_FACE_SIM else 0
             if self.off >= 2:
-                self.done = True
+                self.done = self.gone = True
                 print("[ult ] 角色大招放出去了，這場不再按")
                 return None
             if self.taps >= ULT_MAX_TAPS and now - self.last >= ULT_RETAP:
@@ -1576,11 +1598,13 @@ class UltTrigger:
                    f"變灰（{gray:.2f}）怪到近處了")
         else:
             return None
+        if not still and now - self.ready_t < ULT_STILL_MAX:
+            return None  # 按鈕還在滑進來
         self.taps += 1
         self.last, self.off = now, 0
         # 跟選到大招卡之前一樣 = 按鈕還沒出現，按在空地上：不記，不然按鈕出現會被當成「頭像不見 = 放出去了」
         shown = self.idle is None or face_sim(self.idle, face) < ULT_FACE_SIM
-        self.face = face if shown else None
+        self.face = face if shown and still else None  # 沒停穩的也不記：之後位置不同，會被當成不見了
         return why + (f"（第 {self.taps} 次按，上次頭像還在）" if self.taps > 1 else "")
 
 
@@ -2116,7 +2140,10 @@ def run(cfg, adv_flag=False, ads_flag=False):
         if on_main and cyc.on:
             cyc.leftover = False
             cyc.parked = mode == "wait"
-            if main_go and not cyc.task_off:
+            if main_go and cyc.need_team:  # 開始時先到「任務」頁面記下出戰組合，到那裡再讀飯糰決定
+                cyc.go_note()
+                mode = mode_now()
+            elif main_go and not cyc.task_off:
                 s_main = navigate.scaled(screen)
                 home = nav.task_score(s_main) >= navigate.TASK_TH
                 if mode == "wait" and not cyc.due() and not (home and time.time() - cyc_look >= cycle.WAIT_LOOK):
@@ -2435,7 +2462,17 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     cyc.new_screen()
             entering = phase == "entering" and time.time() - last_tap_t < ENTER_HOLD or time.time() - enter_t < ENTER_HOLD
             if kind == "lobby" and not lobby_ok and not cyc.task_off and not idle and not entering:
-                if seen >= cfg.get("stable_frames", 2):
+                if seen >= cfg.get("stable_frames", 2) and cyc.need_team:
+                    try:
+                        note_task_loadout(dev, det, cyc, res["s"])
+                    except GameClosed:
+                        raise
+                    except Minimized:  # 主迴圈會等視窗還原，之後再記
+                        cyc.team_noted, seen = False, 0
+                    except Exception as e:
+                        cyc.team_noted = True
+                        print(f"[warn] 記錄任務的出戰組合失敗：{e}")
+                elif seen >= cfg.get("stable_frames", 2):
                     lobby_ok = cyc.read(res["s"], "lobby")
                     if lobby_ok:
                         cyc.decide(rice_due(cfg, play_mode(cfg), rice_skip))
@@ -3169,6 +3206,28 @@ def test(cfg, path):
             hit = ICON_ALIAS.get(n, n) in want and sc >= ULT_SLOT_SIM
             mark = (" ← 看的技能" + ("，變灰中" if cd >= cfg.get("ult_cd_th", 0.3) else "")) if hit else ""
             print(f"  技能欄第 {i + 1} 格：{n}（{sc:.2f}）變灰 {cd:.2f} 亮 {br:.2f}{mark}")
+
+
+def note_task_loadout(dev, det, cyc, s):
+    """任務與陰陽之鏡循環開始時：讀「任務」頁面目前的出戰組合，記下是第幾組（之後從陰陽之鏡回來換回這組）"""
+    import loadouts
+    if det.stage is None:
+        cyc.team_noted = True
+        return
+    name = det.stage.read_loadout(s)
+    got = cyc.team_read(name)
+    if got is False:
+        return
+    if got and not loadouts.slots_named(name):  # 名稱沒讀過、或遊戲裡改過：打開選單讀全部名稱才知道是第幾組
+        ch = loadouts.Chooser(dev, det, [])
+        new = ch.scan()
+        ch.close()
+        if new:
+            loadouts.save_names(new)
+    if got and loadouts.note_task(name):
+        print(f"[load] 任務使用的出戰組合：{loadouts.task_label()}")
+    else:
+        print(f"[warn] 看不出「任務」頁面的出戰組合「{name}」是第幾組")
 
 
 def restore_task_loadout(dev, det, current):

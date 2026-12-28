@@ -140,6 +140,20 @@ def mirror_clear():
     _save_task(_task()[0], [])
 
 
+def note_task(name, names=None):
+    """循環開始時在「任務」頁面看到的出戰組合 = 任務用的那組，記下來。回傳第幾組；看不出來回傳 None。
+    上次停在陰陽之鏡、頁面上還是鏡用的那組時不算：照上次記的，進入任務時會換回來"""
+    back = task_back(name, names)
+    if back is not None:
+        return back
+    cur, task = slots_named(name, names), _task()[0]
+    if not cur:
+        return None  # 讀不出是哪一組：留著上次記的
+    slot = cur[0] if len(cur) == 1 else task if task in cur else None  # 同名的不只一組：沿用上次記的
+    _save_task(slot, [])
+    return slot
+
+
 def task_label():
     """任務用的那組，例：「第 5 組（大河）」"""
     slot, names = _task()[0], load_names()
@@ -701,6 +715,14 @@ def _selftest():
             mirror_team(6, 7)
             mirror_team(7, 7)
             assert task_back("同名", names) == 6               # 同名看不出是哪組：照記的點
+            TASK.unlink()                                      # 循環開始時先在「任務」頁面記
+            assert note_task("大河", names) == 5
+            mirror_team(None, 4)                               # 屬性頁看不出選著哪組：還是知道任務用第 5 組
+            assert task_back("丁", names) == 5
+            assert note_task("丁", names) == 5                 # 上次停在鏡用的第 4 組：照上次記的
+            assert note_task("乙", names) == 2 and task_back("乙", names) is None  # 使用者自己換過就照他的
+            assert note_task("沒看過", names) is None and _task()[0] == 2  # 讀不出來：留著上次記的
+            assert note_task("同名", names) is None
         finally:
             TASK, CACHE = old
     print("loadouts selftest ok")

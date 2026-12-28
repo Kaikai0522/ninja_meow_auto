@@ -2,6 +2,7 @@
 任務與陰陽之鏡循環（面板「設定 → 自動操作」，config cycle）：看飯糰數量決定現在進入任務還是陰陽之鏡
 
 規則（2026-12-25 使用者定的，見 docs/dev/screens.md「任務與陰陽之鏡循環」）：
+- 開始時先到「任務」頁面記下目前的出戰組合（在陰陽之鏡選隊伍，任務也會跟著變，回來才換得回去），再看飯糰決定去哪邊
 - 飯糰達到 cycle_start → 進入任務；少於 cycle_low、或按「進入關門」跳「恢復飯糰」→ 進入陰陽之鏡
 - 任務停止（失敗、沒 3 星又選「停止」、滿場數、卡住…）→ 這次執行只剩陰陽之鏡
 - 陰陽之鏡的屬性都結束、飯糰還不夠 → 停在主畫面等飯糰恢復；兩邊都結束才停止
@@ -53,6 +54,8 @@ class Cycle:
         # 還沒讀到飯糰前先照「模式」選的那個（開始時可能已經在戰鬥中）
         self.side = "mirror" if self.cfg.get("play_target") == "mirror" else "task"  # task / mirror / wait
         self.known = False         # side 是確定的（讀過飯糰、或看到那邊才有的畫面）
+        self.team_noted = False    # 記過任務用哪一組出戰組合了（這次執行一次）
+        self._team, self._team_n = None, 0
         self.task_off = None       # 任務這次執行不再進入的原因
         self.mirror_off = None     # 陰陽之鏡的屬性都結束的原因
         self.leftover = False      # 任務停止時留下的結算／失敗畫面還沒關掉
@@ -84,6 +87,27 @@ class Cycle:
             self.floor = 0
         if old.get("mirror_elements") != cfg.get("mirror_elements"):
             self.new_day()  # 執行中多選了屬性：再去陰陽之鏡看（已經結束的不會重來）
+
+    # ---------- 開始時：記下任務的出戰組合 ----------
+    @property
+    def need_team(self):
+        """還沒到「任務」頁面記下出戰組合：先去看，看完才決定去哪邊"""
+        return self.on and not self.team_noted and not self.task_off
+
+    def go_note(self):
+        """在主畫面：先往「任務」頁面走。原本在陰陽之鏡的話，到了照開始時的規則決定（達到 cycle_start 才進入任務）"""
+        if self.side != "task":
+            self.side, self.known = "task", False
+
+    def team_read(self, name):
+        """「任務」頁面讀到的出戰組合名稱：連續兩次一樣才算。回傳 True = 可以記了、False = 還要再讀；
+        一直讀不到就不記（回傳 None），不要卡在這裡"""
+        same, self._team = bool(name) and name == self._team, name
+        self._team_n += 1
+        if same or self._team_n >= READ_TRIES:
+            self.team_noted = True
+            return True if same else None
+        return False
 
     # ---------- 讀飯糰 ----------
     def new_screen(self):
@@ -127,6 +151,8 @@ class Cycle:
     def due(self, now=None):
         """在陰陽之鏡、或停在主畫面等的時候：該回主畫面看飯糰了嗎"""
         now = now or time.time()
+        if self.need_team:
+            return True
         if self.task_off or now < self.hold:
             return False
         t = self.ready_at()
@@ -220,8 +246,9 @@ class Cycle:
 
 
 def _selftest():
-    def make(n=None, **kw):
+    def make(n=None, noted=True, **kw):
         c = Cycle({"cycle": True, "cycle_start": 30, "cycle_low": 1, "play_mode": "latest", **kw})
+        c.team_noted = noted
         if n is not None:
             c.note((n, 30))
         return c
@@ -277,6 +304,24 @@ def _selftest():
     assert not c.known
     c.seen(None, {"floor": None, "stage": 790})
     assert c.side == "task" and c.known
+    # 開始時已經在陰陽之鏡：先回去記任務的出戰組合，再照開始時的規則決定
+    c = make(29, noted=False)
+    c.seen("mcards")
+    assert c.side == "mirror" and c.need_team and c.due()
+    c.go_note()
+    assert c.side == "task" and c.team_read("大河") is False and c.team_read("大河") and not c.need_team
+    assert c.decide() == "mirror" and not c.due()
+    # 開始時在任務戰鬥中：飯糰還夠就繼續進入任務
+    c = make(5, noted=False)
+    c.seen("cards")
+    c.go_note()
+    assert c.decide() == "task"
+    # 名稱讀不到：不會卡住；任務停止後不用再看
+    c = make(5, noted=False)
+    assert [c.team_read("") for _ in range(READ_TRIES)][-1] is None and not c.need_team
+    c = make(5, noted=False)
+    c.stop_task("失敗")
+    assert not c.need_team
     print("cycle selftest ok")
 
 

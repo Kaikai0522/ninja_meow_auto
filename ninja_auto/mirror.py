@@ -9,6 +9,7 @@
 """
 import re
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -40,15 +41,20 @@ BADGE_DX, BADGE_DY, BADGE_V = -54, -50, 180
 # 4 選 2 選卡畫面：4 張卡（寬 334、間距 355，y 1240~2058，比任務的卡小約 17%），下面一顆「確認」
 CARD_W, CARD_Y = 334, (1240, 2058)
 # 卡片中心：技能剩不多時不到 4 張（2026-12-11 實機：2 張在 372、1079 = 4 張版面兩兩中間）。
-# 3 張、1 張還沒看過，先猜兩種排法（照 4 張的間距置中、平均分），對不上的版面不會被選到
+# 3 張在 252、725、1198（2026-12-29 實機）；372、725、1079 是之前猜的排法，留著，對不上的版面不會被選到
 LAYOUTS = [(195, 550, 905, 1260), (372, 725, 1079), (252, 725, 1198), (372, 1079), (725,)]
 HEAD_Y, HEAD_TH = (1250, 1320), 0.6  # 卡片標題底色（有卡 ≥ 0.65、卡片中間的空隙 0.0）
+# 認出的卡片以外還亮著的比例上限：超過 = 還有別張卡（卡片還沒發完，或張數不對）。
+# 只用在不到四張的版面。模擬只發出一部分卡，漏了別張卡時 ≥ 0.25
+REST_TH = 0.2
 CARD_ICON_Y = 1467                 # 卡片圖示圓心
 CARD_SCALE = (CARD_Y[1] - CARD_Y[0]) / 985  # 跟任務的卡（auto_skill 裁 985 高）比的大小
 ICON_SCALE = 0.9                   # 圖示裁切半徑 = 任務的 ICON_R × 這個（2026-12-11 量的：0.83 時冰霜監獄只有 0.61，0.9 時 0.66~0.70、認對的卡 0.66~0.99）
 CONFIRM = (723, 2379)
 PROGRESS = (840, 920, 560, 890)    # 選卡畫面「1/3」「2/2」進度字（同一組卡 0、換一組 ≥ 4.3（最小 4.29），選卡時背景是停住的）
-DISC_TH = 0.5                      # 圖示淺灰圓底（卡片 0.75~0.91、大招卡的頭像 0.15、其他畫面 ≤ 0.2）
+# 選卡畫面固定的那行字「請選擇想學習的2個忍術。」，範本只取「請選擇想學習的」（後面的數字可能會變）
+PICK_TEXT, PICK_TH = (890, 1026, 298, 833), 0.6
+DISC_TH = 0.5                      # 那行字對不上時的備援：圖示淺灰圓底（一般卡 0.75~0.91、雙颱風 0.44、大招卡的頭像 0.15）
 GREEN_TH = 0.2                     # 選中的卡左邊綠框（選中 0.47~0.56、沒選 0.00）
 
 
@@ -146,34 +152,65 @@ def level_of(s):
     return int(m.group(1)) if m else None
 
 
-def _head(s, cx):
-    hsv = cv2.cvtColor(s[HEAD_Y[0]:HEAD_Y[1], cx - 140:cx + 140], cv2.COLOR_BGR2HSV)
-    return float((hsv[..., 2] >= 90).mean())
-
-
 def card_boxes(s):
-    """畫面上的卡片 [(左, 右)]：第一個「每個位置都有卡、淺灰圓底至少 張數-1 個（大招卡是頭像）」的版面；都不是 → []"""
+    """選卡畫面上的卡片 [(左, 右)]：第一個「每個位置都有卡片標題底色、其他地方是暗的」的版面；都不是 → []。
+    不看圖示：每張卡的圖案都不同。其他地方也要看：四張只發出中間兩張時，正中間也是亮的，會被當成只有一張。
+    四張都在就不會漏，不用看其他地方（只剩左右邊緣，選中的綠光一寬就會超過）"""
+    lit = (s[HEAD_Y[0]:HEAD_Y[1]].max(axis=2) >= 90).mean(axis=0)  # 每一直行亮的比例
     for xs in LAYOUTS:
-        if all(_head(s, x) >= HEAD_TH for x in xs) and \
-                sum(_disc(s, x, CARD_ICON_Y) >= DISC_TH for x in xs) >= max(1, len(xs) - 1):
-            return [(x - CARD_W // 2, x + CARD_W - CARD_W // 2) for x in xs]
+        boxes = [(x - CARD_W // 2, x + CARD_W - CARD_W // 2) for x in xs]
+        rest = np.ones(len(lit), bool)
+        for x0, x1 in boxes:
+            rest[max(0, x0 - 40):x1 + 40] = False  # 多留 40：選中的卡外框有綠光
+        if all(lit[x - 140:x + 140].mean() >= HEAD_TH for x in xs) and \
+                (len(xs) == 4 or lit[rest].mean() <= REST_TH):
+            return boxes
     return []
 
 
-def _disc(s, cx, cy):
-    hsv = cv2.cvtColor(s[cy - 100:cy + 100, cx - 100:cx + 100], cv2.COLOR_BGR2HSV)
+def _discs(s, boxes):
+    """圖示有淺灰圓底的卡有幾張"""
     m = np.zeros((200, 200), np.uint8)
     cv2.circle(m, (100, 100), 95, 1, -1)
     cv2.circle(m, (100, 100), 60, 0, -1)
-    return float(((hsv[..., 1] <= 45) & (hsv[..., 2] >= 175))[m > 0].mean())
+    n = 0
+    for x0, x1 in boxes:
+        cx = (x0 + x1) // 2
+        hsv = cv2.cvtColor(s[CARD_ICON_Y - 100:CARD_ICON_Y + 100, cx - 100:cx + 100], cv2.COLOR_BGR2HSV)
+        n += float(((hsv[..., 1] <= 45) & (hsv[..., 2] >= 175))[m > 0].mean()) >= DISC_TH
+    return n
+
+
+def _load_text(name):
+    """白字範本 → (縮成一半的灰階, 只比字的遮罩)。路徑可能有中文，不能用 cv2.imread"""
+    p = Path(__file__).resolve().parent / "templates" / name
+    g = _half(cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR))
+    _, m = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    return g, cv2.dilate(m, np.ones((5, 5), np.uint8))
+
+
+def _half(img):
+    return cv2.cvtColor(cv2.resize(img, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+
+
+_pick_text = _load_text("mirror_pick.png")
+
+
+def pick_text(s):
+    """「請選擇想學習的」的相似度（s 為寬 1440 的畫面）"""
+    r = cv2.matchTemplate(_half(_crop(s, PICK_TEXT)), _pick_text[0], cv2.TM_CCOEFF_NORMED, mask=_pick_text[1])
+    return float(np.nan_to_num(r, nan=-1, posinf=-1, neginf=-1).max())
 
 
 def is_pick(s, btn):
-    """4 選 2 選卡畫面：下面中間有「確認」，認得出卡片版面（見 card_boxes；技能剩不多時只有 2 張）。
+    """4 選 2 選卡畫面：下面中間有「確認」、有卡片（card_boxes；技能剩不多時不到 4 張）、上面寫「請選擇想學習的…」。
+    都是這個畫面固定的東西，跟抽到什麼卡無關（以前看圖示的淺灰圓底，只剩雙颱風或大招卡時認不出來，2026-12-27 回報）。
+    那行字在三張、四張卡時對過截圖：對不上時照舊看圓底（張數 - 1 個以上），一、兩張的提示就算不同，一般卡也認得出來。
     btn = auto_skill.orange_button 找到的橘色按鈕中心"""
     if btn is None or abs(btn[0] - CONFIRM[0]) > 60 or abs(btn[1] - CONFIRM[1]) > 60:
         return False
-    return bool(card_boxes(s))
+    boxes = card_boxes(s)
+    return bool(boxes) and (pick_text(s) >= PICK_TH or _discs(s, boxes) >= max(1, len(boxes) - 1))
 
 
 def picked(s):
