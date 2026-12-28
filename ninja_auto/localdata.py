@@ -364,7 +364,9 @@ def apply_aliases(say=print):
             o = over.pop(old, None)
             st.remove_local_files(old)
             if o and new and not o.get(REMOVED):
-                add_stats(over.setdefault(new, {}), o)
+                dst = over.setdefault(new, {})
+                dst.pop(REMOVED, None)  # 本機以前把 new 併進 old、記成拿掉了：現在 old 換成它，要放回來，不然兩張都不見
+                add_stats(dst, o)
         write_json(st.local_index, over)
         if folder == "characters":
             _move_bar_dirs(todo)

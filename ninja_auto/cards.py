@@ -34,13 +34,17 @@ TITLE_TH = 0.84          # 標題 IoU 門檻；低於這個再用 OCR 標題確�
 DESC_OCR_TH = 0.75       # 效果 IoU 差一點（0.75~0.80）時，OCR 的標題和效果文字都完全一樣也算同一張（1440 寬舊截圖 vs 1080 放大後的筆畫粗細不同，同卡曾只有 0.796）
 TITLE_OCR_TH = 0.80      # OCR 標題相似度門檻
 TITLE_NOOCR_TH = 0.80    # OCR 讀不出標題（例如「增幅沙暴範圍」）時，標題 IoU 至少要這樣（同卡 0.82~0.88，衝擊強化/爆炸強化 0.72）
+TITLE_DIFF_TH = 0.70       # 糊的卡比對時，OCR 標題相似度低於這個就是不同的卡（_title_alike）
 LEVEL_Y = (430, 520)     # 等級區（New 是黃字，1»2 是白字＋綠字）
 NEW_TH = 0.01            # 等級區黃色比例 ≥ 這個 = New（New 卡 ≥0.044，其他卡 0）
 OCC_TH = 0.08           # 卡片上最大一塊亮白色區塊佔的比例 ≥ 這個 = 被別的東西蓋住（模擬器音量面板 0.11，正常卡 ≤ 0.042）
 
 _lock = threading.Lock()
+SOFT_RATIO = 3             # 兩張卡的清晰度差這麼多倍以上 = 一張清晰一張糊，把清晰的糊化再比一次（compare）
+SOFT_SIGMA = 1.5           # 糊化的程度（高斯 sigma）。2026-12-28 資料庫 10 組一清晰一糊的同卡：標題 0.82~0.88 → 0.86~0.92、
+                           # 效果 0.77~0.82 → 0.82~0.89；不同卡也可能變高（黑暗崩壞增幅／擴散
+                           # 0.83/0.81 → 0.84/0.86），所以還要看標題文字和數字（連鎖火球 +1／+2 效果 0.79，離門檻很近）
 _NO_TEXT = np.zeros((1, 1), np.uint8)
-_EMPTY_MASKS = (_NO_TEXT, _NO_TEXT, False)
 
 
 def _imread(p):
@@ -51,7 +55,40 @@ def _imwrite(p, img):
     cv2.imencode(".png", img)[1].tofile(str(p))
 
 
-def _masks(card):
+class Masks(tuple):
+    """一張卡比對用的東西：(標題遮罩, 效果遮罩, 是不是 New 卡)，另外 ult = 是不是角色大招卡、sharp = 清晰度。
+    糊化後的遮罩（soft）和效果裡的數字（numbers）要用到才算；load() 回傳卡圖，資料庫的卡到時再讀檔，不把圖都留在記憶體"""
+
+    def __new__(cls, parts, load=None, ult=False, sharp=0.0):
+        self = super().__new__(cls, parts)
+        self.load, self.ult, self.sharp = load, ult, sharp
+        self._soft = self._numbers = None
+        return self
+
+    def soft(self):
+        if self._soft is None:
+            self._soft = _text_masks(cv2.GaussianBlur(cv2.resize(self.load(), (W, H), interpolation=cv2.INTER_AREA),
+                                                      (0, 0), SOFT_SIGMA))
+        return self._soft
+
+    def numbers(self):
+        """效果文字裡的數字（RapidOCR）；讀不到字回傳 None"""
+        if self._numbers is None:
+            self._numbers = (_read_numbers(self.load()),)
+        return self._numbers[0]
+
+
+_EMPTY_MASKS = Masks((_NO_TEXT, _NO_TEXT, False))
+
+
+def _masks(card, load=None):
+    """整張卡比對用的 Masks。load = 之後要卡圖時怎麼拿（不給就直接留著這張圖）"""
+    g = cv2.cvtColor(cv2.resize(card, (W, H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    return Masks(_text_masks(card), load or (lambda: card), is_ult_card(card),
+                 float(cv2.Laplacian(g[:900], cv2.CV_64F).var()))
+
+
+def _text_masks(card):
     """白色文字筆畫的二值遮罩，各自裁到文字外框：(標題, 效果, 是不是「獲得X」的 New 卡)。
     裁到外框再比（card_similarity 縮成一樣大）就不受卡片裁切的大小、位置影響：
     陰陽之鏡的卡比任務的小約 17%，照比例裁還差 1.5%，同卡的標題/效果 IoU 就只剩 0.73/0.70"""
@@ -210,6 +247,12 @@ def _title_ok(title, stored, t):
     return _text_ratio(title, stored) >= TITLE_OCR_TH
 
 
+def _title_alike(a, b):
+    """兩個 OCR 標題像不像同一個；有一邊讀不到就不算（寧可多存一筆，也不要併錯）。糊化後筆畫黏在一起，標題 IoU 會變高（黑暗崩壞增幅／擴散 0.83 → 0.86），
+    要再看字：這兩個 0.67；同一個標題錯一個字（鬼火爆發／鬼火爆髮）0.75"""
+    return _text_ratio(a, b) >= TITLE_DIFF_TH
+
+
 def _text_ratio(a, b):
     import difflib
     return difflib.SequenceMatcher(None, a or "", b or "").ratio() if (a and b) else 0.0
@@ -231,6 +274,38 @@ def judge(t, d, read, stored, loose=True, new=False):
     if d >= DESC_TH:
         return t >= TITLE_TH or _title_ok(read()["title"], stored.get("title"), t)
     return loose and d >= DESC_OCR_TH and _same_text(read(), stored)
+
+
+def compare(a, b, read, stored, loose=True):
+    """兩張卡（Masks）是不是同一張：(是不是, 分數)。a 是要查的卡（read() 讀它的字），b 是資料庫的（stored 是它的紀錄）。
+    系列一樣才會拿來比（或對到同一個技能樹節點，見 find 的 ids）。
+    - 角色大招卡：一個角色只有一張，只確認標題，不比效果。遊戲改過說明文字、卡面的光點會閃，
+      封閉花園因此被存成 4 筆（2026-12-28 擁有者同意當「名稱與效果文字相同才是同一張」的例外）
+    - 其他照 judge。不算同一張、但兩張清晰度差很多時，把清晰的那張糊化再比一次：陰陽之鏡的卡要放大、
+      遊戲視窗太小時截圖會糊，筆畫變粗，同卡的效果 IoU 只剩 0.77~0.80。糊化後細節變少，所以效果裡的數字也要一樣
+      （「連鎖火球」有 +1／20% 和 +2／30% 兩種）"""
+    t, d = card_similarity(a, b)
+    if a.ult and b.ult:
+        return t >= TITLE_NOOCR_TH or _text_ratio(read()["title"], stored.get("title")) >= TITLE_OCR_TH, t + d
+    if judge(t, d, read, stored, loose, new=a[2] and b[2]):
+        return True, t + d
+    clear, blurry = (a, b) if a.sharp >= b.sharp else (b, a)
+    if d >= BOUND_MIN and clear.sharp >= SOFT_RATIO * blurry.sharp > 0:
+        ts, ds = card_similarity(clear.soft(), blurry)
+        if judge(ts, ds, read, stored, loose=False) and _title_alike(read()["title"], stored.get("title")) \
+                and clear.numbers() is not None and clear.numbers() == blurry.numbers():
+            return True, ts + ds
+    return False, t + d
+
+
+def _read_numbers(card):
+    import re
+    try:
+        import ocr
+        text = "".join(ocr.read_accurate(cv2.resize(card, (430, 985))[DESC_Y[0]:]))
+    except Exception:
+        return None
+    return re.findall(r"\d+(?:\.\d+)?", text) if text else None
 
 
 def occluded(card):
@@ -364,7 +439,7 @@ class CardDB:
         if cid not in self._mask_cache:
             p = self.store.image(cid)
             img = _imread(p) if p.exists() else None
-            self._mask_cache[cid] = _masks(img) if img is not None else _EMPTY_MASKS
+            self._mask_cache[cid] = _masks(img, load=lambda: _imread(p)) if img is not None else _EMPTY_MASKS
         return self._mask_cache[cid]
 
     def only_shared(self):
@@ -385,9 +460,8 @@ class CardDB:
 
     def same_card(self, card_or_text, masks, cid):
         """masks 和 cid 是不是同一張卡（card_or_text 可給圖或已讀好的 {title, desc}）"""
-        t, d = card_similarity(masks, self._mask(cid))
         read = (lambda: card_or_text) if isinstance(card_or_text, dict) else _cached(lambda: ocr_label(card_or_text))
-        return judge(t, d, read, self.data[cid], new=masks[2] and self._mask(cid)[2]), t + d
+        return compare(masks, self._mask(cid), read, self.data[cid])
 
     def find(self, card, family, masks=None, loose=False, read=None, ids=None):
         """同系列裡最像的同一張卡（ids = 改成只比這些卡，不看系列）"""
@@ -398,14 +472,13 @@ class CardDB:
             e = self.data.get(cid)
             if e is None or (ids is None and e["family"] != family):
                 continue
-            m = self._mask(cid)
-            t, d = card_similarity(masks, m)
-            if d >= DESC_OCR_TH and t + d > best_v and judge(t, d, read, e, loose, new=masks[2] and m[2]):
-                best, best_v = cid, t + d
+            same, v = compare(masks, self._mask(cid), read, e, loose)
+            if same and v > best_v:
+                best, best_v = cid, v
         return best
 
     def merge_duplicates(self):
-        """把資料庫裡其實是同一張卡的紀錄合併（保留出現最多次的那張），
+        """把資料庫裡其實是同一張卡的紀錄合併（保留哪張見 _keep），
         同步改寫偏好回答/選卡紀錄/分數。回傳 {舊id: 保留的id}"""
         self.reload_if_changed()
         ids = sorted(self.data)
@@ -426,13 +499,24 @@ class CardDB:
             groups.setdefault(root(i), []).append(i)
         mapping = {}
         for g in groups.values():
-            # 出現最多次的；一樣多就留共用的，再一樣留編號小的（舊流水號 c0005 比 c0012 早）
-            keep = min(g, key=lambda i: (-self.data[i].get("seen", 0), i not in self.store.shared, i))
+            keep = self._keep(g)
             mapping.update({i: keep for i in g if i != keep})
         if mapping:
             self.backup_dir = self._backup(mapping, "merge")
             self._apply(mapping)
         return mapping
+
+    def _keep(self, ids):
+        """同一張卡的幾筆紀錄要留哪一筆：糊的不留（之後都拿留下的這張比），剩下的留出現最多次的；
+        一樣多就留共用的，再一樣留編號小的（舊流水號 c0005 比 c0012 早）。
+        大招卡留最近看到的：說明文字可能改過，舊的那張再清晰也是舊文字"""
+        if all(self._mask(i).ult for i in ids):
+            last = max(self.data[i].get("last") or "" for i in ids)
+            ids = [i for i in ids if (self.data[i].get("last") or "") == last]
+        else:
+            top = max(self._mask(i).sharp for i in ids)
+            ids = [i for i in ids if self._mask(i).sharp * SOFT_RATIO > top] or ids
+        return min(ids, key=lambda i: (-self.data[i].get("seen", 0), i not in self.store.shared, i))
 
     def _backup(self, mapping, why):
         """自動合併前先備份（會刪圖、改寫紀錄檔，比法改了誤併也救得回來）：本機 index.json、要拿掉的卡圖、選卡紀錄，
@@ -516,7 +600,7 @@ class CardDB:
         _imwrite(self.store.local_path(cid), card)
         if icon is not None:
             _imwrite(self.store.local_path(cid, "_icon.png"), icon)
-        self._mask_cache[cid] = masks
+        self._mask_cache.pop(cid, None)  # 不留 masks：它抓著卡圖（整張截圖的切片），下次從檔案重算
         self.data[cid] = {"family": family, **label(), "seen": 1, "first": now, "last": now}
         self.save()
         return cid, True
@@ -560,9 +644,8 @@ class CardDB:
         for o, e in self.data.items():
             if o == cid or e["family"] != self.data[cid]["family"]:
                 continue
-            ma, mb = self._mask(cid), self._mask(o)
-            t, d = card_similarity(ma, mb)
-            out.append((o, round((t + d) / 2, 3), judge(t, d, lambda: self.data[cid], e, new=ma[2] and mb[2])))
+            same, v = compare(self._mask(cid), self._mask(o), lambda: self.data[cid], e)
+            out.append((o, round(v / 2, 3), same))
         return sorted(out, key=lambda x: -x[1])[:n]
 
     def refresh_families(self, identify, lib, threshold):
