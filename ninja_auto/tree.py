@@ -42,6 +42,7 @@ ELEMENT = {"苦無": "秘", "火球": "火", "冰矛": "水", "雷電": "雷", "
 MATCH_TH = 0.6       # 標題相似度門檻
 DESC_MATCH_TH = 0.5  # 標題對不到時，效果文字相似度門檻（只在同系列裡比）
 GLOBAL_MATCH_TH = 0.75  # 不在圖示認出的系列裡、改找全部節點時的標題門檻
+OWN_ICON_TH = 0.95   # 標題要這麼像才用來認卡片自己的圖示（漏讀「-丙」的「秘遁術增幅」0.91、火遁術磨練對水遁術磨練 0.8）
 
 
 # ---------- 從網站匯入 ----------
@@ -190,7 +191,7 @@ class Tree:
     def family_by_title(self, title):
         """圖示認不出來時，用卡片標題找系列（= skills/ 圖示檔名）；找不到回傳 None。
         卡面圖示不是所屬系列圖示的不算，免得把別的圖存成這個系列的參考圖：
-        合成／進化卡（雙颶風、風暴奇點、陽電磁砲）、跨系列卡（秘遁術增幅-丙、雷遁術增幅 有自己的圖示），
+        合成／進化卡（雙颶風、風暴奇點、陽電磁砲）、跨系列卡（遁術的另外看 own_icon），
         以及好幾個系列都有的同名卡（衝擊強化：火球和沙暴都有）"""
         t = _norm(title)
         m = re.match(r"^獲?得(.+)", t)
@@ -204,6 +205,13 @@ class Tree:
             same = {self.nodes[x].category for x in self.same_name.get(_base(n.name), [])} if n else set()
             cat = n.category if n is not None and not is_big(n) and not n.cross and len(same) <= 1 else None
         return ICON_NAME.get(cat, cat) if cat else None
+
+    def own_icon(self, title):
+        """標題是「遁術」的跨系列卡（水遁術磨練、秘遁術增幅-丙、雷遁術增幅）就回傳節點：這種卡的圖示是卡片自己的。
+        其他跨系列卡（穿透強化、冰晶破裂）用原系列的圖示，回傳 None"""
+        nid, sc = self.match_card("", title)
+        n = self.nodes.get(nid)
+        return n if n is not None and n.cross and "遁術" in n.name and sc >= OWN_ICON_TH else None
 
     # ---------- 卡片 → 節點 ----------
     def match_card(self, family, title, desc="", level=""):
@@ -253,7 +261,7 @@ def _canon(s):
 
 
 def _norm(s):
-    s = (s or "").replace("颱", "颶").replace("攻撃", "攻擊").replace("次数", "次數").replace("檩", "標").replace("爲", "為")
+    s = (s or "").replace("颱", "颶").replace("攻撃", "攻擊").replace("次数", "次數").replace("檩", "標").replace("爲", "為").replace("煉", "練")
     return _NORM_DROP.sub("", s)
 
 
@@ -461,6 +469,10 @@ def selftest():
     t4.add_family("火球")
     expect(t4.own_same(fire) is None, "火球、沙暴都有：分不出來就不猜")
     expect(t4.own_same("冰雪監獄:水遁術磨練") == "冰雪監獄:水遁術磨練", "只有一個系列有的卡不受影響")
+    own = {x: getattr(tree.own_icon(x), "name", None) for x in ("水遁術磨煉", "秘遁術增幅-丙", "增幅雷遁術傷害", "秘遁術增幅",
+                                                              "火遁術磨煉", "穿透強化", "冰晶破裂")}
+    expect(list(own.values()) == ["水遁術磨練", "秘遁術增幅-丙", "雷遁術增幅", None, None, None, None],
+           "圖示是卡片自己的：只有遁術的跨系列卡，標題讀不完整的不算")
     print("全部通過" if ok else "有失敗")
     return ok
 

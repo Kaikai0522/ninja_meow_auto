@@ -521,21 +521,34 @@ class CardDB:
         self.save()
         return cid, True
 
-    def _find_by_node(self, card, family, masks, label, tree):
-        """系列不一樣、但對到同一個技能樹節點的卡裡找同一張。找到就把那張卡的系列改成這次圖示認出來的
-        （只寫本機那層），下次點擊前的 lookup 只比同系列也找得到，不用每次都等一張、讀 OCR"""
+    def own_family(self, node, tree):
+        """圖示是卡片自己的卡（Tree.own_icon）在資料庫裡叫什麼系列（秘遁術增幅-甲／乙／丙都叫「秘遁術增幅」）；沒存過回傳 None"""
+        for cid in self._ids_of_node(node, tree):
+            fam = self.data[cid]["family"]
+            if not fam.startswith("?") and tree.category_of(fam) is None:
+                return fam
+        return None
+
+    def _ids_of_node(self, node, tree):
+        """資料庫裡對到這個技能樹節點的卡"""
         import tree as treemod
         stamp = localdata._mtime(treemod.OVERRIDES)
         if stamp != self._node_stamp:
             self._node_cache, self._node_stamp = {}, stamp
         ov = treemod.overrides()
-        node = treemod.card_node(tree, None, {"family": family, **label()}, ov)
-        if not node:
-            return None
         for cid, e in self.data.items():
             if cid not in self._node_cache:
                 self._node_cache[cid] = treemod.card_node(tree, cid, e, ov)
-        ids = [c for c, n in self._node_cache.items() if n == node and c in self.data and self.data[c]["family"] != family]
+        return [c for c, n in self._node_cache.items() if n == node and c in self.data]
+
+    def _find_by_node(self, card, family, masks, label, tree):
+        """系列不一樣、但對到同一個技能樹節點的卡裡找同一張。找到就把那張卡的系列改成這次圖示認出來的
+        （只寫本機那層），下次點擊前的 lookup 只比同系列也找得到，不用每次都等一張、讀 OCR"""
+        import tree as treemod
+        node = treemod.card_node(tree, None, {"family": family, **label()})
+        if not node:
+            return None
+        ids = [c for c in self._ids_of_node(node, tree) if self.data[c]["family"] != family]
         cid = self.find(card, family, masks, loose=True, read=label, ids=ids) if ids else None
         if cid and not family.startswith("?"):
             self.data[cid]["family"] = family  # observe 接著存檔

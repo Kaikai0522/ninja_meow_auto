@@ -930,7 +930,7 @@ def family_by_title(c, det, tree=None, save=True):
     skills/系列_N.png、加進圖示庫，下次直接認得（例：電腦版截的月光線圖示大小不同，相似度 0.598 差一點沒到門檻）。
     卡面暗紫的合成/進化卡（cards.is_evolve_card）圖示是卡片自己的，存成節點名稱（skills/火焰苦無.png，
     跟 陽電磁砲、雙颱風 一樣），不能當系列的參考圖。藍灰的合成卡不一定：風暴奇點用自己的圖示、光線亂射用太陽光線的，
-    分不出來就照 tree.family_by_title 不認、存 _unknown。
+    分不出來就照 tree.family_by_title 不認、存 _unknown。遁術的跨系列卡（tree.own_icon）圖示也是卡片自己的。
     技能樹完全對不到的標題，用標題當名稱（title_family）；卡面是角色大招卡的存到 skills/_ult/，就記成大招了。
     save = False：圖示不能當參考圖（壓扁的半成品，cards.half_open），只認系列不存，路徑回 None。
     回傳 (系列名 或 None, 圖示檔路徑, kind)；kind = "tree" 技能樹的系列、"own" 合成卡自己的圖示、"title" 標題當名稱"""
@@ -951,6 +951,10 @@ def family_by_title(c, det, tree=None, save=True):
             # 例：「火焰苦無」技能樹只寫 +[點燃]效果，看不出是合成卡，但卡面是暗紫、圖示是火焰苦無，
             # 同一畫面別張苦無卡還是原本的苦無圖示（2026-12-08 曾被存成 苦無_2.png）
             fam, kind = title_family(node.name), "own"
+        elif tree.own_icon(title):
+            # 遁術的跨系列卡（水遁術磨煉、秘遁術增幅）：圖示是卡片自己的，資料庫裡有名稱就沿用。
+            # 圖示會動，同一張卡只有 0.54～0.85 像，所以會存好幾張（_2、_3）
+            fam, kind = (det.db.own_family(nid, tree) if det.db is not None else None) or title_family(node.name), "own"
         else:
             fam = tree.family_by_title(title)
             kind = "tree" if fam else None
@@ -2953,7 +2957,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                             print(f"[new ] 卡片還沒完全展開，用標題認成 {fam}，圖示不存")
                             continue
                         kind = {"tree": f"卡片標題是 {fam} 系列",
-                                "own": f"「{fam}」是合成/進化卡，圖示是它自己的，用節點名稱"}.get(
+                                "own": f"「{fam}」的圖示是卡片自己的，不是系列的圖示"}.get(
                             kind, f"技能樹沒有「{fam}」這張卡，用標題當名稱")
                         if p.parent.name == ULT:
                             kind += "；卡面是角色大招卡，記成大招"
@@ -3006,7 +3010,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     c["node"] = rs.node_of(c)
                 # 資料庫還沒有的卡（第一次出現，點完才存）：點之前先讀標題/等級/效果對技能樹節點，
                 # 不然只看得到系列偏好，看不到新技能、解鎖、封鎖、合成（每張約 0.1 秒，只有新卡才讀）。
-                # 圖示不明的卡（?unknown_…，例如跨系列的水遁術磨煉）也要讀：每次存的未知名稱可能不同，lookup 只比同系列，
+                # 圖示不明的卡（?unknown_…，例如換成造型圖示的穿透強化）也要讀：每次存的未知名稱可能不同，lookup 只比同系列，
                 # 資料庫有也查不到。2026-12-28 以前跳過不讀，在任務裡只有 +0.05 分，常輸給其實比較差的卡
                 fresh = [c for c in cards if not c.get("id") and not c["node"]
                          and c["name"] not in brainmod.ULT_FAMILIES and c["name"] not in brainmod.SKIP_CARDS]
