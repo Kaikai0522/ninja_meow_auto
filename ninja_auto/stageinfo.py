@@ -67,7 +67,7 @@ STATUS_WORDS = {"燃燒": "燃燒", "點燃": "燃燒", "點火": "燃燒", "冰
 ALL_STATUS = ("所有狀態", "所有異常", "狀態異常", "異常狀態", "全部狀態")
 # 給「別的妖魔」的效果（例：麒麟復活時「範圍內怪物…所有異常狀態免疫」），不是這隻自己的免疫
 OTHERS = ("範圍內", "周圍", "其他妖魔", "其他怪物", "召喚")
-TRAITS_V = 3  # 解析規則改了就加 1：StageReader 會用存下來的原文（traits_raw）重新解析，不用再去遊戲裡點
+TRAITS_V = 4  # 解析規則改了就加 1：StageReader 會用存下來的原文（traits_raw）重新解析，不用再去遊戲裡點
 
 ELEMENTS = "火水雷土風秘光暗"
 _lock = threading.Lock()
@@ -275,6 +275,12 @@ def _targets(text, categories):
     return els, skills
 
 
+def _weak_keys(text, categories):
+    """弱點／耐性那句的一個目標 → [單字屬性或技能系列名]，投射體 → ["投射體"]，都不是 → []"""
+    els, skills = _targets(text, categories)
+    return list(els) or list(skills) or (["投射體"] if "投射" in text else [])
+
+
 def parse_traits(screens, categories=()):
     """screens = 每一頁說明框的 OCR 行（可能同一頁用不同倍率讀了好幾次）。OCR 偶爾漏字，所以各頁各自解析再聯集。
     回傳 {weak: {目標: %}, resist: {目標: %}, immune_el, immune_status, absorb_el, absorb_skill,
@@ -288,8 +294,14 @@ def parse_traits(screens, categories=()):
             tgt, dmg, pct, arrow = m.group(1), m.group(2), int(m.group(3)), m.group(4)
             if not arrow and not dmg:
                 continue
-            els, skills = _targets(tgt, categories)
-            keys = list(els) or list(skills) or (["投射體"] if "投射" in tgt else ["全部"] if "全" in tgt else [])
+            keys = _weak_keys(tgt, categories) or (["全部"] if "全" in tgt else [])
+            # 「風遁術、雷遁術傷害50%」用「、」列出的共用一個數字（黑麒麟，以前只讀到雷）：往前一項一項加，
+            # 遇到不是單純目標的（「火遁術免疫、…」「100%▲、…」）就停
+            for item in reversed(re.split(r"[\d:/,，。·]", text[:m.start()])[-1].split("、")[:-1]):
+                more = [] if re.search(r"免疫|吸收|恢復|回復|抵抗|擊中", item) else _weak_keys(item, categories)
+                if not more:
+                    break
+                keys += more
             for k in keys:
                 if not arrow:
                     no_arrow.append((k, pct))
