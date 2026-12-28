@@ -28,7 +28,6 @@
   "ult_cd_th": 0.3,
   "ult_lit_min": 0.2,
   "ult_streak": 2,
-  "ult_ring": 0.25,
   "ult_cooldown": 5,
   "track_state": true,
   "skill_levels": {},

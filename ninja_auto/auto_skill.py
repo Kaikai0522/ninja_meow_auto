@@ -56,12 +56,12 @@ ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭
 # （2026-12-08 有技能欄樣板後，shots/ 裡月光線在欄上 0.71~1.00；沙暴沒樣板也有 0.61~0.72）
 ULT_SLOT_SIM, ULT_SLOT_VOTES = 0.6, 3
 ICON_ALIAS = {"冰霜監獄": "冰雪監獄"}  # 沒有技能樹（關掉追蹤狀態）時的圖示名 → 系列名，同 tree.ALIAS
-ULT_R = (105, 135)            # 頭像外圈光環的內外半徑
-# 光環要比「外側一圈」和「中間頭像」都亮才算可以放：紫色泡泡等一大片亮色三圈一起亮（2026-12-14 這台 1344×2389：
-# 可以放 0.20~0.64、泡泡和其他畫面 ≤ 0.09）。不分顏色，新角色不用補樣本
-ULT_OUT, ULT_IN, ULT_CONTRAST = (140, 170), 95, 0.15
-ULT_MAX_TAPS = 3              # 按了光環還在（沒放出去）最多重按幾次
-ULT_RETAP = 5                 # 重按至少隔幾秒（大招動畫期間按鈕附近也會亮）
+# 按了之後頭像不見 = 放出去了：頭像不透明，跟按的那一刻比相似度，不受場景顏色影響（按鈕外圈的光環是半透明的，
+# 淺色地板會讓它變淡，2026-12-28 第 701~708 關認不出來、整場沒放）。
+# 2026-12-28 擁有者電腦 1344×2389：頭像還在 1.00、不見了 ≤ 0.32
+ULT_FACE_R, ULT_FACE_SIM = 64, 0.7
+ULT_MAX_TAPS = 3              # 頭像還在（沒放出去）最多按幾次
+ULT_RETAP = 5                 # 重按至少隔幾秒（大招動畫期間頭像可能還在）
 ULT_WALL = 0.5                # 防壁掉到這次執行看過最滿的幾成以下，不等 Boss 馬上放
 # Boss 出現時畫面中間的 WARNING 字幕：上下兩條橫跨畫面的紅線，兩條都要有（2026-12-14 三張 WARNING 較弱那條 0.46~0.69，
 # 前後的戰鬥畫面 ≤ 0.12、其他畫面一條最高 0.23）。上下兩半的分界 WARN_MID
@@ -120,7 +120,6 @@ FF_BTN, FF_R = (1337, 253), 62  # 右上快轉按鈕（白色），用來判斷�
 # 刻意不用面板的 ult_lit_min：這個門檻影響畫面分類對不對，不讓使用者調
 FIGHT_LIT = 0.2
 
-_ult_rr = np.hypot(*np.mgrid[-ULT_OUT[1]:ULT_OUT[1] + 1, -ULT_OUT[1]:ULT_OUT[1] + 1])  # 到按鈕中心的距離
 _ff_disc = np.zeros((2 * FF_R, 2 * FF_R), np.uint8)
 cv2.circle(_ff_disc, (FF_R, FF_R), FF_R, 255, -1)
 _bar_disc = np.zeros((2 * BAR_R, 2 * BAR_R), np.uint8)
@@ -1391,21 +1390,21 @@ def ult_skills(cfg):
 
 class UltTrigger:
     """角色大招一場只能放一次，留到值得的時候（使用者 2026-12-14 定）：
-    - 能不能放：這場選到角色大招卡，而且頭像按鈕的光環亮著（ult_ring：光環要比外側和頭像亮，紫色泡泡不算）。
-      不知道這場選了什麼（沒追蹤狀態、程式啟動時已在戰鬥中、你自己選過卡）就只看光環。
+    - 能不能放：這場選到角色大招卡就能放（擁有者 2026-12-28 定，不看按鈕的光環）。程式沒記到選過大招卡就不放
+      （你自己選的、程式在戰鬥中途才啟動）
     - 什麼時候放：防壁掉到一半以下（ULT_WALL）→ 馬上放；Boss 在場（看到 WARNING 到 Boss 轉盤／陰陽之鏡這波清光，或最後一波）
       而且指定的技能（射程短的，例如月光線）變灰 = 出手了、怪到近處了 → 放。
       直接偵測怪太不準（電球、紫色地板），改看射程短的技能有沒有出手。技能欄每格亮著時認是哪個技能
       （同一格認到 ULT_SLOT_VOTES 次才算），變灰時就知道是哪個技能在出手；ult_skills 照順序找這場欄上有的第一個。
       整顆灰（正在發射）也算。
-      面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，能放就按。
+      面板「施放時機」選「可施放時立即施放」（ult_timing = now）時不等這些，選到就按。
     - 面板「優先施放的 Boss」（ult_bosses）：這關有勾選的 Boss 時，等牠出現才放（hold），兩種施放時機都一樣；
       防壁掉到一半以下照樣馬上放
-    - 按了之後光環消失 = 放出去了，這場不再按；光環還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次"""
+    - 按了之後頭像不見 = 放出去了，這場不再按；頭像還在就隔 ULT_RETAP 秒重按，最多 ULT_MAX_TAPS 次"""
 
     def __init__(self):
         self.streak, self.last = 0, 0.0  # 連續幾張變灰、上次按的時間
-        self.ready_streak = 0            # 連續幾張光環亮（立即施放時用：一張過渡畫面亮了不算）
+        self.ready_streak = 0            # 選到大招卡後連續幾張亮的戰鬥畫面（一張過渡畫面不算）
         self.wall_streak = 0             # 連續幾張防壁低於一半
         self.wall_full = 0.0             # 這次執行看過最滿的防壁血條比例（滿血時依解析度約 0.91 或 1.0）
         self.walls = deque(maxlen=3)     # 最近幾張的防壁讀值：取中位數更新 wall_full，一張特效讀高不算
@@ -1423,7 +1422,9 @@ class UltTrigger:
         self.final_s, self.upd_t = 0.0, None  # 最後一波打了幾秒（選卡、暫停不算）、上次 update 的時間
         self.warn_t = float("-inf")  # 上次看到 WARNING 的時間
         self.wheel_t = float("-inf")  # 上次看到轉盤的時間：同一個轉盤會連續好幾張，只扣一次
-        self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張光環不見、這場放完了
+        self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張頭像不見、這場放完了
+        self.face = None  # 按的那一刻按鈕位置的畫面（ult_face）；那時按鈕還沒出現就是 None
+        self.idle = None  # 選到大招卡之前按鈕位置的畫面（沒有按鈕）
         self.said = set()  # 這場說過的日誌（每種一次）
 
     def pause(self, kind=None, now=None):
@@ -1462,10 +1463,8 @@ class UltTrigger:
 
     @staticmethod
     def has_ult(rs):
-        """這場有沒有選到角色大招卡：True / False；不知道（沒追蹤狀態、程式啟動時已在戰鬥中、你自己選過卡）= None"""
-        if rs is None or not rs.active or rs.partial or rs.unknown_pick:
-            return None
-        return rs.has_ult
+        """這場選到角色大招卡了。這場結束後（outcome）不算：離開結算的過場可能被判成戰鬥畫面"""
+        return rs is not None and rs.active and rs.outcome is None and rs.has_ult
 
     @staticmethod
     def boss_last_wave(rs):
@@ -1495,18 +1494,20 @@ class UltTrigger:
         """一張一般戰鬥畫面（Detector.analyze 的結果）。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
         now = time.time() if now is None else now
         slots, lit = res["slots"], res.get("lit", 1.0)
-        ring, contrast = res.get("ult") or (0.0, 0.0)
-        # 畫面變暗時（WARNING、選卡淡入淡出）不按、也不看光環還在不在：WARNING 那一刻按的遊戲沒反應，
-        # 選卡淡出的暗畫面光環讀成 0，被當成「按鈕不見 = 放出去了」，大招整場沒放（2026-12-23 第 362 關）
+        # 畫面變暗時（WARNING、選卡淡入淡出）不按、也不看頭像還在不在：WARNING 那一刻按的遊戲沒反應，
+        # 選卡淡出的暗畫面會被當成「按鈕不見 = 放出去了」，大招整場沒放（2026-12-23 第 362 關）
         bright = lit >= cfg.get("ult_lit_min", 0.2)
-        ready = bright and ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST
+        ready = bright and self.has_ult(rs)
         wave = (rs.live or {}).get("wave") if rs is not None else None
         if wave and wave[0] >= wave[1] and self.upd_t is not None:
             self.final_s += min(max(now - self.upd_t, 0.0), 1.0)
         self.upd_t = now
         streak_n = cfg.get("ult_streak", 2)
-        asap = cfg.get("ult_timing", "wait") == "now"  # 面板「施放時機」選立即施放：大招卡選到、按鈕亮了就按
+        asap = cfg.get("ult_timing", "wait") == "now"  # 面板「施放時機」選立即施放：選到大招卡就按
         self.ready_streak = self.ready_streak + 1 if ready else 0
+        face = res.get("ult_face")
+        if bright and not self.has_ult(rs):
+            self.idle = face
         if res.get("warning", 0.0) >= WARN_LINE:
             if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
                 self.bosses += 1
@@ -1547,30 +1548,24 @@ class UltTrigger:
 
         if self.done:
             return None
-        if self.taps and bright:  # 按過了：光環（比例，不看對比）連續 2 張不見 = 按鈕不見了 = 放出去了；泡泡蓋住時光環還在，不算
-            self.off = self.off + 1 if ring < cfg.get("ult_ring", 0.25) else 0
+        if self.taps and bright:  # 按過了：頭像連續 2 張不見 = 放出去了
+            self.off = self.off + 1 if face_sim(self.face, face) < ULT_FACE_SIM else 0
             if self.off >= 2:
                 self.done = True
                 print("[ult ] 角色大招放出去了，這場不再按")
                 return None
-            if ready and self.taps >= ULT_MAX_TAPS and now - self.last >= ULT_RETAP:
+            if self.taps >= ULT_MAX_TAPS and now - self.last >= ULT_RETAP:
                 self.done = True
-                print(f"[ult ] 按了 {self.taps} 次光環還在，這場不再按角色大招")
+                print(f"[ult ] 按了 {self.taps} 次頭像還在，這場不再按角色大招")
                 return None
-        has = self.has_ult(rs)
-        if has is False:
-            if ready:
-                self._say("no_card", "頭像按鈕看起來亮著，但這場還沒選到角色大招卡，不按")
-            return None
-        if not ready or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
+        # 選卡畫面淡入前的過渡畫面可能剛好亮一張，連 2 張才按
+        if self.ready_streak < 2 or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
             return None
         last_wave = self.boss_last_wave(rs)
         hold = self.hold(rs, cfg)
         if hold:
             self._say(f"hold_{hold}", f"角色大招留給 {self.name_of(hold)}，出現前只在防壁剩一半以下時施放")
         if asap and not hold:
-            if self.ready_streak < 2:  # 選卡畫面淡入前的過渡畫面可能剛好亮一張，連 2 張才按
-                return None
             why = "可施放時立即施放"
         elif self.wall_streak >= streak_n:
             why = f"防壁剩 {wall / self.wall_full:.0%}"
@@ -1581,25 +1576,26 @@ class UltTrigger:
             return None
         self.taps += 1
         self.last, self.off = now, 0
-        return why + (f"（第 {self.taps} 次按，上次光環沒消失）" if self.taps > 1 else "")
+        # 跟選到大招卡之前一樣 = 按鈕還沒出現，按在空地上：不記，不然按鈕出現會被當成「頭像不見 = 放出去了」
+        shown = self.idle is None or face_sim(self.idle, face) < ULT_FACE_SIM
+        self.face = face if shown else None
+        return why + (f"（第 {self.taps} 次按，上次頭像還在）" if self.taps > 1 else "")
 
 
-def ult_ring(s):
-    """角色技能按鈕外圈光環（s 為寬 1440 的畫面），回傳 (光環, 對比)，不分顏色（每個角色光環顏色不同）：
-    光環 = 外圈鮮豔亮色的比例，可以放時約 0.6~0.77，WARNING 字幕蓋到約 0.37；
-    對比 = 光環 − max(外側一圈, 中間頭像)，紫色泡泡、電球一大片亮色會三圈一起亮，光環高但對比 ≤ 0.09"""
-    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_OUT[1]
-    roi = s[y - r:y + r + 1, x - r:x + r + 1]
-    if y < r or x < r or roi.shape[0] != 2 * r + 1 or roi.shape[1] < r:
-        return 0.0, 0.0
-    rr = _ult_rr[:, :roi.shape[1]]  # 外側那圈右邊超出畫面（x 到 1461）：只看畫面裡的
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    vivid = (hsv[..., 1] >= 120) & (hsv[..., 2] >= 180)
+def ult_face(s):
+    """角色大招按鈕中間的頭像（s 為寬 1440 的畫面）：縮成 32×32 灰階，給 face_sim 比"""
+    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_FACE_R
+    roi = s[y - r:y + r, x - r:x + r]
+    if roi.shape[:2] != (2 * r, 2 * r):
+        return None
+    return cv2.resize(cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), (32, 32), interpolation=cv2.INTER_AREA)
 
-    def frac(m):
-        return float(vivid[m].mean()) if m.any() else 0.0
-    ring = frac((rr >= ULT_R[0]) & (rr < ULT_R[1]))
-    return ring, ring - max(frac((rr >= ULT_OUT[0]) & (rr <= ULT_OUT[1])), frac(rr < ULT_IN))
+
+def face_sim(a, b):
+    """兩張 ult_face 的相似度（-1~1）；有一張沒讀到就當作沒變（1.0）"""
+    if a is None or b is None:
+        return 1.0
+    return float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0])
 
 
 def warning_banner(s):
@@ -1852,7 +1848,7 @@ class Detector:
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
-            res.update(ult=ult_ring(s), lit=screen_lit(s), warning=warning_banner(s),
+            res.update(ult_face=ult_face(s), lit=screen_lit(s), warning=warning_banner(s),
                        slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s),
                        ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
         return res
@@ -3160,10 +3156,7 @@ def test(cfg, path):
         print(f"  金色星星: {res['stars']}，確認按鈕座標:", tuple(int(v) for v in res["tap"]))
     elif res["kind"] == "lobby":
         print("  進入關門座標:", tuple(int(v) for v in res["tap"]))
-    if "ult" in res:
-        ring, contrast = res["ult"]
-        print(f"  角色技能光環 {ring:.2f}（≥ {cfg.get('ult_ring', 0.25)}）、對比 {contrast:.2f}（≥ {ULT_CONTRAST}）"
-              + ("，可以放" if ring >= cfg.get("ult_ring", 0.25) and contrast >= ULT_CONTRAST else "，不能放"))
+    if "ult_face" in res:
         print(f"  WARNING 字幕 {res['warning']:.2f}（≥ {WARN_LINE} 算 Boss 出現）、防壁血條 {res['wall']:.2f}")
         print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
         asap = cfg.get("ult_timing", "wait") == "now"
