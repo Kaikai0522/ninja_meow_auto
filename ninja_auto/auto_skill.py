@@ -3005,8 +3005,10 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 for c in cards:
                     c["node"] = rs.node_of(c)
                 # 資料庫還沒有的卡（第一次出現，點完才存）：點之前先讀標題/等級/效果對技能樹節點，
-                # 不然只看得到系列偏好，看不到新技能、解鎖、封鎖、合成（每張約 0.1 秒，只有新卡才讀）
-                fresh = [c for c in cards if not c.get("id") and not c["node"] and not c["name"].startswith("?")
+                # 不然只看得到系列偏好，看不到新技能、解鎖、封鎖、合成（每張約 0.1 秒，只有新卡才讀）。
+                # 圖示不明的卡（?unknown_…，例如跨系列的水遁術磨煉）也要讀：每次存的未知名稱可能不同，lookup 只比同系列，
+                # 資料庫有也查不到。2026-12-28 以前跳過不讀，在任務裡只有 +0.05 分，常輸給其實比較差的卡
+                fresh = [c for c in cards if not c.get("id") and not c["node"]
                          and c["name"] not in brainmod.ULT_FAMILIES and c["name"] not in brainmod.SKIP_CARDS]
                 if fresh:
                     import cards as cardsmod
@@ -3028,8 +3030,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                                     if c["node"]:
                                         continue
                         nid, sc = rs.tree.match_card(c["name"], lab["title"], lab["desc"], lab["level"])
-                        nid = c["node"] = rs.state.step(nid) if nid and rs.active else nid
-                        print(f"[new ] 第一次出現的卡「{lab['title'] or c['name']}」→ "
+                        nid = c["node"] = rs.settle(nid, c["name"])  # 同名卡看這場有哪個系列、月光折射之1/之2
+                        what = "圖示不明的卡" if c["name"].startswith("?") else "第一次出現的卡"
+                        print(f"[new ] {what}「{lab['title'] or c['name']}」→ "
                               + (f"技能樹 {nid}（{sc:.2f}）" if nid else "技能樹對不到，只看系列"))
                 rs.on_offer(cards)
             before = rs.snapshot() if rs is not None and rs.active else None

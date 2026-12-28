@@ -730,9 +730,17 @@ class RunState:
     def node_of(self, card):
         cid = card.get("id")
         if cid and self.db is not None and cid in self.db.data:
-            nid = treemod.card_node(self.tree, cid, self.db.data[cid])
-            return self.state.step(nid) if nid and self.active else nid  # 月光折射：之1 選過了就是之2
+            e = self.db.data[cid]
+            # 手動指定的節點（node_overrides.json）照用，不當成分不出系列的同名卡
+            return self.settle(treemod.card_node(self.tree, cid, e), "" if cid in treemod.overrides() else e.get("family", ""))
         return None
+
+    def settle(self, nid, family):
+        """標題對到的節點 → 這場實際是哪一個：圖示不明（family 以 ? 開頭）的同名卡看這場有哪個系列（TreeState.own_same），
+        月光折射之1 選過了就是之2（TreeState.step）"""
+        if nid and family.startswith("?"):
+            nid = (self.state if self.active else treemod.TreeState(self.tree)).own_same(nid)
+        return self.state.step(nid) if nid and self.active else nid
 
     def on_offer(self, cards):
         """出卡：升級卡 → 那個系列已經有了（跨系列的卡 → 要求的系列也有了）。

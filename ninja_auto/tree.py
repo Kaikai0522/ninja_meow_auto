@@ -314,6 +314,15 @@ class TreeState:
             nid = self.tree.next_lv[nid]
         return nid
 
+    def own_same(self, nid):
+        """圖示不明的卡只靠標題對節點：好幾個系列都有的同名卡（衝擊強化：火球和沙暴）match_card 一律給第一個。
+        升級卡只會出已有的系列，所以這場剛好只有其中一個系列就用那個的節點；分不出來回傳 None"""
+        same = self.tree.same_name.get(_base(self.tree.nodes[nid].name), [])
+        if len({self.tree.nodes[x].category for x in same}) <= 1:
+            return nid
+        own = [x for x in same if self.tree.nodes[x].category in self.families]
+        return own[0] if len({self.tree.nodes[x].category for x in own}) == 1 else None
+
     def would_block(self, nid):
         """選了這個節點會封鎖哪些（還沒選過、還沒被封鎖的）節點；選過的再選一次不會多封鎖"""
         n = self.tree.nodes[nid]
@@ -444,6 +453,14 @@ def selftest():
         expect(t3.step(a) == b, "選過之1 後再出月光折射 = 之2")
         t3.take(t3.step(a))
         expect(t3.step(a) == b and t3.level(a) == 1, "之2 也選了：之1 不會被算成選 2 次")
+    t4 = TreeState(tree)
+    fire, sand = "火球:衝擊強化", "沙暴:衝擊強化(沙暴)"
+    expect(t4.own_same(fire) is None, "圖示不明的「衝擊強化」：火球、沙暴都沒有就不猜")
+    t4.add_family("沙暴")
+    expect(t4.own_same(fire) == sand, "這場只有沙暴：「衝擊強化」是沙暴的")
+    t4.add_family("火球")
+    expect(t4.own_same(fire) is None, "火球、沙暴都有：分不出來就不猜")
+    expect(t4.own_same("冰雪監獄:水遁術磨練") == "冰雪監獄:水遁術磨練", "只有一個系列有的卡不受影響")
     print("全部通過" if ok else "有失敗")
     return ok
 
