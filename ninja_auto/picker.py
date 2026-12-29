@@ -13,7 +13,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import brain as brainmod
 import cards
@@ -81,37 +81,47 @@ class App:
             print("[init] 沒有技能樹資料，從 catshino.org 下載…")
             treemod.update()
             self.tree = treemod.load()
-        cfg = load_cfg()
-        self.brain = brainmod.Brain(self.tree, cfg)
-        self.session = sim.Session(self.tree, cfg, self.brain)
+        self.cfg = load_cfg()
+        self.brain = brainmod.Brain(self.tree, self.cfg)
+        self.real = sim.Decisions(self.tree)
+        self._session = None  # 舊畫面 / 才延遲載入，避免開啟 /quiz 時浪費啟動時間
         self._quiz = None
 
+    def session(self):
+        if self._session is None:
+            self._session = sim.Session(self.tree, self.cfg, self.brain)
+            self._session.real = self.real
+        return self._session
+
     def fresh(self):
-        self.session.cfg = cfg = load_cfg()
+        self.cfg = cfg = load_cfg()
         self.brain.refresh(cfg)
+        if self._session:
+            self._session.cfg = cfg
         if self._quiz:
             self._quiz.refresh(cfg)
 
     def quiz(self):
         """新畫面（/quiz）的出題：打開那一頁才準備，要讀實戰紀錄"""
         if self._quiz is None:
-            self._quiz = sim.Quiz(self.tree, self.session.cfg, self.brain, self.session.real)
+            self._quiz = sim.Quiz(self.tree, self.cfg, self.brain, self.real)
         return self._quiz
 
     def learn_view(self):
         """右側「程式學得怎樣」：預測準確率，和這場這個角色學到的選法"""
-        run = self.session.run
+        s = self.session()
+        run = s.run
         who = self.brain.person({"char": run.get("char")}, run.get("own"), run.get("start"))
         fam, w = self.brain.likes(who), self.brain.weights(who)
         row = lambda c, v: {"name": c, "icon": sim.icon_of(c), "v": round(v, 2)}
         # 「在不在意」看權重的大小：預設是扣分的特徵（例如 Boss 吸收），學到扣得更多 = 更在意
         diff = sorted(((k, abs(w[k]) - abs(v)) for k, v in brainmod.DEFAULT_W.items()), key=lambda kv: -abs(kv[1]))
-        return {**self.session.stats(), "like": [row(c, v) for c, v in fam[:5] if v > 0.02],
+        return {**s.stats(), "like": [row(c, v) for c, v in fam[:5] if v > 0.02],
                 "dislike": [row(c, v) for c, v in fam[::-1][:3] if v < -0.02],
                 "weights": [{"name": brainmod.LABEL[k], "d": round(v, 2)} for k, v in diff[:5] if abs(v) >= 0.05]}
 
     def view(self):
-        return {"sim": self.session.view(), "learn": self.learn_view()}
+        return {"sim": self.session().view(), "learn": self.learn_view()}
 
 
 APP = None
@@ -155,7 +165,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/quiz":
             with APP.lock:
                 APP.fresh()
-                return self._send(200, APP.quiz().view())
+                qz = APP.quiz()
+                want = q.get("key", [""])[0]
+                if want and want in qz.chars and want != qz.key:
+                    qz.select(want)
+                return self._send(200, qz.view())
+        if path == "/api/quiz/status":
+            with APP.lock:
+                return self._send(200, APP.quiz().status_view())
+        if path == "/api/quiz/insights":
+            with APP.lock:
+                APP.fresh()
+                return self._send(200, APP.quiz().insights_view() or {})
         if path == "/favicon.png":
             got = _file(ROOT / "icon.png", "image/png")
             return self._send(*((200, *got) if got else (404, b"", "text/plain")))
@@ -217,24 +238,32 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._send(404, {"error": "找不到這張卡"})
             with APP.lock:
-                APP.session.images = sim.card_images(APP.tree)
+                imgs, uimgs = sim.card_images(APP.tree), sim.ult_images()
+                if APP._session:
+                    APP._session.images, APP._session.ult_imgs = imgs, uimgs
                 if APP._quiz:
-                    APP._quiz.images, APP._quiz.ult_imgs = APP.session.images, sim.ult_images()
+                    APP._quiz.images, APP._quiz.ult_imgs = imgs, uimgs
             return self._send(200, {"cards": card_list()})
         with APP.lock:
             APP.fresh()
-            s = APP.session
             if u.path.startswith("/api/quiz/"):
                 q, ok = APP.quiz(), False
                 if u.path == "/api/quiz/char":
                     ok = q.select(b.get("key"))
+                elif u.path == "/api/quiz/mode":
+                    ok = q.set_mode(b.get("mode"))
+                elif u.path == "/api/quiz/focus":
+                    ok = q.set_focus(b.get("cat"))
                 elif b.get("q") != q.asked:  # 題目已經換了（面板改過出戰組合、別的分頁答過）：不記，直接顯示現在這題
                     ok = True
                 elif u.path == "/api/quiz/pick":
                     ok = q.pick([int(i) for i in b.get("i") or []])
                 elif u.path == "/api/quiz/undo":
                     ok = q.undo()
+                elif u.path == "/api/quiz/skip":
+                    ok = q.skip()
                 return self._send(200, q.view()) if ok else self._send(400, {"error": "畫面已過期，請重新整理"})
+            s = APP.session()
             if u.path == "/api/pick":
                 if s.pick([int(i) for i in b.get("i") or []]) is None:
                     return self._send(400, {"error": "這場已選完"})
@@ -260,7 +289,8 @@ def main():
     global APP
     sys.stdout.reconfigure(encoding="utf-8")
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
-    url = f"http://127.0.0.1:{port}/quiz"  # 舊畫面在 /，不會自動開
+    key = sys.argv[sys.argv.index("--key") + 1] if "--key" in sys.argv else ""
+    url = f"http://127.0.0.1:{port}/quiz" + (f"?key={quote(key, safe='')}" if key else "")  # 舊畫面在 /，不會自動開
     ThreadingHTTPServer.allow_reuse_address = False  # Windows 上 True 會讓兩個選擇器搶同一個埠
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)

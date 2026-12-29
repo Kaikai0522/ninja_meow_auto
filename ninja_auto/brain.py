@@ -176,7 +176,7 @@ def state_from_snapshot(tree, snap, levels=None):
             continue
         s.taken[nid] = lv
         if not n.root:
-            s.blocked |= set(n.conflicts)
+            s.blocked |= set(s.active_conflicts(nid))
     return s
 
 
@@ -190,7 +190,11 @@ def chosen_of(row, key="chosen"):
 def brief(row):
     """這題的摘要（統計和「哪些題答過了」用）：哪一場、哪一題、預測對了幾成、隨機猜會對幾成。沒選卡的不算回答，是空的"""
     c, n = chosen_of(row), len(row.get("options") or [])
-    return {"run": row.get("run"), "qid": row.get("qid"), "hit": hit_rate(row), "random": len(c) / n} if c and n >= 2 else {}
+    if not (c and n >= 2):
+        return {}
+    st = row.get("state") or {}
+    return {"run": row.get("run"), "qid": row.get("qid"), "hit": hit_rate(row), "random": len(c) / n,
+            "char": (st.get("stage") or {}).get("char"), "start": st.get("start"), "own": st.get("own")}
 
 
 def hit_rate(row):
@@ -213,12 +217,14 @@ class Belief:
     def __init__(self, m, S, n=0):
         self.m, self.S, self.n = m, S, n
 
-    def learn(self, X, picked, S0):
+    def learn(self, X, picked, S0, f_s0=None):
         """學一題（S0 = 完全沒把握時的 S）。選的每一張各跟沒選的那些比一次（條件 logit，拉普拉斯近似），
         4 選 2 = 兩題 3 選 1。只解「選項數 × 選項數」的小方程式，跟技能樹有幾張卡無關"""
-        S, X = self.S + np.float32(FORGET) * (S0 - self.S), np.float32(X)
-        G = S @ X.T
-        C, u0, k = np.float64(X @ G), X @ self.m, len(X)
+        S = self.S * np.float32(1.0 - FORGET)
+        S += np.float32(FORGET) * S0 if f_s0 is None else f_s0
+        Xf = np.asarray(X, dtype=np.float32)
+        G = S @ Xf.T
+        C, u0, k = np.float64(Xf @ G), X @ self.m, len(X)
         sets = np.ones((len(picked), k))  # 每一次比較有哪幾張：這張選的 + 沒選的
         sets[:, picked] = np.eye(len(picked))
         hit = np.zeros(k)
@@ -233,7 +239,9 @@ class Belief:
             a = a + step
             if np.abs(step).max() < 1e-6:
                 break
-        return Belief(self.m + G @ a, S - G @ np.float32(np.linalg.solve(eye + H @ C, H)) @ G.T, self.n + 1)
+        M = np.float32(np.linalg.solve(eye + H @ C, H))
+        S -= (G @ M) @ G.T
+        return Belief(self.m + G @ a, S, self.n + 1)
 
 
 class Brain:
@@ -254,6 +262,7 @@ class Brain:
         self.S0 = np.diag([0.0] * nf + [CARD_VAR] * len(ids) + [ULT_VAR])
         self.S0[nf:-1, nf:-1] += (cat[:, None] == cat) * np.where(root[:, None] == root, FAM_VAR, FAM_HALF)
         self.S0 = np.float32(self.S0)
+        self._f_s0 = np.float32(FORGET) * self.S0
         self._forget()
         self._stat = self._marks = 0
         self.refresh(cfg)
@@ -296,7 +305,9 @@ class Brain:
                 note = brief(r)
                 if r.get("run") != self.run:
                     self.run, self.back = r.get("run"), (i, self.people, self.kits, self.everyone)
-                self._learn(r)
+                who = self._learn(r)
+                if note and who is not None:
+                    note["who"] = who
             except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
                 print(f"[warn] 模擬選卡第 {i + 1} 筆回答讀不懂，跳過：{e!r}")
             self.rows.append((hash(lines[i]), note))
@@ -312,13 +323,14 @@ class Brain:
         own = own_sub(self.cfg, start=start)[0]  # 用現在標的（技能一樣的那組）：回答之後才標、或改過標記，都還認得出是誰的
         if own is None:
             own = st.get("own")
-        X = self.matrix([opts[j] for j in ok], state_from_snapshot(self.tree, st), stage, start)
+        X = self.matrix([opts[j] for j in ok], state_from_snapshot(self.tree, st, r.get("levels") or self.cfg.get("skill_levels")), stage, start)
         picked = [ok.index(j) for j in picked]
         old, kit = self._who(stage.get("char"), own, start)
         key = stage.get("char") or old or kit
-        new, everyone = (b.learn(X, picked, self.S0) for b in (self.person(stage, own, start), self.everyone))
+        new, everyone = (b.learn(X, picked, self.S0, self._f_s0) for b in (self.person(stage, own, start), self.everyone))
         self.people = {**{k: b for k, b in self.people.items() if k != old}, key: new}  # 知道編號了就改用編號記
         self.kits, self.everyone = {**self.kits, kit: key}, everyone
+        return key
 
     def _who(self, char, own, start):
         """(誰, 角色自帶的技能)：先看大廳頭像編號；不知道編號、或這個編號還沒回答過，就找角色自帶技能一樣的
@@ -399,16 +411,36 @@ class Brain:
         """局面特徵的權重 {名稱: 權重}（跟 DEFAULT_W 比就知道更在意什麼）"""
         return dict(zip(NAMES, map(float, person.m)))
 
+    def learn_one(self, belief, X, picked):
+        """讓單一 Belief 學一題（封裝 _f_s0，不暴露私有屬性給外部）"""
+        return belief.learn(X, picked, self.S0, self._f_s0)
+
+    def char_stats(self, stage=None, own=None, start=None, recent=50):
+        """這個角色（或全部）的回答題數與最近預測準確率"""
+        filtering = stage is not None or own is not None or start is not None
+        who = self._who((stage or {}).get("char"), own, start)[0] if filtering else None
+        if filtering and who is None:
+            return {"n": 0, "recent_n": 0, "hit_recent": None, "random": None}
+        def match(r):
+            w = r.get("who")
+            return who is None or w == who or self.kits.get(w) == who
+        rows = [r for _, r in self.rows if r and match(r)]
+        graded = [r for r in rows if r.get("hit") is not None][-recent:]
+        mean = lambda k: round(sum(r[k] for r in graded) / len(graded), 3) if graded else None
+        return {"n": len(rows), "recent_n": len(graded), "hit_recent": mean("hit"), "random": mean("random")}
+
     # ---------- 出題 ----------
     def best_question(self, offers, goals, person):
         """這幾組卡問哪一組最有用：答了之後，實戰的選擇（goals：實戰出過的一批卡，見 goal_rows）會變得最確定的那組"""
         S = person.S
-        GS, best = goals @ S, (-1.0, 0)
+        GS, best = np.asarray(goals, dtype=np.float32) @ S, (-1.0, 0)
         for i, X in enumerate(offers):
+            Xf = np.asarray(X, dtype=np.float32)
             p = softmax(X @ person.m)
             H = np.diag(p) - np.outer(p, p)
-            D = GS @ X.T
-            v = float(np.sum((D @ np.linalg.solve(np.eye(len(X)) + H @ X @ S @ X.T, H)) * D))
+            D = GS @ Xf.T
+            SX = Xf @ (S @ Xf.T)
+            v = float(np.sum((D @ np.float32(np.linalg.solve(np.eye(len(X)) + H @ SX, H))) * D))
             best = max(best, (v, -i))
         return -best[1]
 
@@ -416,14 +448,22 @@ class Brain:
         """自動選技能有幾成會選到「他明顯不想要的」。真正的喜好不知道，就照這份看法抽很多個「可能的他」來估：
         選的那幾張跟他最想要的那幾張，平均差超過 REGRET 分才算。exam：[(選幾張, 每張卡一列特徵)]；
         draws：抽籤用的常態亂數（每次用同一份，數字才不會自己跳動）"""
-        nf, bad, n = len(STATE), 0.0, 0
-        L = np.linalg.cholesky(np.float64(person.S[nf:, nf:]) + 1e-6 * np.eye(len(person.m) - nf)) @ draws
+        if not exam:
+            return 0.0
+        nf = len(STATE)
+        L = np.float32(np.linalg.cholesky(np.float64(person.S[nf:, nf:]) + 1e-6 * np.eye(len(person.m) - nf)) @ draws)
+        # 一次計算全部考題的抽樣分數，避免 300 次小矩陣呼叫
+        X_all = np.vstack([X for _, X in exam])
+        u_all = X_all @ person.m
+        U_all = u_all[:, None] + np.asarray(X_all[:, nf:], dtype=np.float32) @ L
+        bad, off = 0.0, 0
         for need, X in exam:
-            u = X @ person.m
-            U = u[:, None] + X[:, nf:] @ L
+            k = len(X)
+            u, U = u_all[off:off + k], U_all[off:off + k]
+            off += k
             mine, best = U[np.argsort(-u)[:need]].sum(0), np.sort(U, 0)[-need:].sum(0)
-            bad, n = bad + float(((best - mine) / need > REGRET).mean()), n + 1
-        return bad / max(1, n)
+            bad += float(((best - mine) / need > REGRET).mean())
+        return bad / len(exam)
 
     def goal_rows(self, rows):
         """[(cards, TreeState, stage, start)] → 每張卡跟同一組平均的差，疊成一個矩陣"""

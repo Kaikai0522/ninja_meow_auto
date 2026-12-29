@@ -111,10 +111,27 @@ def is_big(n):
 
 class Node:
     __slots__ = ("id", "category", "name", "max_level", "desc", "requires", "conflicts", "cross",
-                 "unlock_level", "notes", "root")
+                 "unlock_level", "notes", "root", "alt_requires", "replaced_at")
 
     def __repr__(self):
         return f"<{self.id}>"
+
+
+# 網站單邊寫法中，經無轉盤陰陽之鏡實戰證實為「單向」的衝突（不應反向封鎖基礎／前置卡）
+ONE_WAY_CONFLICTS = {
+    ("苦無:擴散苦無", "苦無:火焰苦無"),
+    ("苦無:爆炸苦無", "苦無:苦無訓練"),
+    ("苦無:爆炸苦無", "苦無:苦無風暴"),
+    ("冰矛:冰矛穿透", "冰矛:冰矛齊射"),
+    ("冰矛:冰矛齊射", "冰矛:冰矛連發+"),
+}
+
+# 非官方網站與遊戲實戰不符的前置修正（皆經無轉盤陰陽之鏡實戰紀錄證實）
+DROP_REQUIRES = {
+    "太陽光線:太陽光擴散": {"太陽光線:太陽光增幅"},
+    "太陽光線:光線發射": {"太陽光線:太陽光增幅"},
+    "太陽光線:陽電磁砲": {"太陽光線:太陽光增幅"},
+}
 
 
 class Tree:
@@ -123,20 +140,52 @@ class Tree:
         self.meta = {k: v for k, v in d.items() if k != "nodes"}
         self.nodes = {}
         self.categories = []
+        self.conflict_unlock = {}  # (nid_a, nid_b) → 等級達此值後解除衝突
         for r in d["nodes"]:
             if r["category"] not in self.categories:
                 self.categories.append(r["category"])
         for c in self.categories:  # 系列本身 = 根節點（「獲得X」）
             self._add(c, c, 1, f"獲得{c}", [], [], [], 0, "", root=True)
+        raw_meta = {}
         for r in d["nodes"]:
-            self._add(r["category"], r["name"], r["max_level"], r["desc"], r["requires"], r["conflicts"],
-                      r["cross"], r["unlock_level"], r["notes"])
-        for n in self.nodes.values():  # 名稱 → id
+            nid = self._add(r["category"], r["name"], r["max_level"], r["desc"], r["requires"], r["conflicts"],
+                            r["cross"], r["unlock_level"], r["notes"])
+            raw_meta[nid] = (r.get("unlock_raw", ""), r.get("notes", ""), list(r.get("conflicts", [])))
+        for nid, n in self.nodes.items():  # 名稱 → id
             n.requires = [self.resolve(x, n.category) for x in n.requires]
             n.requires = [x for x in n.requires if x]
-            n.conflicts = [x for x in (self.resolve(c, n.category) for c in n.conflicts) if x]
-        for n in list(self.nodes.values()):  # 衝突是雙向的，網站常只寫在一邊（陽電磁砲寫了光線亂射，反過來沒寫）
+            if nid in DROP_REQUIRES:
+                n.requires = [x for x in n.requires if x not in DROP_REQUIRES[nid]]
+                if not n.requires:
+                    n.requires = [f"{n.category}:{n.category}"]
+            raw_unlock, raw_notes, raw_confs = raw_meta.get(nid, ("", "", []))
+            # 解析「LV25前置改為火球」等等級改寫前置規則
+            m_alt = re.search(r"L[Vv]\.?\s*(\d+)\s*前置改為\s*([^\s,，、]+)", raw_unlock)
+            if m_alt:
+                alt_id = self.resolve(m_alt.group(2), n.category)
+                if alt_id:
+                    n.alt_requires = (int(m_alt.group(1)), [alt_id])
+            # 解析「LV21後更換為...」等取代規則（達此等級後舊卡不再出）
+            m_rep = re.search(r"L[Vv]\.?\s*(\d+)\s*(?:後更換為|選項更換強化)", raw_notes + " " + raw_unlock)
+            if m_rep and "取代" not in raw_notes:
+                n.replaced_at = int(m_rep.group(1))
+            resolved_confs = []
+            for raw_c in raw_confs:
+                cid = self.resolve(raw_c, n.category)
+                if not cid:
+                    continue
+                resolved_confs.append(cid)
+                m_cu = re.search(r"L[Vv]\.?\s*(\d+)\s*解除", raw_c)
+                if m_cu:
+                    lv = int(m_cu.group(1))
+                    self.conflict_unlock[(nid, cid)] = lv
+                    self.conflict_unlock[(cid, nid)] = lv
+            n.conflicts = resolved_confs
+        # 補齊雙向衝突（排除經實戰證實為單向的衝突）
+        for n in list(self.nodes.values()):
             for c in n.conflicts:
+                if (n.id, c) in ONE_WAY_CONFLICTS:
+                    continue
                 o = self.nodes[c]
                 if n.id not in o.conflicts:
                     o.conflicts.append(n.id)
@@ -166,11 +215,15 @@ class Tree:
         n.id, n.category, n.name, n.max_level, n.desc = nid, cat, name, lv, desc
         n.requires, n.conflicts, n.cross = req, conf, cross
         n.unlock_level, n.notes, n.root = unlock, notes, root
+        n.alt_requires, n.replaced_at = None, 0
         self.nodes[nid] = n
+        return nid
 
     def resolve(self, name, cat):
-        """前置/衝突寫的是名稱：先找同系列，再找其他系列同名的，最後是系列本身"""
+        """前置/衝突寫的是名稱：先認完整節點 id（如「冰矛:極限的冰矛」），再找同系列、其他系列同名、最後是系列本身"""
         name = _base(name)  # 「焰爆術(LV25解除)」
+        if name in self.nodes:
+            return name
         if f"{cat}:{name}" in self.nodes:
             return f"{cat}:{name}"
         for n in self.nodes.values():
@@ -295,6 +348,24 @@ class TreeState:
     def done(self, nid):
         return self.taken.get(nid, 0) > 0
 
+    def reqs_of(self, n):
+        """目前忍術等級下的前置節點（處理「LV25前置改為火球」等規則）"""
+        if n.alt_requires and self.levels.get(n.category, 0) >= n.alt_requires[0]:
+            return n.alt_requires[1]
+        return n.requires
+
+    def active_conflicts(self, nid):
+        """目前忍術等級下，選了 nid 實際會封鎖的節點（處理「LV25解除」等規則）"""
+        n = self.tree.nodes[nid]
+        lv = self.levels.get(n.category, 0)
+        out = []
+        for c in n.conflicts:
+            ulv = self.tree.conflict_unlock.get((nid, c), 0)
+            if ulv and lv >= ulv:
+                continue
+            out.append(c)
+        return out
+
     def can_take(self, nid):
         n = self.tree.nodes.get(nid)
         if n is None:
@@ -305,9 +376,11 @@ class TreeState:
             return False
         if not self.unlocked(n):
             return False
+        if n.replaced_at and self.levels.get(n.category, 99) >= n.replaced_at:
+            return False
         if any(c not in self.families for c in n.cross):
             return False
-        return all(self.done(r) for r in n.requires)
+        return all(self.done(r) for r in self.reqs_of(n))
 
     def unlocked(self, n):
         """忍術等級夠不夠（沒讀過等級的系列當作夠）"""
@@ -332,11 +405,11 @@ class TreeState:
         return own[0] if len({self.tree.nodes[x].category for x in own}) == 1 else None
 
     def would_block(self, nid):
-        """選了這個節點會封鎖哪些（還沒選過、還沒被封鎖的）節點；選過的再選一次不會多封鎖"""
-        n = self.tree.nodes[nid]
+        """選了這個節點會封鎖哪些（還沒選過、還沒被封鎖、等級已解鎖的）節點；選過的再選一次不會多封鎖"""
         if self.done(nid):
             return []
-        return [c for c in n.conflicts if c not in self.blocked and not self.done(c)]
+        return [c for c in self.active_conflicts(nid) if c not in self.blocked and not self.done(c)
+                and self.unlocked(self.tree.nodes[c])]
 
     def take(self, nid):
         n = self.tree.nodes.get(nid)
@@ -350,9 +423,10 @@ class TreeState:
         first = not self.done(nid)
         self.taken[nid] = self.taken.get(nid, 0) + 1
         if first:
-            self.blocked |= set(self.would_block(nid)) | set(n.conflicts)
-            for other in self.tree.same_name.get(_base(n.name), []):  # 同一技能出現在兩棵樹
-                if other != nid and all(c in self.families for c in self.tree.nodes[other].cross):
+            self.blocked |= set(self.active_conflicts(nid))
+            for other in self.tree.same_name.get(_base(n.name), []):  # 同一技能出現在「不同」兩棵樹（不誤傷同系列的連鎖火球(二)）
+                on = self.tree.nodes[other]
+                if other != nid and on.category != n.category and all(c in self.families for c in on.cross):
                     self.taken.setdefault(other, 1)
 
     def to_json(self):
@@ -473,6 +547,22 @@ def selftest():
                                                               "火遁術磨煉", "穿透強化", "冰晶破裂")}
     expect(list(own.values()) == ["水遁術磨練", "秘遁術增幅-丙", "雷遁術增幅", None, None, None, None],
            "圖示是卡片自己的：只有遁術的跨系列卡，標題讀不完整的不算")
+    # 跨系列前置、同系列帶括號、等級解除衝突、等級改前置、等級取代、單向衝突
+    expect("冰矛:極限的冰矛" in tree.nodes["冰雪監獄:兇霜"].requires, "兇霜正確解析跨系列前置 冰矛:極限的冰矛")
+    tf = TreeState(tree, {"火球": 22})
+    tf.add_family("火球"); tf.take("火球:連鎖火球")
+    expect(not tf.done("火球:連鎖火球(二)") and tf.can_take("火球:連鎖火球(二)"), "選了連鎖火球不會誤把連鎖火球(二)設成已選")
+    expect("火球:焰爆術" in tf.blocked, "火球 Lv.22 選連鎖火球會封鎖焰爆術")
+    tf25 = TreeState(tree, {"火球": 25})
+    tf25.add_family("火球"); tf25.take("火球:連鎖火球")
+    expect("火球:焰爆術" not in tf25.blocked and tf25.can_take("火球:焰爆術"), "火球 Lv.25 解除衝突且不需爆炸火球即可出焰爆術")
+    tn21 = TreeState(tree, {"閃電網": 21})
+    tn21.add_family("閃電網"); tn21.take("閃電網:高頻電網")
+    expect(not tn21.can_take("閃電網:電網加載") and tn21.can_take("閃電網:電網過積載(超負荷)"), "閃電網 Lv.21 電網加載被過積載取代")
+    tk = TreeState(tree)
+    tk.add_family("苦無"); tk.add_family("火球")
+    tk.take("苦無:苦無強化"); tk.take("苦無:爆炸苦無"); tk.take("苦無:火焰苦無")
+    expect(tk.can_take("苦無:擴散苦無"), "單向衝突：選了火焰苦無後仍可出擴散苦無")
     print("全部通過" if ok else "有失敗")
     return ok
 
