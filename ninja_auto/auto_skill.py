@@ -1451,7 +1451,7 @@ class UltTrigger:
         self._new_run()
 
     def _new_run(self):
-        self.slot_skill = [Counter() for _ in range(5)]  # 每格亮著時認到的技能（投票）
+        self.slot_skill = []  # 每格亮著時認到的技能（投票，依實際偵測到的格數動態擴充）
         self.watch = None  # (技能, 第幾格) / "none" = 欄上沒有 / None = 還不知道
         # 場上幾隻 Boss：看到一次 WARNING +1、出現一次轉盤 −1（陰陽之鏡這波清光的 4 選 2 歸零）。
         # 上一隻還沒打死下一隻就會出現（使用者 2026-12-17），只記有沒有的話，第一個轉盤就把第二隻也當成打倒了
@@ -1555,7 +1555,8 @@ class UltTrigger:
         s = res.get("s")
         has_u = self.has_ult(rs)
         pos, face, shown = (self.loc.update(s, has_u, bright, self.taps, self.face,
-                                            self.rest, self.done, self.gone, self.last, now)
+                                            self.rest, self.done, self.gone, self.last, now,
+                                            n_hint=res.get("n_slots"))
                             if s is not None else (ULT_BTN, None, False))
         still = False
         if bright and has_u:
@@ -1582,7 +1583,9 @@ class UltTrigger:
         low = wall is not None and self.wall_full >= 0.5 and wall < ULT_WALL * self.wall_full
         self.wall_streak = self.wall_streak + 1 if low else 0
         th = cfg.get("ult_cd_th", 0.3)
-        for i, (name, sc, g, _b) in enumerate(slots[:5]):
+        while len(self.slot_skill) < len(slots):
+            self.slot_skill.append(Counter())
+        for i, (name, sc, g, _b) in enumerate(slots):
             if g < th and sc >= ULT_SLOT_SIM and not name.startswith("?"):
                 # 圖示名 → 技能樹系列名（進化後的圖示 陽電磁砲 → 太陽光線、冰霜監獄 → 冰雪監獄）
                 cat = rs.category(name) if rs is not None else ICON_ALIAS.get(name, name)
@@ -1600,7 +1603,7 @@ class UltTrigger:
             if not asap:
                 print(f"[ult ] 這場技能欄沒有 {'、'.join(want) or '（沒設定）'}，只在防壁剩一半以下時施放角色大招")
             self.watch = "none"
-        gray = slots[pick[1] - 1][2] if pick else 0.0
+        gray = slots[pick[1] - 1][2] if pick and pick[1] <= len(slots) else 0.0
         # 整個畫面變暗（Boss WARNING、技能卡淡出）時技能欄也會全灰：看右上快轉按鈕的白色確認畫面沒變暗
         self.streak = self.streak + 1 if (pick and lit >= cfg.get("ult_lit_min", 0.2) and gray >= th) else 0
 
@@ -1672,14 +1675,17 @@ class UltLocator:
         self.diff_pos = None                # 層 2 偵測到的新靜態圓盤中心；None 時用層 1 的 ult_pos_by_slots
         self.pos = None                     # 目前追蹤到的大招按鈕中心（1440 寬座標）
 
-    def _vote(self, s):
-        n = count_skill_slots(s)
+    def _vote(self, s, n_hint=None):
+        n = n_hint if (n_hint is not None and n_hint > 0) else count_skill_slots(s)
         if n > 0:
             self.bar_votes[n] += 1
             self.n_slots = self.bar_votes.most_common(1)[0][0]
 
-    def _check_grow(self, s, face_ref=None, update_base=False):
+    def _check_grow(self, s, face_ref=None, update_base=False, n_hint=None):
         if self.n_slots is None or self.n_slots >= ULT_SLOT_MAX:
+            self.slot_grow = (0, 0)
+            return
+        if n_hint is not None and n_hint > 0 and n_hint <= self.n_slots:
             self.slot_grow = (0, 0)
             return
         # 層 2 已在目前格數正下方鎖定按鈕、且該處頭像仍在（未移走）時，下一格分數高多半是大招頭像蓋到的，不誤增
@@ -1691,10 +1697,13 @@ class UltLocator:
             if old_face is not None and face_sim(face_ref, old_face) >= ULT_FACE_SIM:
                 self.slot_grow = (0, 0)
                 return
-        if slot_border_score(s, self.n_slots) < ULT_SLOT_EXIST_TH:
-            self.slot_grow = (0, 0)
-            return
-        n = count_skill_slots(s)
+        if n_hint is not None and n_hint > 0:
+            n = n_hint
+        else:
+            if slot_border_score(s, self.n_slots) < ULT_SLOT_EXIST_TH:
+                self.slot_grow = (0, 0)
+                return
+            n = count_skill_slots(s)
         if n <= self.n_slots:
             self.slot_grow = (0, 0)
             return
@@ -1712,13 +1721,13 @@ class UltLocator:
             if face_ref is None or old_face is None or face_sim(face_ref, old_face) < ULT_FACE_SIM:
                 self.diff_pos = None
 
-    def update(self, s, has_u, bright, taps, face_ref, rest_ref, done, gone, last_tap, now):
+    def update(self, s, has_u, bright, taps, face_ref, rest_ref, done, gone, last_tap, now, n_hint=None):
         if not bright:
             return self.pos or ult_pos_by_slots(self.n_slots), None, True
         cur_strip = None
         if not has_u:
             if sum(self.bar_votes.values()) < 15:
-                self._vote(s)
+                self._vote(s, n_hint)
                 self.base_slots = self.n_slots
             if now - self.pre_strip_t >= ULT_DIFF_SAMPLE_GAP:
                 st = ult_strip(s)
@@ -1728,13 +1737,13 @@ class UltLocator:
                     self.pre_bg = np.median(self.pre_strips, axis=0).astype(np.float32)
                 # 滿 15 幀後仍每 0.5 秒檢查下一格，避免選卡前新增格數與 now 模式競態
                 if sum(self.bar_votes.values()) >= 15:
-                    self._check_grow(s, update_base=True)
+                    self._check_grow(s, update_base=True, n_hint=n_hint)
         else:
             if self.base_slots is None and sum(self.bar_votes.values()) < 5:
                 # 沒有選卡前畫面（陰陽之鏡第 1 波）：前 5 張亮畫面多數決，避免單幀雜訊鎖死
-                self._vote(s)
+                self._vote(s, n_hint)
             elif not done:
-                self._check_grow(s, face_ref=face_ref)
+                self._check_grow(s, face_ref=face_ref, n_hint=n_hint)
 
         slot_pos = ult_pos_by_slots(self.n_slots)
         anchor = self.base_slots or self.n_slots or 1
@@ -1924,11 +1933,13 @@ def bar_cooldown(icon):
     return float(((v < 175) & lo).sum() / n), float(((v >= 190) & lo).sum() / n)
 
 
-def bar_slots(s, lib, icons=None):
-    """右側技能欄 5 格：[(系列名, 相似度, 變灰比例, 亮的比例), ...]。欄上的圖示比較小，相似度約 0.4~0.8，只拿來排名。
-    lib 可以混進 skills/_bar/ 的技能欄樣板（runstate 自己學的，名稱是網站的系列名）。icons 給 list 就順便收 5 格圖示"""
+def bar_slots(s, lib, icons=None, n=None):
+    """右側技能欄（給 n 就只讀前 n 格，沒給沿用 5 格 BAR_SLOTS）：[(系列名, 相似度, 變灰比例, 亮的比例), ...]。
+    欄上的圖示比較小，相似度約 0.4~0.8，只拿來排名。
+    lib 可以混進 skills/_bar/ 的技能欄樣板（runstate 自己學的，名稱是網站的系列名）。icons 給 list 就順便收圖示"""
+    pts = [slot_center(i) for i in range(n)] if n is not None else BAR_SLOTS
     out = []
-    for x, y in BAR_SLOTS:
+    for x, y in pts:
         icon = s[y - BAR_R:y + BAR_R, x - BAR_R:x + BAR_R]
         if icons is not None:
             icons.append(icon.copy())
@@ -1940,12 +1951,13 @@ def bar_slots(s, lib, icons=None):
     return out
 
 
-def bar_nums(s):
-    """技能欄 5 格右下升級次數的白字遮罩（bool 陣列，只有圖示圓外）。不讀數字（太小、背景亂），
-    runstate 拿選卡前後比哪一格變了：選了 X 的升級卡、只有那格數字變 → 那格是 X"""
+def bar_nums(s, n=None):
+    """技能欄（給 n 就只讀前 n 格，沒給沿用 5 格 BAR_SLOTS）右下升級次數的白字遮罩（bool 陣列，只有圖示圓外）。
+    不讀數字（太小、背景亂），runstate 拿選卡前後比哪一格變了：選了 X 的升級卡、只有那格數字變 → 那格是 X"""
+    pts = [slot_center(i) for i in range(n)] if n is not None else BAR_SLOTS
     x0, y0, x1, y1 = NUM_BOX
     out = []
-    for x, y in BAR_SLOTS:
+    for x, y in pts:
         roi = s[y + y0:y + y1, x + x0:x + x1]
         if roi.shape[:2] != _num_out.shape:
             out.append(None)
@@ -1953,9 +1965,9 @@ def bar_nums(s):
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         w = ((hsv[..., 2] >= 225) & (hsv[..., 1] <= 40) & _num_out).astype(np.uint8)
         # 數字在框中間：碰到框邊的白色區塊是背景（光束、雲霧），太小的是雜點
-        n, lab, st, _ = cv2.connectedComponentsWithStats(w, connectivity=8)
+        cnt, lab, st, _ = cv2.connectedComponentsWithStats(w, connectivity=8)
         h, wd = w.shape
-        keep = [c for c in range(1, n) if st[c, 4] >= 8 and st[c, 0] > 0 and st[c, 1] > 0
+        keep = [c for c in range(1, cnt) if st[c, 4] >= 8 and st[c, 0] > 0 and st[c, 1] > 0
                 and st[c, 0] + st[c, 2] < wd and st[c, 1] + st[c, 3] < h]
         out.append(np.isin(lab, keep))
     return out
@@ -2139,10 +2151,17 @@ class Detector:
             return {"kind": "cards", "cards": cards}
         res = {"kind": None, "battle": True, "battle_info": info, "s": s, "wall": hp_bar_ratio(small)}
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
-            # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
+            # 一般戰鬥畫面：順便看右側技能欄的冷卻和上面是哪些技能（依實際偵測到的格數讀，暗畫面略過以省 CPU）
+            lit = screen_lit(s)
             icons = []
-            res.update(lit=screen_lit(s), warning=warning_banner(s),
-                       slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s))
+            if lit >= self.cfg.get("ult_lit_min", 0.2):
+                n_slots = count_skill_slots(s)
+                slots = bar_slots(s, self.char_bar + self.bar_lib, icons, n=n_slots)
+                nums = bar_nums(s, n=n_slots)
+            else:
+                n_slots, slots, nums = 0, [], []
+            res.update(lit=lit, warning=warning_banner(s), n_slots=n_slots,
+                       slots=slots, bar_icons=icons, bar_nums=nums)
         return res
 
 
@@ -3433,7 +3452,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
         # ---------- 角色大招：Boss 在場且指定的技能變灰（怪到近處了），或防壁剩一半以下 → 放（UltTrigger） ----------
         if not battle and kind is None:
             ult.pause()
-        elif kind is None and res.get("slots") and cfg.get("auto_ult", True):
+        # 變暗的 WARNING 畫面 res["slots"] 為 []，用 "slots" in res 才不會漏看 Boss 出現
+        elif kind is None and "slots" in res and cfg.get("auto_ult", True):
             fire = ult.update(res, cfg, rs)
             # Boss 走進畫面了（WARNING 後幾秒）：每隻存一張 logs/runshots/，之後對「?」的排列是不是出場順序
             # 畫面要亮著：第一張剛好是選卡淡出的暗畫面就看不清楚（2026-12-23 第 353 關）
@@ -3477,7 +3497,7 @@ def test(cfg, path):
     elif res["kind"] == "lobby":
         print("  進入關門座標:", tuple(int(v) for v in res["tap"]))
     if "slots" in res:
-        n_slots = count_skill_slots(res["s"])
+        n_slots = res.get("n_slots") or count_skill_slots(res["s"])
         pos = ult_pos_by_slots(n_slots)
         k = BASE_W / img.shape[1]
         scores = [f"{slot_border_score(res['s'], i):.2f}" for i in range(max(5, n_slots + 1))]

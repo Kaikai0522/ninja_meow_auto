@@ -82,8 +82,9 @@ def num_stable(frames, n=NUM_FRAMES):
     frames = list(frames)[-n:]
     if len(frames) < n:
         return None
+    k = max((len(f) for f in frames), default=0)
     out = []
-    for i in range(5):
+    for i in range(k):
         ms = [f[i] for f in frames if i < len(f) and f[i] is not None]
         out.append(np.sum(ms, axis=0) * 2 > len(ms) if len(ms) == n else None)
     return out
@@ -103,6 +104,8 @@ def num_changed(before, frames):
         return []
     out = []
     for i, b in enumerate(before):
+        if i >= len(after):
+            break
         a0 = after[i]
         if b is None or a0 is None or int(a0.sum()) < NUM_MIN_PX:
             continue
@@ -187,8 +190,10 @@ class RunState:
         self.state = treemod.TreeState(self.tree, self.cfg.get("skill_levels") or {})
         self.start = None            # 開場技能（系列名，網站寫法）
         self.start_from = None       # "bar"（技能欄認出來的）/ "history"（這個角色以前的）
-        self.slot_votes = [Counter() for _ in range(5)]
-        self.slot_lit = [False] * 5  # 這格看過亮著
+        self.slot_votes = []                # 每格亮著時認到的技能（依實際偵測到的格數動態擴充）
+        self.slot_lit = []                  # 這格看過亮著
+        self.slot_streak = []               # 這格連續幾張戰鬥畫面被偵測到
+        self.slot_confirmed = []            # 這格是否已確認存在（連續 BAR_VOTES 張偵測到，或升級次數確認過）
         self.picks = []
         self.tpl_learned = set()     # 這場已經處理過技能欄樣板的系列（每個系列一場一次）
         self.offer_proof = []        # 出過升級卡（資料庫認得的卡）的系列，照看到的順序：這場一定有
@@ -198,7 +203,7 @@ class RunState:
         self.has_ult = self.ult_pick_t > self.end_t
         if self.has_ult:
             print("[ult ] 這場開始前已選到角色大招卡，之後可以自動施放")
-        self.lit_streak = [0] * 5
+        self.lit_streak = []
         self.slot_known = {}         # 第幾格 → 系列：選了升級卡後只有那格的升級次數變了（確定，不再投票）
         self.num_hist = deque(maxlen=NUM_FRAMES)  # 最近幾張技能欄的升級次數白字遮罩
         self.num_pending = None      # 選了升級卡、等回到戰鬥比升級次數：{fams, before, t}
@@ -443,28 +448,54 @@ class RunState:
         nid = self.tree.resolve(name, "")
         return self.tree.nodes[nid].category if nid else None
 
+    def _ensure_slots(self, n):
+        while len(self.slot_votes) < n:
+            self.slot_votes.append(Counter())
+            self.slot_lit.append(False)
+            self.lit_streak.append(0)
+            self.slot_streak.append(0)
+            self.slot_confirmed.append(False)
+
+    def _confirmed_n(self):
+        """已確認存在的技能欄格數（連續 BAR_VOTES 張偵測到，或升級次數確認過），避免單幀誤測撐大"""
+        return max((i + 1 for i, ok in enumerate(self.slot_confirmed) if ok), default=0)
+
     def on_bar(self, slots, icons=None, lit=True, nums=None):
-        """一般戰鬥畫面：slots = [(名稱, 相似度, 變灰, 亮), ...]，icons = 5 格圖示（存樣板用），
-        nums = 5 格升級次數的白字遮罩（畫面完全亮著才給，選卡淡入淡出時不給）"""
+        """一般戰鬥畫面：slots = [(名稱, 相似度, 變灰, 亮), ...]，icons = 各格圖示（存樣板用），
+        nums = 各格升級次數的白字遮罩（畫面完全亮著才給，選卡淡入淡出時不給）"""
         if not self.active or not slots or not lit:
             return
         self.bar_frames += 1
         if nums is not None:
             self.num_hist.append(nums)
             self._check_num()
-        for i, (name, sim, gray, bright) in enumerate(slots[:5]):
+        self._ensure_slots(len(slots))
+        for i in range(len(slots), len(self.lit_streak)):
+            self.lit_streak[i] = 0
+            self.slot_streak[i] = 0
+        for i, (name, sim, gray, bright) in enumerate(slots):
+            self.slot_streak[i] += 1
+            newly_ok = not self.slot_confirmed[i] and self.slot_streak[i] >= BAR_VOTES
+            if newly_ok:
+                self.slot_confirmed[i] = True
             on = gray < BAR_GRAY
             stable = gray < LIT_GRAY and bright > LIT_BRIGHT  # 穩定亮著（存樣板用），不是冷卻中
             self.lit_streak[i] = self.lit_streak[i] + 1 if stable else 0
-            if not on:
-                continue
-            self.slot_lit[i] = True
-            cat = self.category(name)
-            if cat and sim >= BAR_SIM and i not in self.slot_known:
-                self.slot_votes[i][cat] += 1
-                if self.slot_votes[i][cat] == BAR_VOTES and cat not in self.state.families:
-                    self.state.add_family(cat)
-                    print(f"[state] 技能欄第 {i + 1} 格：{cat}")
+            if on:
+                self.slot_lit[i] = True
+                cat = self.category(name)
+                if cat and sim >= BAR_SIM and i not in self.slot_known:
+                    self.slot_votes[i][cat] += 1
+                    if self.slot_confirmed[i] and self.slot_votes[i][cat] == BAR_VOTES and cat not in self.state.families:
+                        self.state.add_family(cat)
+                        print(f"[state] 技能欄第 {i + 1} 格：{cat}")
+            if newly_ok and i not in self.slot_known:
+                v = self.slot_votes[i]
+                if v and v.most_common(1)[0][1] >= BAR_VOTES:
+                    cat = v.most_common(1)[0][0]
+                    if cat not in self.state.families:
+                        self.state.add_family(cat)
+                        print(f"[state] 技能欄第 {i + 1} 格：{cat}")
         if self.start is None:
             self._resolve_start()
         elif self.start_from not in ("bar", "offer"):
@@ -473,8 +504,8 @@ class RunState:
 
     def bar_families(self):
         out = []
-        for v in self.slot_votes:
-            if v and v.most_common(1)[0][1] >= BAR_VOTES:
+        for v, ok in zip(self.slot_votes, self.slot_confirmed):
+            if ok and v and v.most_common(1)[0][1] >= BAR_VOTES:
                 out.append(v.most_common(1)[0][0])
             else:
                 break
@@ -484,7 +515,7 @@ class RunState:
         """技能欄第 i 格（0 起算）的系列：升級次數對出來的優先，再來是投票確定的；不知道回傳 None"""
         if i in self.slot_known:
             return self.slot_known[i]
-        v = self.slot_votes[i] if i < len(self.slot_votes) else None
+        v = self.slot_votes[i] if i < len(self.slot_votes) and self.slot_confirmed[i] else None
         return v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
 
     def damage_rows(self, rows):
@@ -493,7 +524,8 @@ class RunState:
         有東西的格數和讀到的列數，每列都要剛好落在一格上；兩種都對得上但結果不同（例：技能欄亮過的格數
         多算 2 格、或 5 列漏了頭尾）分不出哪個對，跟都對不上一樣 slot 記 None，寧可不記也不記錯。
         只剩一格不知道系列、這場也剛好只剩一個有證據的系列沒對到格子 → 就是它"""
-        n_bar = max((i + 1 for i in range(len(self.slot_votes))
+        n_conf = self._confirmed_n()
+        n_bar = max((i + 1 for i in range(n_conf)
                      if self.slot_lit[i] or self.slot_family(i)), default=0)
         fits = []
         for n in dict.fromkeys(x for x in (n_bar, len(rows)) if x >= len(rows)):
@@ -506,7 +538,7 @@ class RunState:
         # 只用有證據的系列補（這場選到的新系列、出卡證明的開場技能）：角色以前的開場技能、投票認錯的不算
         sure = self._got() | set(self.proved_start())
         rest = [f for f in self.state.families if f in sure
-                and f not in {self.slot_family(i) for i in range(len(self.slot_votes))}]
+                and f not in {self.slot_family(i) for i in range(n_conf)}]
         miss = [j for j, k in enumerate(idx) if k is not None and fams[j] is None]
         if len(miss) == 1 and len(rest) == 1:
             fams[miss[0]] = rest[0]
@@ -562,18 +594,22 @@ class RunState:
 
     def _open_slots(self):
         """開場技能確定有幾格，不確定回傳 None。兩種情況才確定：
-          1. 技能欄 5 格全亮過（技能最多 5 種，2026-12-10 使用者）：5 − 這場選到的新系列
+          1. 已偵測到的技能欄格子全亮過（依實際格數，不寫死 5 格）：格數 − 這場選到的新系列
           2. 這場選到的新系列每個都已經在技能欄認出來（投票確定），而且亮過的格子連續：
              新系列排在開場後面，它們都亮了，前面開場的格子就一定都亮過 → 亮過的格數 − 選到的新系列
         沒選過新系列時開場某格可能一直在冷卻沒亮過，分不出來，不算確定"""
         if self.bar_frames < START_FRAMES or self.unknown_pick or self.partial:
             return None
         got = self._got()
-        if all(self.slot_lit):
-            n = len(self.slot_lit) - len(got)
+        n_conf = self._confirmed_n()
+        if not n_conf:
+            return None
+        lit_arr = self.slot_lit[:n_conf]
+        if all(lit_arr):
+            n = n_conf - len(got)
             return n if n > 0 else None
-        lit = next((j for j, v in enumerate(self.slot_lit) if not v), len(self.slot_lit))
-        if not got or any(self.slot_lit[lit:]):
+        lit = next((j for j, v in enumerate(lit_arr) if not v), n_conf)
+        if not got or any(lit_arr[lit:]):
             return None
         voted = {v.most_common(1)[0][0] for v in self.slot_votes[:lit] if v and v.most_common(1)[0][1] >= BAR_VOTES}
         if not got <= voted:
@@ -667,6 +703,8 @@ class RunState:
         if old or other is not None:
             print(f"[state] 升級次數說第 {i + 1} 格是 {fam}，跟之前的（{old or f'第 {other + 1} 格'}）不合，不採用")
             return
+        self._ensure_slots(i + 1)
+        self.slot_confirmed[i] = True
         self._drop_wrong_vote(i, fam)
         self.slot_known[i] = fam
         self.slot_votes[i] = Counter({fam: BAR_VOTES})
@@ -681,7 +719,7 @@ class RunState:
         prev = v.most_common(1)[0][0] if v and v.most_common(1)[0][1] >= BAR_VOTES else None
         if not prev or prev == fam or prev in self._got() or prev in self.offer_proof:
             return
-        if any(j != i and w and w.most_common(1)[0][0] == prev and w.most_common(1)[0][1] >= BAR_VOTES
+        if any(j != i and self.slot_confirmed[j] and w and w.most_common(1)[0][0] == prev and w.most_common(1)[0][1] >= BAR_VOTES
                for j, w in enumerate(self.slot_votes)):
             return
         if prev in self.state.families:
