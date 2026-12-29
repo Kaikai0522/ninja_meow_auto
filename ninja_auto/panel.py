@@ -2810,8 +2810,10 @@ class Panel(tk.Tk):
         first = tk.Frame(steps, bg=C["bg"])  # 檔名紅色粗體（2026-12-29 擁有者要求；C["err"] 偏粉不夠紅）
         text(first, "將自動打開的資料夾中").pack(side="left")
         text(first, path.name, "#ff4d4d", "bold").pack(side="left")
-        rows = (("1.", first), ("", text(steps, "拖曳到 GitHub 的文字框")),
-                ("2.", text(steps, "等待檔案上傳完成")), ("3.", text(steps, "按 GitHub 頁面的「Create」")))
+        rows = (("1.", first), ("", text(steps, "拖曳到「回報檔案」欄位")),
+                ("2.", text(steps, "等待檔案上傳完成（顯示為下載連結）")),
+                ("3.", text(steps, "勾選「送出前確認」")),
+                ("4.", text(steps, "按 GitHub 頁面的「Create」")))
         for r, (no, w) in enumerate(rows):
             top = d(8) if no else 0
             text(steps, no).grid(row=r, column=0, sticky="w", pady=(top, 0))

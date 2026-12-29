@@ -1,0 +1,114 @@
+name: 檢查問題回報檔案
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: check-report-zip-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  check-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 檢查回報是否附上 zip 檔案
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (context.eventName === 'issue_comment' && context.payload.comment?.user?.type === 'Bot') {
+              return;
+            }
+
+            const issue = context.payload.issue;
+            if (!issue) return;
+
+            const labels = (issue.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
+            if (!labels.includes('bug')) return;
+
+            const body = issue.body || '';
+            const isReport = body.includes('### 回報檔案') || body.includes('## 環境');
+            if (!isReport) return;
+
+            const hasZip = (text) => /https?:\/\/\S+\.zip(?=$|[\s)?#\]>])/i.test(text || '');
+            const hasUploadError = (text) => {
+              const s = text || '';
+              return /Uploading\s+[^\n]*\.zip/i.test(s) || /Failed to upload/i.test(s);
+            };
+
+            const { owner, repo } = context.repo;
+            const MISSING_LABEL = '缺檔案';
+
+            const shouldCheckComments =
+              context.eventName === 'issue_comment' || context.payload.action === 'edited';
+            let comments = [];
+            let found = hasZip(body);
+            if (!found && shouldCheckComments) {
+              comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: issue.number,
+                per_page: 100,
+              });
+              found = comments.some((c) => c.user?.type !== 'Bot' && hasZip(c.body));
+            }
+
+            const hasMissingLabel = labels.includes(MISSING_LABEL);
+
+            if (!found) {
+              if (!hasMissingLabel) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  labels: [MISSING_LABEL],
+                });
+
+                const uploadFailed =
+                  hasUploadError(body) ||
+                  comments.some((c) => c.user?.type !== 'Bot' && hasUploadError(c.body));
+                const reason = '目前未收到回報用的 .zip 檔案，缺少此檔案將無法查出問題原因。';
+                const lead = uploadFailed
+                  ? `檔案尚未上傳完成或上傳失敗即送出，${reason}`
+                  : reason;
+
+                const commentBody = [
+                  lead,
+                  '',
+                  '請依以下步驟補傳：',
+                  '1. 將自動打開的資料夾中 `回報_時間.zip` 拖曳至下方留言框',
+                  '2. 等待上傳完成並顯示為藍色下載連結',
+                  '3. 按「Comment」送出留言',
+                ].join('\n');
+
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: commentBody,
+                });
+              }
+            } else if (hasMissingLabel) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  name: MISSING_LABEL,
+                });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: '已收到回報檔案，感謝補充。',
+              });
+            }

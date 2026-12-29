@@ -1,0 +1,40 @@
+name: 問題回報
+description: 回報異常或錯誤（需附上回報 zip 檔案）
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        上傳的內容為公開資訊，請先確認截圖中沒有不想公開的資料。
+
+  - type: textarea
+    id: zip
+    attributes:
+      label: 回報檔案（必填）
+      description: 請將自動打開的資料夾中的「回報_時間.zip」拖曳至此欄位，等待上傳完成並顯示為下載連結。沒有這個檔案將無法查出問題原因。
+      placeholder: 將「回報_時間.zip」拖曳至此…
+    validations:
+      required: true
+
+  - type: textarea
+    id: desc
+    attributes:
+      label: 發生了什麼事
+      placeholder: 描述遇到的問題，或原本預期的結果
+    validations:
+      required: false
+
+  - type: textarea
+    id: env
+    attributes:
+      label: 環境
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 送出前確認
+      options:
+        - label: 已將回報 zip 拖曳至上方「回報檔案」欄位，並等待上傳完成（顯示為下載連結）
+          required: true

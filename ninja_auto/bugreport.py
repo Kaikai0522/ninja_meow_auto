@@ -6,7 +6,7 @@
   縮圖、存檔、刪舊檔都在背景執行緒做，主迴圈只把畫面丟進佇列（滿了就丟掉，不會等）。
 - make_report：打包 run.log、截圖、描述、環境資訊、config.json 到 logs/reports/，只留最近 KEEP_REPORTS 個。
   上傳到 GitHub 用的（github=True）不放 local/ 的圖片，截圖從最新的開始放，不超過 GITHUB_MAX。
-- issue_url：GitHub 新 issue 的網址，標題和內文先填好（zip 要使用者自己拖進去，面板的 _report_steps 顯示步驟）。
+- issue_url：GitHub Issue Form（bug_report.yml）的網址，標題、描述與環境先填好（zip 欄位留空必填，由使用者拖曳上傳，面板的 _report_steps 顯示步驟）。
 
 上傳到 GitHub 的內容是公開的：路徑裡的 Windows 使用者名稱換成 ~（scrub）。截圖裡的遊戲暱稱沒辦法自動遮，
 對話框會提醒使用者先看過。
@@ -336,19 +336,16 @@ def make_report(desc="", github=False):
     return path, info
 
 
-def issue_url(desc, info, zip_name):
+def issue_url(desc, info, zip_name=""):
     desc = desc.strip()
     first = desc.splitlines()[0][:60] if desc else ""
     title = first or "問題回報 " + time.strftime("%Y-%m-%d %H:%M")
     env = "\n".join(f"- {k}：{v}" for k, v in info.items())
-    # 拖 zip 的提示放第一行：以前放在環境後面，回報的人看不到（2026-12-29）
-    # 編輯框只顯示純文字，不能上色；** 送出後才變粗體，紅字放在面板的步驟視窗
-    head = f"請將自動打開的資料夾中 **{zip_name}** 拖曳到此文字框。沒有這個檔案，將無法查出問題原因\n\n## 發生了什麼事\n"
-    tail = f"\n\n## 環境\n{env}\n\n上傳的內容是公開的，請先確認截圖裡沒有不想公開的東西。"
-    body_desc = desc or "（沒有寫描述）"
+    # 指向 Issue Form（bug_report.yml），不帶 zip 參數以觸發必填欄位與勾選確認防呆
+    body_desc = desc
 
     def build(d):
-        q = urllib.parse.urlencode({"title": title, "labels": "bug", "body": head + d + tail})
+        q = urllib.parse.urlencode({"template": "bug_report.yml", "title": title, "desc": d, "env": env})
         return f"https://github.com/{REPO}/issues/new?{q}"
     url = build(body_desc)
     while len(url) > MAX_URL and len(body_desc) > 20:  # 太長：描述砍短，完整的在 zip 的 描述.txt
