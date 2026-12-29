@@ -51,7 +51,17 @@ FAST = 0.5    # 找按鈕時先把畫面縮成一半再比對，速度快約 4 �
 CV_THREADS = 2  # OpenCV 的執行緒數：預設用全部核心，多半在空轉、跟遊戲搶 CPU（見 docs/dev/screens.md「畫面分類」）
 WHEEL_SKIP_TAP = (720, 2288)  # 轉盤畫面下方「確認/跳過」的位置
 WHEEL_HUB = (720, 1550)       # 轉盤中央金環的中心（templates/wheel_hub.png）
-ULT_BTN = (1291, 1424)        # 角色技能按鈕（右側技能欄下方的頭像）中心
+ULT_BTN = (1291, 1424)        # 預設角色技能按鈕中心（5 格技能欄下方；實際位置依右側技能格數與選卡前後差異動態決定）
+ULT_SLOT_OFFSET = 204         # 大招按鈕中心在最後一格技能中心下方幾像素（5 格 1220→1424、4 格 issue #12 1075→1280）
+ULT_SLOT_MAX = 9              # 最多往下檢查幾格技能欄（1~9 格，不寫死 5 格）
+ULT_SLOT_EXIST_TH = 0.60      # 判定該位置存在技能欄圓框的門檻（867 張實機圖：空格/實心格 ≥ 0.60、無格 ≤ 0.24；issue #12 第 5 格被大招蓋到 0.52）
+ULT_DIFF_SCALE = 0.125        # 選大招卡前後背景差異比的縮放比例（1/8 寬，每次約 0.17 ms）
+ULT_DIFF_X = (1140, 1440)     # 右側條帶 x 範圍（1440 寬基準）
+ULT_DIFF_Y = (700, 2160)      # 右側條帶 y 範圍（扣 r=108 圓盤半徑後可搜至 y≈2048，完整涵蓋 1~9 格大招中心 844~2004）
+ULT_DIFF_CX = (1250, 1335)    # 大招按鈕中心 x 允許範圍（含滑入偏右）
+ULT_DIFF_TH = 32.0            # 靜態新出現圓盤的分數門檻（同背景無大招動態特效經跨幀靜止加權後低於門檻，新出現不透明圓盤約 50~80）
+ULT_DIFF_SAMPLE_GAP = 0.5     # 選大招卡前每隔幾秒採樣一張右側條帶算中位數背景（最多留 5 張）
+ULT_POS_MOVE = 12             # 按鈕中心移動超過這像素就當作還在滑動／換位（重算停穩時間）
 # 放大招看哪個技能變灰：技能欄那格亮著、相似度 ≥ ULT_SLOT_SIM 的認到 ULT_SLOT_VOTES 次，才算知道那格是什麼技能
 # （2026-12-08 有技能欄樣板後，shots/ 裡月光線在欄上 0.71~1.00；沙暴沒樣板也有 0.61~0.72）
 ULT_SLOT_SIM, ULT_SLOT_VOTES = 0.6, 3
@@ -75,7 +85,13 @@ FINAL_WAIT = 25               # 5 的倍數關最後一波開打這麼多秒還�
 BOSS_SHOT = 4                 # WARNING 幾秒後存 Boss 的證據截圖（字幕散了、Boss 走進畫面）
 WHEEL_GAP = 5                 # 轉盤前後的過場可能被判成戰鬥畫面：上次看到轉盤後這麼多秒內再出現的轉盤算同一個
 BOSS_MAX = {"task": 2, "mirror": 1}  # 場上最多幾隻 Boss（一般關一關 2 隻、陰陽之鏡每波 1 隻），WARNING 誤判不會一直往上加
-BAR_SLOTS = [(1352, 640 + 145 * i) for i in range(5)]  # 右側技能欄 5 格圖示中心
+BAR_X, BAR_Y0, BAR_STEP = 1352, 640, 145  # 右側技能欄第 1 格中心與垂直間距（1440 寬基準）
+BAR_SLOTS = [(BAR_X, BAR_Y0 + BAR_STEP * i) for i in range(5)]  # 右側技能欄前 5 格圖示中心
+
+
+def slot_center(idx):
+    """右側技能欄第 idx 格（0 起算）中心（1440 寬基準）"""
+    return (BAR_X, BAR_Y0 + BAR_STEP * idx)
 BAR_R = 55                    # 技能欄圖示半徑
 # 每格右下的這場升級次數（白字，0 次沒有字）：相對格子中心的框 (x0, y0, x1, y1)，只看圖示圓外（距中心 ≥ NUM_R），
 # 圓裡淺灰底會隨冷卻變（半徑 50 時沒冷卻的淺灰邊還會漏 25 點進來）。2026-12-14 recent_shots 1344×2389：
@@ -130,6 +146,21 @@ _bar_disc = np.zeros((2 * BAR_R, 2 * BAR_R), np.uint8)
 cv2.circle(_bar_disc, (BAR_R, BAR_R), int(BAR_R * .85), 255, -1)
 _ny, _nx = np.mgrid[NUM_BOX[1]:NUM_BOX[3], NUM_BOX[0]:NUM_BOX[2]]
 _num_out = np.hypot(_nx, _ny) >= NUM_R
+
+
+# 技能格存在判定用（count_skill_slots）：72 個角度，排除右下升級次數白字扇區（0.15~1.35 rad），r ≤ 44 內圓遮罩
+_SLOT_PAD = 68
+_SLOT_ANG = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+_SLOT_UX, _SLOT_UY = np.cos(_SLOT_ANG), np.sin(_SLOT_ANG)
+_SLOT_KEEP = ~((_SLOT_ANG >= 0.15) & (_SLOT_ANG <= 1.35))
+_sy, _sx = np.mgrid[-_SLOT_PAD:_SLOT_PAD + 1, -_SLOT_PAD:_SLOT_PAD + 1]
+_SLOT_INNER = np.hypot(_sx, _sy) <= 44
+
+# 選大招卡前後靜態圓盤差異用（find_ult_by_diff）：1/8 尺度下 r=108 px 的不透明圓盤核
+_ULT_DISC_R = int(round(108 * ULT_DIFF_SCALE))
+_dy, _dx = np.mgrid[-_ULT_DISC_R:_ULT_DISC_R + 1, -_ULT_DISC_R:_ULT_DISC_R + 1]
+_ULT_DISC = (np.hypot(_dx, _dy) <= _ULT_DISC_R).astype(np.float32)
+_ULT_DISC /= _ULT_DISC.sum()
 
 
 # ---------- 工具 ----------
@@ -1431,8 +1462,10 @@ class UltTrigger:
         self.warn_t = float("-inf")  # 上次看到 WARNING 的時間
         self.wheel_t = float("-inf")  # 上次看到轉盤的時間：同一個轉盤會連續好幾張，只扣一次
         self.taps, self.off, self.done = 0, 0, False  # 這場按了幾次、按了之後連續幾張頭像不見、這場放完了
-        self.face = None  # 按的那一刻按鈕位置的畫面（ult_face）；那時按鈕還沒出現就是 None
-        self.idle = None  # 選到大招卡之前按鈕位置的畫面（沒有按鈕）
+        self.face = None  # 按的那一刻按鈕位置的畫面（ult_face）；那時按鈕還沒出現或沒停穩就是 None
+        self.loc = UltLocator()  # 右側技能欄格數與兩層動態大招位置追蹤
+        self.rest_pos = None  # 上次判定停穩時的中心
+        self.tap_pos = None   # 這次決定施放時要點的中心（1440 寬座標）
         self.rest, self.rest_t = None, 0.0  # 按鈕位置最近一次變了之後的畫面、從什麼時候開始沒再變（看停穩了沒）
         self.ready_t = 0.0  # ready_streak 從什麼時候開始算
         self.gone, self.back = False, 0  # done 是因為頭像不見、之後連續幾張又看到同一個頭像
@@ -1519,14 +1552,20 @@ class UltTrigger:
         self.ready_streak = self.ready_streak + 1 if ready else 0
         if self.ready_streak == 1:
             self.ready_t = now
-        face = res.get("ult_face")
+        s = res.get("s")
+        has_u = self.has_ult(rs)
+        pos, face, shown = (self.loc.update(s, has_u, bright, self.taps, self.face,
+                                            self.rest, self.done, self.gone, self.last, now)
+                            if s is not None else (ULT_BTN, None, False))
         still = False
-        if bright:
-            if self.ready_streak == 1 or face_sim(self.rest, face) < ULT_STILL:
-                self.rest, self.rest_t = face, now
-            still = now - self.rest_t >= ULT_STILL_T
-            if not self.has_ult(rs):
-                self.idle = face
+        if bright and has_u:
+            moved = (pos is None or self.rest_pos is None
+                     or abs(pos[0] - self.rest_pos[0]) > ULT_POS_MOVE
+                     or abs(pos[1] - self.rest_pos[1]) > ULT_POS_MOVE)
+            if face is None or moved or self.ready_streak == 1 or self.rest is None \
+                    or face_sim(self.rest, face) < ULT_STILL:
+                self.rest, self.rest_pos, self.rest_t = face, pos, now
+            still = face is not None and pos is not None and now - self.rest_t >= ULT_STILL_T
         if res.get("warning", 0.0) >= WARN_LINE:
             if now - self.warn_t > WARN_GAP and self.bosses < BOSS_MAX.get(rs.mode() if rs is not None else "task", 2):
                 self.bosses += 1
@@ -1567,14 +1606,20 @@ class UltTrigger:
 
         if self.done:
             # 放出去的話按鈕不會再出現：又連續 2 張看到按的那個頭像 = 沒放出去
-            self.back = self.back + 1 if self.gone and ready and face_sim(self.face, face) >= ULT_STILL else 0
+            same_back = (self.gone and ready and self.face is not None and face is not None
+                         and face_sim(self.face, face) >= ULT_STILL)
+            self.back = self.back + 1 if same_back else 0
             if self.back < 2:
                 return None
             self.done = self.gone = False
             self.off = self.back = 0
             print("[ult ] 角色大招的頭像還在，沒有放出去")
         if self.taps and bright:  # 按過了：頭像連續 2 張不見 = 放出去了
-            self.off = self.off + 1 if face_sim(self.face, face) < ULT_FACE_SIM else 0
+            if self.face is not None:
+                gone_now = face is None or face_sim(self.face, face) < ULT_FACE_SIM
+                self.off = self.off + 1 if gone_now else 0
+            else:
+                self.off = 0
             if self.off >= 2:
                 self.done = self.gone = True
                 print("[ult ] 角色大招放出去了，這場不再按")
@@ -1604,15 +1649,235 @@ class UltTrigger:
             return None  # 按鈕還在滑進來
         self.taps += 1
         self.last, self.off = now, 0
-        # 跟選到大招卡之前一樣 = 按鈕還沒出現，按在空地上：不記，不然按鈕出現會被當成「頭像不見 = 放出去了」
-        shown = self.idle is None or face_sim(self.idle, face) < ULT_FACE_SIM
-        self.face = face if shown and still else None  # 沒停穩的也不記：之後位置不同，會被當成不見了
+        self.tap_pos = pos or ULT_BTN
+        # 只在按鈕確實已出現且停穩時才記頭像；還沒出現或沒停穩都不記，避免誤判「已放出」
+        self.face = face if (shown and still) else None
         return why + (f"（第 {self.taps} 次按，上次頭像還在）" if self.taps > 1 else "")
 
 
-def ult_face(s):
+class UltLocator:
+    """角色大招按鈕的兩層通用定位器（不依賴角色頭像、光環顏色或地板背景）：
+    1. 層 1（右側技能欄圓框計數）：投票鎖定格數，並推出 (1291, 699 + N * 145)。
+    2. 層 2（選大招卡前後靜態圓盤差異）：在 base_slots 下方找出新出現且跨幀靜止的不透明圓盤。"""
+
+    def __init__(self):
+        self.bar_votes = Counter()          # 右側技能欄格數投票
+        self.n_slots = None                 # 目前確認的右側技能欄格數
+        self.base_slots = None              # 選大招卡前驗證的格數（作為層 2 y_min 下界，避免誤增格數排除真大招）
+        self.slot_grow = (0, 0)             # 持續看到更大格數 (n, 連續張數)，連 3 張才更新
+        self.pre_strips = deque(maxlen=5)   # 選大招卡前採樣的 1/8 尺度右側條帶
+        self.pre_strip_t = 0.0
+        self.pre_bg = None                  # pre_strips 的中位數背景
+        self.prev_strip = None              # 上一張亮畫面的右側條帶（濾除移動特效）
+        self.diff_pos = None                # 層 2 偵測到的新靜態圓盤中心；None 時用層 1 的 ult_pos_by_slots
+        self.pos = None                     # 目前追蹤到的大招按鈕中心（1440 寬座標）
+
+    def _vote(self, s):
+        n = count_skill_slots(s)
+        if n > 0:
+            self.bar_votes[n] += 1
+            self.n_slots = self.bar_votes.most_common(1)[0][0]
+
+    def _check_grow(self, s, face_ref=None, update_base=False):
+        if self.n_slots is None or self.n_slots >= ULT_SLOT_MAX:
+            self.slot_grow = (0, 0)
+            return
+        # 層 2 已在目前格數正下方鎖定按鈕、且該處頭像仍在（未移走）時，下一格分數高多半是大招頭像蓋到的，不誤增
+        if self.diff_pos is not None and self.diff_pos[1] < BAR_Y0 + self.n_slots * BAR_STEP + 120:
+            if face_ref is None:
+                self.slot_grow = (0, 0)
+                return
+            old_face = ult_face(s, self.diff_pos)
+            if old_face is not None and face_sim(face_ref, old_face) >= ULT_FACE_SIM:
+                self.slot_grow = (0, 0)
+                return
+        if slot_border_score(s, self.n_slots) < ULT_SLOT_EXIST_TH:
+            self.slot_grow = (0, 0)
+            return
+        n = count_skill_slots(s)
+        if n <= self.n_slots:
+            self.slot_grow = (0, 0)
+            return
+        prev_n, cnt = self.slot_grow
+        cnt = cnt + 1 if n == prev_n else 1
+        self.slot_grow = (n, cnt)
+        if cnt < 3:
+            return
+        self.n_slots = n
+        self.slot_grow = (0, 0)
+        if update_base:
+            self.base_slots = n
+        elif self.diff_pos is not None:
+            old_face = ult_face(s, self.diff_pos)
+            if face_ref is None or old_face is None or face_sim(face_ref, old_face) < ULT_FACE_SIM:
+                self.diff_pos = None
+
+    def update(self, s, has_u, bright, taps, face_ref, rest_ref, done, gone, last_tap, now):
+        if not bright:
+            return self.pos or ult_pos_by_slots(self.n_slots), None, True
+        cur_strip = None
+        if not has_u:
+            if sum(self.bar_votes.values()) < 15:
+                self._vote(s)
+                self.base_slots = self.n_slots
+            if now - self.pre_strip_t >= ULT_DIFF_SAMPLE_GAP:
+                st = ult_strip(s)
+                if st is not None:
+                    self.pre_strips.append(st)
+                    self.pre_strip_t = now
+                    self.pre_bg = np.median(self.pre_strips, axis=0).astype(np.float32)
+                # 滿 15 幀後仍每 0.5 秒檢查下一格，避免選卡前新增格數與 now 模式競態
+                if sum(self.bar_votes.values()) >= 15:
+                    self._check_grow(s, update_base=True)
+        else:
+            if self.base_slots is None and sum(self.bar_votes.values()) < 5:
+                # 沒有選卡前畫面（陰陽之鏡第 1 波）：前 5 張亮畫面多數決，避免單幀雜訊鎖死
+                self._vote(s)
+            elif not done:
+                self._check_grow(s, face_ref=face_ref)
+
+        slot_pos = ult_pos_by_slots(self.n_slots)
+        anchor = self.base_slots or self.n_slots or 1
+        y_min = BAR_Y0 + (anchor - 1) * BAR_STEP + 120
+        if has_u and self.pre_bg is not None and (not done or (gone and now - last_tap <= 15)):
+            cur_strip = ult_strip(s)
+            ref = (face_ref if face_ref is not None else rest_ref) if taps else rest_ref
+            cur_face = ult_face(s, self.pos) if self.pos is not None else None
+            steady = (self.diff_pos is not None and self.pos is not None
+                      and ref is not None and cur_face is not None
+                      and face_sim(ref, cur_face) >= ULT_STILL)
+            if not steady:
+                _, dpos = find_ult_by_diff(cur_strip, self.pre_bg, y_min, self.prev_strip)
+                if dpos is not None:
+                    if taps == 0 or face_ref is None:
+                        self.diff_pos = dpos
+                    else:
+                        face_d = ult_face(s, dpos)
+                        near = (self.pos is not None
+                                and max(abs(dpos[0] - self.pos[0]), abs(dpos[1] - self.pos[1])) <= ULT_POS_MOVE)
+                        if near or (face_d is not None and face_sim(face_ref, face_d) >= ULT_FACE_SIM):
+                            self.diff_pos = dpos
+            self.prev_strip = cur_strip
+
+        self.pos = self.diff_pos or slot_pos
+        face = ult_face(s, self.pos)
+        shown = True
+        if has_u and self.diff_pos is None and self.pre_bg is not None:
+            if cur_strip is None:
+                cur_strip = ult_strip(s)
+            if cur_strip is not None and cur_strip.shape == self.pre_bg.shape:
+                px = int(round((self.pos[0] - ULT_DIFF_X[0]) * ULT_DIFF_SCALE))
+                py = int(round((self.pos[1] - ULT_DIFF_Y[0]) * ULT_DIFF_SCALE))
+                pr = max(1, int(round(ULT_FACE_R * ULT_DIFF_SCALE)))
+                y0, y1 = max(0, py - pr), min(cur_strip.shape[0], py + pr)
+                x0, x1 = max(0, px - pr), min(cur_strip.shape[1], px + pr)
+                if y1 > y0 and x1 > x0:
+                    patch_diff = float(np.abs(cur_strip[y0:y1, x0:x1] - self.pre_bg[y0:y1, x0:x1]).max(axis=2).mean())
+                    shown = patch_diff >= 18.0
+        return self.pos, face, shown
+
+
+def ult_pos_by_slots(n):
+    """依右側偵測到的技能欄格數 n（≥ 1）推算大招按鈕中心（1440 寬座標）"""
+    if not n or n < 1:
+        return ULT_BTN
+    return (ULT_BTN[0], BAR_Y0 + (n - 1) * BAR_STEP + ULT_SLOT_OFFSET)
+
+
+def slot_border_score(s, idx):
+    """右側技能欄第 idx 格（0 起算）是否存在圓框：完全不看技能圖案與大招頭像。
+    支援實心技能格、冷卻中、發動中綠環，以及尚未學滿技能的空灰圓格"""
+    cx, cy = slot_center(idx)
+    pad = _SLOT_PAD
+    if cy - pad < 0 or cy + pad >= s.shape[0] or cx + pad >= s.shape[1]:
+        return 0.0
+    roi = s[cy - pad:cy + pad + 1, cx - pad:cx + pad + 1]
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2].astype(np.float32)
+
+    def _ring(arr, r):
+        xs = np.round(pad + r * _SLOT_UX).astype(int)
+        ys = np.round(pad + r * _SLOT_UY).astype(int)
+        return arr[ys, xs]
+
+    s_in = S[_SLOT_INNER]
+    v_in_disc = V[_SLOT_INNER]
+    is_empty = (np.percentile(s_in, 90) <= 28) and (v_in_disc.std() <= 16) and (55 <= np.median(v_in_disc) <= 170)
+
+    v_b = np.min([_ring(V, r) for r in (55, 56, 57, 58, 59)], axis=0)
+    v_in = np.max([_ring(V, r) for r in (46, 48, 50, 52)], axis=0)
+    v_out = np.max([_ring(V, r) for r in (62, 64, 66)], axis=0)
+
+    green = np.max([((_ring(H, r) >= 42) & (_ring(H, r) <= 82) & (_ring(S, r) >= 120) & (_ring(V, r) >= 120))
+                    for r in (54, 55, 56, 57, 58, 59)], axis=0)
+    if is_empty:
+        dark_any = (v_b <= 135) & (((v_in - v_b) >= 10) | ((v_out - v_b) >= 20))
+        return float((dark_any | green)[_SLOT_KEEP].mean())
+    dark_in = (v_b <= 125) & ((v_in - v_b) >= 22)
+    return float((dark_in | green)[_SLOT_KEEP].mean())
+
+
+def count_skill_slots(s):
+    """偵測右側技能欄實際存在的格數（1~ULT_SLOT_MAX）。
+    找到第一格後若連續 3 格未達門檻就停止，容忍中間最多 2 格被特效遮住，同時避免誤抓下方戰場雜訊"""
+    last = miss = 0
+    for i in range(ULT_SLOT_MAX):
+        if slot_border_score(s, i) >= ULT_SLOT_EXIST_TH:
+            last, miss = i + 1, 0
+        elif last:
+            miss += 1
+            if miss >= 3:
+                break
+    return last
+
+
+def ult_strip(s):
+    """擷取右側條帶縮成 1/8 尺度 float32，供選大招卡前後的背景差異定位使用"""
+    y0, y1 = ULT_DIFF_Y[0], min(s.shape[0], ULT_DIFF_Y[1])
+    x0, x1 = ULT_DIFF_X[0], min(s.shape[1], ULT_DIFF_X[1])
+    if y1 - y0 < 240 or x1 - x0 < 240:
+        return None
+    st = cv2.resize(s[y0:y1, x0:x1], None, fx=ULT_DIFF_SCALE, fy=ULT_DIFF_SCALE, interpolation=cv2.INTER_AREA)
+    kh, kw = _ULT_DISC.shape
+    if st.shape[0] < kh or st.shape[1] < kw:
+        return None
+    return st.astype(np.float32)
+
+
+def find_ult_by_diff(cur_strip, bg_strip, y_min, prev_strip=None):
+    """在所有技能欄下方（y >= y_min）找出相對選大招卡前背景新出現、且跨幀靜止的不透明圓盤中心。
+    完全不依賴角色頭像、光環顏色或地板顏色。回傳 (分數, (cx, cy) 或 None)。"""
+    if cur_strip is None or bg_strip is None or cur_strip.shape != bg_strip.shape:
+        return 0.0, None
+    d = np.minimum(80.0, np.abs(cur_strip - bg_strip).max(axis=2))
+    if prev_strip is not None and prev_strip.shape == cur_strip.shape:
+        m = np.abs(cur_strip - prev_strip).max(axis=2)
+        d = d * np.clip(1.0 - m / 35.0, 0.0, 1.0)
+    # 若整片靜態差異超過 55%，代表背景已換色/失效，放棄層 2 並由層 1 定位
+    if float((d >= 25.0).mean()) > 0.55:
+        return 0.0, None
+    resp = cv2.matchTemplate(d.astype(np.float32), _ULT_DISC, cv2.TM_CCORR)
+    cy_lo = max(0, int((y_min - ULT_DIFF_Y[0]) * ULT_DIFF_SCALE) - _ULT_DISC_R)
+    cx_lo = max(0, int((ULT_DIFF_CX[0] - ULT_DIFF_X[0]) * ULT_DIFF_SCALE) - _ULT_DISC_R)
+    cx_hi = min(resp.shape[1], int((ULT_DIFF_CX[1] - ULT_DIFF_X[0]) * ULT_DIFF_SCALE) - _ULT_DISC_R + 1)
+    if cy_lo >= resp.shape[0] or cx_hi <= cx_lo:
+        return 0.0, None
+    sub = resp[cy_lo:, cx_lo:cx_hi]
+    _, vmax, _, _ = cv2.minMaxLoc(sub)
+    vmax = float(vmax)
+    if vmax < ULT_DIFF_TH:
+        return vmax, None
+    ys, xs = np.nonzero(sub >= vmax * 0.96)
+    cx = int(round((float(xs.mean()) + cx_lo + _ULT_DISC_R) / ULT_DIFF_SCALE)) + ULT_DIFF_X[0]
+    cy = int(round((float(ys.mean()) + cy_lo + _ULT_DISC_R) / ULT_DIFF_SCALE)) + ULT_DIFF_Y[0]
+    return vmax, (cx, cy)
+
+
+def ult_face(s, pos=ULT_BTN):
     """角色大招按鈕中間的頭像（s 為寬 1440 的畫面）：縮成 32×32 灰階，給 face_sim 比"""
-    x, y, r = ULT_BTN[0], ULT_BTN[1], ULT_FACE_R
+    x, y, r = int(pos[0]), int(pos[1]), ULT_FACE_R
+    if y - r < 0 or x - r < 0 or y + r > s.shape[0] or x + r > s.shape[1]:
+        return None
     roi = s[y - r:y + r, x - r:x + r]
     if roi.shape[:2] != (2 * r, 2 * r):
         return None
@@ -1876,9 +2141,8 @@ class Detector:
         if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看角色技能按鈕、右側技能欄的冷卻和上面是哪些技能（這場的狀態）
             icons = []
-            res.update(ult_face=ult_face(s), lit=screen_lit(s), warning=warning_banner(s),
-                       slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s),
-                       ult_tap=(ULT_BTN[0] / k, ULT_BTN[1] / k))
+            res.update(lit=screen_lit(s), warning=warning_banner(s),
+                       slots=bar_slots(s, self.char_bar + self.bar_lib, icons), bar_icons=icons, bar_nums=bar_nums(s))
         return res
 
 
@@ -3178,7 +3442,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 rs.save_shot(f"boss{ult.came}", screen)
             if fire:
                 print(f"[ult ] {fire} → 放角色大招")
-                dev.tap(*res["ult_tap"])
+                ux, uy = ult.tap_pos or ULT_BTN
+                k = BASE_W / screen.shape[1]
+                dev.tap(ux / k, uy / k)
                 if rs is not None:
                     rs.event("ult")
                 try:  # 留幾張觸發時的畫面，方便之後校正門檻
@@ -3210,7 +3476,12 @@ def test(cfg, path):
         print(f"  金色星星: {res['stars']}，確認按鈕座標:", tuple(int(v) for v in res["tap"]))
     elif res["kind"] == "lobby":
         print("  進入關門座標:", tuple(int(v) for v in res["tap"]))
-    if "ult_face" in res:
+    if "slots" in res:
+        n_slots = count_skill_slots(res["s"])
+        pos = ult_pos_by_slots(n_slots)
+        k = BASE_W / img.shape[1]
+        scores = [f"{slot_border_score(res['s'], i):.2f}" for i in range(max(5, n_slots + 1))]
+        print(f"  右側技能欄：偵測到 {n_slots} 格（圓框分數 {', '.join(scores)}）→ 大招位置 1440 座標 {pos}、原圖點擊座標 {(int(pos[0] / k), int(pos[1] / k))}")
         print(f"  WARNING 字幕 {res['warning']:.2f}（≥ {WARN_LINE} 算 Boss 出現）、防壁血條 {res['wall']:.2f}")
         print(f"  畫面亮度（快轉按鈕白色）{res['lit']:.2f}（≥ {cfg.get('ult_lit_min', 0.2)} 才算沒變暗）")
         asap = cfg.get("ult_timing", "wait") == "now"
