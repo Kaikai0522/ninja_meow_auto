@@ -55,7 +55,10 @@ MAX_PRESS = 15          # 一支廣告最多按幾下，避免一直按到同一
 SAME_BTN = 40           # 兩個位置差這麼近當作同一顆（像素，寬 1440）
 # ---------- 認畫面 ----------
 SCALE = 1.693           # 1 dp 是幾像素（寬 1440）：讀不到螢幕密度時用的，量自擁有者的電腦（808×1440、152 dpi）
-SMALL_DP = 16           # 比這小的 ✕ 算小的（dp）：Google 角落那顆 12、Pangle 的關閉鈕 9；Google、Unity、Meta 的關閉鈕 ≥ 17
+# 比這小的 ✕ 算小的（dp）：Google 角落那顆 11～12.4、Pangle 的關閉鈕 9；Google 左上白底黑色的關閉鈕約 15，其他 Google、Unity、Meta 的 ≥ 17。
+# 取 12.4 和 15 中間：以前是 16，黑色那顆被當成小的、要等到 80 秒才按（2026-12-29，一天 3 支都是使用者自己按掉）
+SMALL_DP = 13.5
+SMALL_DP_BLIND = 16     # 讀不到螢幕密度、dp 是用 SCALE 估的：放寬一點，免得密度較高的電腦按到 Google 那顆小 ×（寧可等到 80 秒）
 CORNER_DP = 32          # Google 角落那顆小 × 的中心離兩邊都在這以內（實測 24）
 SMALL_WAIT = 80         # Google 廣告裡其他小的 ✕ 過這麼久才按：Google 的廣告 22～76 秒就會出現大的關閉鈕
 AD_TOP = 300            # 上方這段讀字：「Reward granted」、倒數、「Ad 1 of 2」
@@ -567,14 +570,17 @@ class AdWatch:
         """是 Google 的廣告，或不知道是哪一家"""
         return self.net is None or "google" in self.net.lower() or "admob" in self.net.lower()
 
+    def _small(self, m):
+        return self._dp(m.size) < (SMALL_DP if self.al.scale else SMALL_DP_BLIND)
+
     def _banned(self, m):
         """Google 廣告右上角一直都在的灰圓小 ×（淺灰圓底、深色 ×）：擁有者說不要按，提早關沒有獎勵"""
-        return (m.kind == "x" and not m.light and self._google() and self._dp(m.size) < SMALL_DP
+        return (m.kind == "x" and not m.light and self._google() and self._small(m)
                 and self._dp(min(m.x, BASE_W - m.x)) <= CORNER_DP and self._dp(m.y) <= CORNER_DP)
 
     def _early(self, m, seg):
         """還太早、先不按的 ✕"""
-        return m.kind == "x" and self._google() and self._dp(m.size) < SMALL_DP and seg < SMALL_WAIT
+        return m.kind == "x" and self._google() and self._small(m) and seg < SMALL_WAIT
 
     def _granted(self, hit, marks):
         """「Reward granted」膠囊的 ✕ 可能在哪，先試的在前：文字旁的 ✕ 圖形、照文字框算的位置（圖形可能認錯，兩個都試）。
