@@ -1349,6 +1349,8 @@ def orange_button(s):
 def notify(title, msg):
     """Windows 通知 + 嗶聲（不會卡住主迴圈）"""
     print(f"[通知] {title}：{msg}")
+    # 放進 PowerShell 的單引號字串：文字裡的單引號要寫兩次（彎的也算引號），出戰組合名稱可能有
+    title, msg = (re.sub("(['\u2018-\u201b])", r"\1\1", x) for x in (title, msg))
     ps = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null;"
         "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
@@ -2047,9 +2049,10 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 auto_pick = cfg.get("auto_pick", True)
                 if rs is not None:
                     rs.cfg = cfg
-                if mctl is not None:
-                    mctl.refresh(cfg)
+                retry = mctl is not None and mctl.refresh(cfg)
                 cyc.refresh(cfg)
+                if retry:  # 無法入場的屬性改選了出戰組合：陰陽之鏡已經結束也再去
+                    cyc.new_day()
                 print(f"[cfg ] 已套用新設定，優先順序：{cfg['priority']}，不要：{cfg.get('avoid', [])}")
         except Exception as e:
             print(f"[warn] 讀取設定失敗：{e}")
@@ -2105,9 +2108,10 @@ def run(cfg, adv_flag=False, ads_flag=False):
 
         if cyc.on:
             cyc.seen(kind)
-            if cyc.task_off and cyc.mirror_off:  # 兩邊都結束（通知在結束的時候發過了）
+            if cyc.task_off and cyc.mirror_off:  # 兩邊都結束
                 if rs is not None:
                     rs.finish()
+                notify("忍者喵喵：已停止", cyc.report())
                 print("[auto] 任務與陰陽之鏡皆已結束，已停止（按「開始」再執行一次）")
                 return
             if cyc.side != cyc_side:  # 換邊：進關流程從頭來，別拿上次的時間算逾時
@@ -2115,6 +2119,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 lobby, lobby_t, lobby_wait_t, goal_wait_t = {}, 0.0, 0.0, 0.0
                 enter_t, enter_tries = 0.0, 0  # 飯糰不足擋下的不算進關失敗
                 back_n = 0
+                cyc.parked = False  # 換成等飯糰時可能在「任務」頁面：要先回主畫面才算停好
                 if not cyc_known:  # 開始時猜錯邊：剛才那場不是任務。其他時候留著，「只進入一次」才知道打過了
                     once_fought = False
             cyc_known = cyc.known
@@ -2153,6 +2158,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                         cyc_look = time.time()
                         cyc.decide(rice_due(cfg, play_mode(cfg), rice_skip))
                         mode = mode_now()
+                        cyc.parked = mode == "wait"  # 剛決定要等：已經在主畫面了，別再點進「任務」頁面
                     else:
                         main_go = False  # 要連續兩張讀到一樣的
         # 等飯糰時停在主畫面：使用者可能在看別的頁面，不按返回、不通知找不到關卡
@@ -2250,15 +2256,19 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 notify("忍者喵喵：陰陽之鏡卡住", mctl.alert)
                 print(f"[warn] 陰陽之鏡：{mctl.alert}")
                 mctl.alert = None
+            if mctl.stopped and cyc.on:  # 循環：只結束這個屬性，換下一個；都沒有了就看任務（2026-12-29 協作者要求）
+                notify("忍者喵喵：陰陽之鏡無法入場", mctl.skip_blocked())
             if mctl.stopped:  # 選的隊伍不能打：不換別組，停下來讓使用者改
                 if rs is not None:
                     rs.finish()
                 notify("忍者喵喵：陰陽之鏡已停止", mctl.stopped + "，已停止")
                 print(f"[warn] {mctl.stopped}，已停止")
                 return
-            if mctl.finished and cyc.on and cyc.stop_mirror(mctl.finished):
-                print(f"[鏡  ] {mctl.finished}，等待飯糰恢復後進入任務")
+            if mctl.finished and cyc.on:
+                if cyc.stop_mirror(mctl.plan.reasons()):
+                    print(f"[鏡  ] {mctl.finished}，等待飯糰恢復後進入任務")
                 mctl.finished = None
+                continue  # 任務也結束了的話，下一輪開頭通知所有原因並停止
             if mctl.finished:
                 if rs is not None:
                     rs.finish()
@@ -2448,12 +2458,13 @@ def run(cfg, adv_flag=False, ads_flag=False):
             stray_t = (stray_t or time.time()) if stray else 0.0
             if (cyc.leftover and kind in ("result", "fail", "clear")) or (stray and time.time() - stray_t >= STRAY_RESULT):
                 if time.time() - last_tap_t >= 2:
-                    print("[auto] 按確認離開任務")
+                    print("[auto] 按確認離開上一場的畫面")
                     dev.tap(*res["tap"])
                     last_tap_t = time.time()
                 time.sleep(cfg.get("interval", 0.05))
                 continue
-            if kind in ("lobby", "mcards"):
+            # 開始時在戰鬥中：之後的結算是這一場的，要算。任務停止後不看戰鬥（失敗畫面中間會閃過一張像戰鬥的）
+            if kind in ("lobby", "mcards") or (battle and shown_battle and not cyc.task_off):
                 cyc.leftover = False
             # 「任務」頁面：進關前（每次回到這裡、看完廣告、切關後）讀一次飯糰，不夠就換邊
             if kind != "lobby" or seen <= 1:
@@ -2529,8 +2540,12 @@ def run(cfg, adv_flag=False, ads_flag=False):
             else:
                 act = mctl.on_fail(dev, res["tap"], handled)
             if act:
-                handled = True
                 print(f"[鏡  ] {act}")
+                if kind == "clear" and not handled and cyc.on:  # 打贏的層可能給飯糰：加進估計（同一個畫面只算一次）
+                    got = cyc.won(mctl.level or (rs.where.get("floor") if rs is not None else None))
+                    if got:
+                        print(f"[auto] {got}")
+                handled = True
             time.sleep(cfg.get("after_tap_delay", 0.8))
             continue
 
@@ -2549,7 +2564,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 cyc.stop_task(msg)
             if cyc.on and not cyc.mirror_off:
                 notify("忍者喵喵：任務已停止", msg + "，本次執行不再進入任務")
-            else:
+            elif not cyc.on:  # 循環時兩邊都結束：下一輪開頭一次通知所有原因
                 notify(title, msg + "，已停止")
 
         # ---------- 陰陽之鏡換過出戰組合：進入任務前換回任務用的那組（要在依 Boss 換之前） ----------

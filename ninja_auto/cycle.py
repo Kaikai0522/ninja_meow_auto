@@ -5,15 +5,18 @@
 - 開始時先到「任務」頁面記下目前的出戰組合（在陰陽之鏡選隊伍，任務也會跟著變，回來才換得回去），再看飯糰決定去哪邊
 - 飯糰達到 cycle_start → 進入任務；少於 cycle_low、或按「進入關門」跳「恢復飯糰」→ 進入陰陽之鏡
 - 任務停止（失敗、沒 3 星又選「停止」、滿場數、卡住…）→ 這次執行只剩陰陽之鏡
-- 陰陽之鏡的屬性都結束、飯糰還不夠 → 停在主畫面等飯糰恢復；兩邊都結束才停止
+- 陰陽之鏡的屬性都結束（出戰組合無法入場的也算）、飯糰還不夠 → 停在主畫面等飯糰恢復；
+  兩邊都結束才停止，列出所有原因（report）
 
-這裡只管判斷和讀數字，不點畫面。陰陽之鏡的頁面上沒有飯糰數量，用上次讀到的加恢復速度估計什麼時候夠，
-到了才回主畫面確認。
+這裡只管判斷和讀數字，不點畫面。陰陽之鏡的頁面上沒有飯糰數量，用上次讀到的加恢復速度、加打鏡拿到的（won）
+估計什麼時候夠，到了才回主畫面確認。
 """
 import re
 import time
 
 REGEN = 600          # 每 10 分鐘恢復 1 個，到上限為止
+MIRROR_RICE = 10     # 陰陽之鏡尾數 5 的層，任務成功給的飯糰（2026-12-28 比對 1420 張任務成功截圖，第 136～1200 層沒有例外）
+WON_SAME = 30        # 同一層的獎勵幾秒內只算一次（打一層至少要一分鐘）
 RECHECK = 600        # 飯糰數量讀不到時，隔這麼多秒再回主畫面試
 WAIT_LOOK = 60       # 停在主畫面等飯糰時，每隔幾秒重讀一次（可能從信箱、廣告拿到）
 READ_TRIES = 8       # 同一個畫面讀這麼多次都讀不到，就當作讀不到
@@ -57,12 +60,15 @@ class Cycle:
         self.team_noted = False    # 記過任務用哪一組出戰組合了（這次執行一次）
         self._team, self._team_n = None, 0
         self.task_off = None       # 任務這次執行不再進入的原因
-        self.mirror_off = None     # 陰陽之鏡的屬性都結束的原因
-        self.leftover = False      # 任務停止時留下的結算／失敗畫面還沒關掉
+        self.mirror_off = None     # 陰陽之鏡的屬性都結束的原因：每個屬性一項的清單
+        # 上一場留下的結算／失敗畫面還沒關掉：按確認離開，不算輸贏。任務停止時留下的；開始時就停在這種畫面也算
+        # （本次執行沒打過那一場，算進去的話不是卡在失敗畫面，就是一開始就不再進入任務）
+        self.leftover = True
         self.rice = None           # 最近一次讀到的 (目前, 上限, 時間)
         self.floor = 0             # 飯糰不足時學到的：至少要這麼多才進得了關
         self.hold = 0.0            # 這個時間前不回主畫面看飯糰
         self.parked = False        # 等飯糰時已經停在主畫面
+        self._won = (None, 0.0)    # 上次算進獎勵的 (層數, 時間)
         self._seen, self._miss = None, 0
 
     @property
@@ -138,6 +144,23 @@ class Cycle:
     def note(self, r, now=None):
         self.rice = (r[0], r[1], now or time.time())
         self.hold = 0.0
+
+    def won(self, level, now=None):
+        """陰陽之鏡打贏第 level 層：獎勵有飯糰的話加進估計。回傳日誌文字 或 None"""
+        if not level or level % 10 != 5 or self.rice is None:
+            return None
+        now = now or time.time()
+        if self._won[0] == level and now - self._won[1] < WON_SAME:
+            return None  # 同一個任務成功畫面中間閃過一張認不出的
+        self._won = (level, now)
+        n, cap, t = self.rice
+        if n < cap:  # 先把到現在為止恢復的算進去：加了獎勵超過上限後就不再恢復。沒滿 10 分鐘的零頭留著
+            k = min(cap - n, int((now - t) // REGEN))
+            n, t = n + k, t + k * REGEN
+        if n >= cap:
+            t = now
+        self.rice = (n + MIRROR_RICE, cap, t)
+        return f"第 {level} 層獲得飯糰 {MIRROR_RICE} 個，估計目前有 {n + MIRROR_RICE} 個"
 
     def ready_at(self):
         """估計飯糰什麼時候達到 start（epoch 秒）；沒讀過 = 0（現在就去看），靠恢復到不了 = None"""
@@ -233,13 +256,17 @@ class Cycle:
         self.side, self.known = self._rest(), True
 
     def stop_mirror(self, why):
-        """陰陽之鏡的屬性都結束了。回傳 True = 任務還可以進入（等飯糰）"""
-        self.mirror_off = why
+        """陰陽之鏡的屬性都結束了（why = 每個屬性的原因）。回傳 True = 任務還可以進入（等飯糰）"""
+        self.mirror_off = list(why) or ["尚未選擇屬性"]
         self.side, self.known, self.parked = "wait", True, False
         return not self.task_off
 
+    def report(self):
+        """兩邊都結束而停止：列出所有原因，一行一項（2026-12-29 協作者選的寫法）"""
+        return "\n".join(["任務與陰陽之鏡皆已結束。", f"任務：{self.task_off}。", "陰陽之鏡：", *self.mirror_off])
+
     def new_day(self):
-        """凌晨換日（開放的屬性換了）、或改了要進入的屬性：陰陽之鏡重新算"""
+        """凌晨換日（開放的屬性換了）、改了要進入的屬性、或無法入場的屬性改選了出戰組合：陰陽之鏡重新算"""
         self.mirror_off = None
         if self.side == "wait":
             self.side = "mirror"
@@ -277,15 +304,34 @@ def _selftest():
     # 上限到不了設定的數量：不會回主畫面看
     c = make(29, cycle_start=40)
     assert c.decide() == "mirror" and not c.due(time.time() + 1e7)
+    # 打鏡拿到的飯糰：尾數 5 的層才有，加上到現在恢復的（零頭留著），夠了就回主畫面看；實際讀到的為準
+    c = make(0, cycle_start=16)
+    c.decide()
+    t = c.rice[2]
+    assert c.won(684, t) is None and c.won(None, t) is None and c.rice[0] == 0
+    assert c.won(685, t + REGEN * 2.5) and c.rice == (12, 30, t + REGEN * 2)
+    assert c.won(685, t + REGEN * 2.5 + 5) is None and c.rice[0] == 12  # 同一個畫面又認到一次
+    assert not c.due(t + REGEN * 5.9) and c.due(t + REGEN * 6 + 1)
+    assert c.won(695, t + REGEN * 5) and c.due(t + REGEN * 5)
+    c.note((3, 30))
+    assert c.decide() == "mirror" and not c.due()
+    # 已經到上限就不再恢復；設定的數量超過上限時，靠獎勵也到得了
+    c = make(29, cycle_start=40)
+    c.decide()
+    t = c.rice[2]
+    assert c.won(5, t + REGEN * 9) and c.rice[0] == 40 and c.due(t + REGEN * 9)
+    c = make()  # 沒讀到過飯糰：照原本 10 分鐘後再看
+    assert c.won(5) is None and c.rice is None
     # 任務停止：這次執行只剩陰陽之鏡；兩邊都結束才停
     c = make(30)
     c.decide()
     c.stop_task("本場僅 2 星")
-    assert c.decide() == "mirror" and not c.due(time.time() + 1e7) and not c.stop_mirror("完成")
+    assert c.decide() == "mirror" and not c.due(time.time() + 1e7) and not c.stop_mirror(["水遁（完成）", "火遁（今天沒開放）"])
+    assert c.report() == "任務與陰陽之鏡皆已結束。\n任務：本場僅 2 星。\n陰陽之鏡：\n水遁（完成）\n火遁（今天沒開放）"
     # 陰陽之鏡先結束：等飯糰，換日後再去
     c = make(10)
     c.decide()
-    assert c.stop_mirror("完成") and c.side == "wait"
+    assert c.stop_mirror(["水遁（完成）"]) and c.side == "wait"
     c.new_day()
     assert c.side == "mirror"
     # 恢復飯糰視窗後面的數字讀錯：以進關前讀到的為準；沒讀過時學到的也不超過上限

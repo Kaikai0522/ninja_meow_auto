@@ -4,6 +4,7 @@
 規則（2026-12-11 使用者定的，見 docs/dev/screens.md「陰陽之鏡」）：
 - 屬性照面板「要打的屬性」（config mirror_elements）的順序打；今天沒開放（灰色）的跳過，勾的全部沒開放就停
 - 同一層連輸 mirror_retry 次 → 這個屬性結束，換下一個；打到最後一層（沒有入場按鈕）也換下一個
+- 任務與陰陽之鏡循環時，選的那組不能用只結束那個屬性，換下一個（2026-12-29 協作者要求，skip_blocked）
 - 隊伍照面板「各屬性的出戰組合」（config mirror_teams = {"水遁": 4}）選的打，不自動挑（2026-12-22 協作者要求）；
   選的那組不能用（禁止符號、點了選不到）或沒選 → 通知並停止，不換別組、也不換下一個屬性
 """
@@ -289,13 +290,18 @@ class Plan:
     def won(self):
         self.losses = 0
 
+    def reasons(self):
+        """每個結束的屬性和原因：["水遁（同一層連續失敗 3 次）", …]"""
+        return [f"{e}（{self.done[e]}）" for e in self.order if e in self.done]
+
     def summary(self):
-        return "、".join(f"{e}（{self.done[e]}）" for e in self.order if e in self.done) or "沒有"
+        return "、".join(self.reasons()) or "沒有"
 
 
 class Controller:
     """主迴圈在陰陽之鏡模式時，戰鬥以外的畫面交給這裡：主畫面 → 試煉 → 屬性選擇 → 屬性頁（挑隊伍、入場）。
-    回傳的字串印在日誌；finished = 勾的屬性都結束了、stopped = 選的隊伍不能打，主迴圈都會停止"""
+    回傳的字串印在日誌；finished = 勾的屬性都結束了、stopped = 選的隊伍不能打，主迴圈都會停止
+    （任務與陰陽之鏡循環時 stopped 只結束那個屬性，finished 還會等任務）"""
     ACT_GAP = 1.5     # 兩次點擊至少隔幾秒（畫面換頁動畫）
     ENTER_WAIT = 6.0  # 按了入場後幾秒內同一頁不再動（Loading）
     NO_BTN = 6.0      # 屬性頁連續幾秒讀不到「入場」＝這個屬性打完最後一層了
@@ -314,7 +320,9 @@ class Controller:
         self.enter_t = 0.0
         self.no_btn_t = 0.0
         self.finished = None   # 結束的原因（主迴圈看到就停）
-        self.stopped = None    # 選的隊伍不能打：原因（主迴圈通知並停止）
+        self.stopped = None    # 選的隊伍不能打：原因（主迴圈通知並停止；循環時改呼叫 skip_blocked 換下一個屬性）
+        self.blocked = None    # 同上，(屬性, 原因)
+        self.team_off = {}     # 因為出戰組合而結束的屬性 → 當時選第幾組（None = 沒選）：面板改選別組就重新列入
         self.ban_t = 0.0       # 從什麼時候開始看到選的隊伍有禁止符號（0 = 沒有）
         self.ban_n = 0         # 連續看到幾次
         self.team_taps = 0     # 連續點了選的隊伍幾次還沒選到
@@ -327,8 +335,15 @@ class Controller:
         self.alert = None      # 要通知使用者的事（主迴圈通知完清掉）
 
     def refresh(self, cfg):
+        """面板改了設定。回傳 True = 有屬性改選了出戰組合、重新列入（循環：陰陽之鏡已經結束的話要再去）"""
         self.cfg = cfg
         self.plan.refresh(cfg)
+        back = [e for e, slot in self.team_off.items() if team_of(cfg, e) not in (None, slot)]
+        for e in back:
+            del self.team_off[e]
+            self.plan.done.pop(e, None)
+            print(f"[鏡  ] {e}已改選第 {team_of(cfg, e)} 組出戰組合，重新列入")
+        return any(e in self.plan.order for e in back)
 
     def _tap(self, dev, raw, p):
         k = raw.shape[1] / BASE_W
@@ -415,13 +430,24 @@ class Controller:
             return True, f"屬性選擇：點{e}"
         return True, self._element_page(dev, raw, s, el, rs)
 
+    def _stop(self, el, why):
+        self.blocked, self.stopped = (el, why), f"{el}鏡：{why}"
+
+    def skip_blocked(self):
+        """任務與陰陽之鏡循環：選的隊伍不能打時不停止，只結束這個屬性，下一輪回屬性選擇換下一個。回傳通知文字"""
+        (el, why), text = self.blocked, self.stopped
+        self.blocked = self.stopped = None
+        self.team_off[el] = team_of(self.cfg, el)
+        self.plan.finish(el, why)
+        return f"{text}，本次執行不再進入{el}鏡"
+
     def _element_page(self, dev, raw, s, el, rs):
         plan = self.plan
         limit = max(1, int(self.cfg.get("mirror_retry", 3) or 1))
         if plan.current is None and el in plan.order and el not in plan.done:
             plan.current = el  # 開始時已經在這個屬性頁（或程式從戰鬥中開始、輸了回到這裡）
             if plan.losses >= limit:
-                plan.finish(el, f"同一層連續失敗 {plan.losses} 次，換下個屬性")
+                plan.finish(el, f"同一層連續失敗 {plan.losses} 次")
         if el != plan.current:
             if self._back(dev, raw, s, f"{el}鏡"):
                 return f"{el}鏡不是要進入的（{'結束了' if el in plan.done else '未選擇'}）→ 返回屬性選擇"
@@ -446,7 +472,7 @@ class Controller:
         self.no_btn_t = 0.0
         slot = team_of(self.cfg, el)
         if slot is None:  # 開始時會擋，這裡是執行中才新加的屬性
-            self.stopped = f"{el}鏡：尚未選擇出戰組合"
+            self._stop(el, "尚未選擇出戰組合")
             return None
         if self.team_try != (el, slot):
             self.team_try, self.ban_t, self.team_taps = (el, slot), 0.0, 0
@@ -456,7 +482,7 @@ class Controller:
                 self.ban_t, self.ban_n = now, 0
             self.ban_n += 1
             if self.ban_n >= self.BAN_SEEN and now - self.ban_t >= self.BAN_WAIT:
-                self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"
+                self._stop(el, f"第 {slot} 組出戰組合無法入場")
             return None
         self.ban_t = 0.0
         # 換頁動畫中金色編號可能看錯，記下去任務之後會一直換成錯的組：隔 SEL_SETTLE 秒看到的都一樣才算
@@ -472,7 +498,7 @@ class Controller:
             print(f"[warn] 記錄任務的出戰組合失敗：{e}")
         if chosen != slot:
             if self.team_taps >= self.TEAM_TAPS:
-                self.stopped = f"{el}鏡：第 {slot} 組出戰組合無法入場"
+                self._stop(el, f"第 {slot} 組出戰組合無法入場")
                 return None
             self.team_taps += 1
             self._tap(dev, raw, team_point(slot))
@@ -521,7 +547,7 @@ class Controller:
         n = self.plan.losses
         msg = f"{shown}鏡任務失敗（連續失敗 {n} 次）"
         if el and over:
-            self.plan.finish(el, f"同一層連續失敗 {n} 次，換下個屬性")
+            self.plan.finish(el, f"同一層連續失敗 {n} 次")
             msg += " → 換下一個屬性"
         elif over:
             msg += " → 回到屬性頁再換下一個屬性"
@@ -539,6 +565,13 @@ def _selftest():
     assert not p.lost(3) and not p.lost(3) and p.lost(3)
     p.finish("水遁", "連輸 3 次")
     assert p.next({"水遁", "雷遁"}) == "雷遁"
+    assert p.reasons() == ["火遁（今天沒開放）", "水遁（連輸 3 次）"]
+    c = Controller(cfg)
+    c._stop("水遁", "第 4 組出戰組合無法入場")
+    assert c.stopped and c.skip_blocked().startswith("水遁鏡：第 4 組出戰組合無法入場，")
+    assert c.stopped is None and c.plan.next() == "火遁"
+    assert not c.refresh({**cfg, "mirror_retry": 2}) and c.plan.next() == "火遁"  # 沒改那組：不重來
+    assert c.refresh({**cfg, "mirror_teams": {"水遁": 5}}) and c.plan.next() == "水遁"
     print("mirror selftest ok")
 
 
