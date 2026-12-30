@@ -13,7 +13,7 @@
 import json
 import re
 import time
-from collections import namedtuple
+from collections import deque, namedtuple
 from pathlib import Path
 
 import cv2
@@ -21,7 +21,7 @@ import numpy as np
 
 import adbtn
 from adbtn import BASE_W
-from adlearn import ClickWatcher, Learned
+from adlearn import ClickWatcher, Learned, visible
 from adlog import AdLog
 
 ROOT = Path(__file__).resolve().parent
@@ -54,6 +54,7 @@ CLOSE_TRY = 2           # 其他的每顆最多按幾次
 MAX_PRESS = 15          # 一支廣告最多按幾下，避免一直按到同一種沒用的東西
 SAME_BTN = 40           # 兩個位置差這麼近當作同一顆（像素，寬 1440）
 # ---------- 認畫面 ----------
+BTN_PAD = 80            # 留按之前的畫面時，比 adbtn.TOP 多留這麼多（adlearn 的樣板 80×80）
 SCALE = 1.693           # 1 dp 是幾像素（寬 1440）：讀不到螢幕密度時用的，量自擁有者的電腦（808×1440、152 dpi）
 # 比這小的 ✕ 算小的（dp）：Google 角落那顆 11～12.4、Pangle 的關閉鈕 9；Google 左上白底黑色的關閉鈕約 15，其他 Google、Unity、Meta 的 ≥ 17。
 # 取 12.4 和 15 中間：以前是 16，黑色那顆被當成小的、要等到 80 秒才按（2026-12-29，一天 3 支都是使用者自己按掉）
@@ -284,13 +285,16 @@ class Spot:
 
     def __init__(self, c):
         self.kind, self.x, self.y, self.n, self.unseen, self.hit = c.kind, c.x, c.y, 0, 0, False
+        self.frame = None       # 按下去時的畫面（「learned」沒有固定形狀，靠它看按鈕還在不在）
 
 
 class Click:
-    """使用者按的一下：frame = 按下那一刻的畫面（可能是 None）、got = 結果（見 AdWatch._got，還不知道是 None）"""
+    """使用者按的一下：frame = 按下那一刻的畫面（可能是 None）、got = 結果（見 AdWatch._got，還不知道是 None）、
+    steady = 按之前那個圖案就一直停在那裡、unseen = 按了之後連續幾張畫面看不到它"""
 
     def __init__(self, t, x, y, frame):
         self.t, self.x, self.y, self.frame, self.got = t, x, y, frame, None
+        self.steady, self.unseen = False, 0
 
 
 class AdWatch:
@@ -308,6 +312,7 @@ class AdWatch:
         self.tries = []                 # 按過的位置（Spot）
         self.presses, self.wasted = [], 0    # 此工具按的時間、沒用的次數
         self.users = []                 # 使用者按的（Click）
+        self.past = deque(maxlen=4)     # 最近幾張畫面的上方 [(截完的時間, 圖)]，看使用者按的東西之前是不是一直在
         self.t_end = None               # 廣告關掉的時間
         self.counts = {}                # 上方像倒數的字 → 第一次看到這個字的時間
         self.hold = self.t_press = 0.0
@@ -446,6 +451,7 @@ class AdWatch:
                 self.t_gone = self.t_end = None
             s = self._cap()
             self.rec.shot(s, t)
+            self._watch(s, t)
             self._users()
             pending = any(t - u.t < JUDGE for u in self.users)   # 使用者剛按過，還不知道有沒有用
             if s is not None and (not self.sure or t - self.looked >= LOOK_EVERY):
@@ -453,14 +459,14 @@ class AdWatch:
                 r = self._look(s)
                 if r:
                     return r
-            if self.help_t is not None and t - self.help_t >= HELP_WAIT and not pending:
+            if self.help_t is not None and t - self.help_t >= HELP_WAIT and not pending and all(u.got for u in self.users):
                 return "stuck"
             if self.help_t is None and (t - self.t_prog >= AD_MAX or t - self.t0 >= 3 * AD_MAX):
                 self._help(f"[warn] 廣告超過 {AD_MAX} 秒沒有結束：請在 {HELP_WAIT} 秒內按下廣告的關閉鈕")
             if s is None:
                 continue
             marks = adbtn.find(s)
-            self._track(marks, t)
+            self._track(s, marks, t)
             top = _boxes(s[:AD_TOP])
             if self.tracks and any(m.kind == "next" for m in marks) and bar_full(s):
                 self.bar = True
@@ -542,7 +548,7 @@ class AdWatch:
         self.free = t + SEG_AFTER if kind in (None, "next") else t
 
     # ---------- 找可以按的 ----------
-    def _track(self, marks, t):
+    def _track(self, s, marks, t):
         """記每顆控制鈕在同一個位置停多久；按過的那顆不見了 = 有用"""
         keep = []
         for m in marks:
@@ -553,9 +559,12 @@ class AdWatch:
                                                                      and abs(k[2] - n[2]) <= 8 for n in keep)]
         self.tracks = keep
         for q in list(self.tries):
-            if q.kind not in KINDS:
+            if q.kind == "learned":
+                seen = visible(q.frame, q.x, q.y, s)
+            elif q.kind in KINDS:
+                seen = any(m.kind == KINDS[q.kind] and same_btn((m.x, m.y), (q.x, q.y)) for m in marks)
+            else:
                 continue
-            seen = any(m.kind == KINDS[q.kind] and same_btn((m.x, m.y), (q.x, q.y)) for m in marks)
             q.unseen = 0 if seen else q.unseen + 1
             if q.unseen == 2:
                 if q is self.last and not q.hit and t - self.t_press <= VANISH:   # 沒有按鈕音效（網頁畫的按鈕），但有用
@@ -672,7 +681,7 @@ class AdWatch:
         if q is None:
             q = Spot(c)
             self.tries.append(q)
-        q.kind, q.n, q.unseen, q.hit = c.kind, q.n + 1, 0, False
+        q.kind, q.n, q.unseen, q.hit, q.frame = c.kind, q.n + 1, 0, False, s
         self.last, self.t_press = q, t
         self.presses.append(t)
         self.r.tap(c.x, c.y, 0)
@@ -737,18 +746,48 @@ class AdWatch:
         return True
 
     # ---------- 使用者自己按的 ----------
+    def _watch(self, s, t):
+        """使用者按過的東西還在不在。s = 這一圈的畫面、t = 開始截的時間"""
+        if s is None:
+            return
+        for u in self.users:
+            if u.got is None and u.steady and t > u.t:
+                u.unseen = 0 if visible(u.frame, u.x, u.y, s) else u.unseen + 1
+        self.past.append((self.now(), s[:adbtn.TOP + BTN_PAD].copy()))
+
+    def _steady_before(self, u):
+        """使用者按的是角落的東西，而且按之前的兩張畫面都看得到它：影片內容會動，控制鈕不會"""
+        if u.frame is None or u.y > adbtn.TOP or adbtn.EDGE < u.x < BASE_W - adbtn.EDGE:
+            return False
+        before = [a for t, a in self.past if t <= u.t][-2:]
+        return len(before) == 2 and all(visible(u.frame, u.x, u.y, a) for a in before)
+
     def _users(self, end=False):
         """收下使用者剛按的，JUDGE 秒後判斷有沒有用，有用的學起來。end = 廣告結束了，現在就判斷"""
         while self.watcher and self.watcher.events:
             u = Click(*self.watcher.events.pop(0))
+            u.steady = self._steady_before(u)
             self.users.append(u)
             self.rec.shot(u.frame, u.t, (u.x, u.y), user=True)
         self._poll()     # 截圖可能卡了好幾秒（全黑），先讀到最新的再判斷
         for u in self.users:
             if u.got is None and (end or self.now() - u.t >= JUDGE):
-                u.got = self._got(u.t)
+                got = self._got(u.t)
+                if got == "none" and u.steady:   # 網頁畫的按鈕（Mintegral 的「›」）紀錄檔看不到，看它按了之後有沒有不見
+                    if u.unseen >= 2:
+                        got = "changed"
+                    elif not end and self.now() - u.t < VANISH:
+                        continue
+                u.got = got
                 self.rec.row(u.t, "user", u.x, u.y, u.got)
                 if u.got == "used":
+                    self._learn(u)
+                elif u.got == "changed":
+                    self._progress("page")       # 只重新計時：下一顆 ✕ 出現就按，不用再等
+        # 畫面變了不一定是按到控制鈕，廣告真的關掉了才學
+        if end and self.t_end:
+            for u in self.users:
+                if u.got == "changed":
                     self._learn(u)
         # 沒有紀錄檔、或按了之後過一下才關：最後一下之後此工具沒有再按、廣告很快就結束，也算那下關掉的
         if end and self.t_end and self.users and self.users[-1].got == "none":
@@ -757,7 +796,8 @@ class AdWatch:
                 self._learn(u, "" if self.t_end - u.t <= JUDGE_BLIND else "按完隔太久廣告才結束")
 
     def _got(self, t):
-        """使用者 t 那一下的結果：used = 按到按鈕、廣告關了，ad = 按到廣告內容，tool = 此工具也剛好按了、分不出是誰，none = 看不出有用"""
+        """使用者 t 那一下的結果：used = 按到按鈕、廣告關了，ad = 按到廣告內容，tool = 此工具也剛好按了、分不出是誰，none = 紀錄檔看不出有用
+        （_users 再看畫面：按了就不見的改成 changed）"""
         if any(abs(p - t) < JUDGE for p in self.presses):
             return "tool"
         got = {e.kind for e in self.al.since(t - 0.2) if e.t <= t + JUDGE} if self.sure else set()

@@ -1,7 +1,7 @@
 """廣告中使用者自己按的位置（ClickWatcher），和從那裡學到的關閉鈕（Learned）。
 
 關閉鈕大多是 ✕、▶|、▶▶|、»，adbtn.py 認形狀就按得到，不用學。這裡只補認不出形狀的（例：寫字的「跳過」）：
-使用者按了一次、紀錄檔證明那一下有用（adwatch.py 判斷），就存那塊 80×80 的灰階圖到 local/ad_close/，檔名裡有按的位置；
+使用者按了一次、紀錄檔或畫面證明那一下有用（adwatch.py 判斷），就存那塊 80×80 的灰階圖到 local/ad_close/，檔名裡有按的位置；
 之後同一個位置又出現像的圖案就照按。
 
 以前是拿原始灰階在畫面上方整片比（≥ 0.9）：有一張是很淡的 ✕、背景上下漸層，廣告影片裡到處都比得到，
@@ -50,6 +50,24 @@ def _gray(img):
     return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
 
 
+def _match(img, x, y, t):
+    """樣板 t（扣過平均亮度的 80×80）在 img 上 (x, y) 附近比得到嗎。回傳 (分數, x, y)，比不到回 None"""
+    x0, y0 = _box(x, y, img.shape)
+    ax, ay = max(0, x0 - NEAR), max(0, y0 - NEAR)
+    a = img[ay:y0 + 2 * R + NEAR, ax:x0 + 2 * R + NEAR]
+    if a.shape[0] < 2 * R or a.shape[1] < 2 * R:
+        return None
+    _, v, _, (dx, dy) = cv2.minMaxLoc(adbtn._ncc(adbtn._high(_gray(a), HIGH), t))
+    return (float(v), x + ax + dx - x0, y + ay + dy - y0) if v >= TH else None
+
+
+def visible(frame, x, y, img):
+    """frame 上 (x, y) 那塊的圖案，在 img 的同一個位置還看得到嗎（那塊沒有圖案也回 False）"""
+    x0, y0 = _box(x, y, frame.shape)
+    t = adbtn._high(_gray(frame[y0:y0 + 2 * R, x0:x0 + 2 * R]), HIGH)
+    return float(t.std()) >= MIN_STD and _match(img, x, y, t) is not None
+
+
 class Learned:
     def __init__(self, folder=DIR):
         self.folder = Path(folder)
@@ -71,14 +89,9 @@ class Learned:
         """畫面上（寬 1440）比得到的 [(分數, x, y, 檔名)]，分數高的在前"""
         out = []
         for name, x, y, t in self.items:
-            x0, y0 = _box(x, y, img.shape)
-            ax, ay = max(0, x0 - NEAR), max(0, y0 - NEAR)
-            a = img[ay:y0 + 2 * R + NEAR, ax:x0 + 2 * R + NEAR]
-            if a.shape[0] < 2 * R or a.shape[1] < 2 * R:
-                continue
-            _, v, _, (dx, dy) = cv2.minMaxLoc(adbtn._ncc(adbtn._high(_gray(a), HIGH), t))
-            if v >= TH:
-                out.append((round(float(v), 2), x + ax + dx - x0, y + ay + dy - y0, name))
+            m = _match(img, x, y, t)
+            if m:
+                out.append((round(m[0], 2), m[1], m[2], name))
         return sorted(out, reverse=True)
 
     def add(self, frame, x, y):
