@@ -138,7 +138,7 @@ class Decisions:
     跳過：技能樹對不到又不是角色大招的卡（緊急屏障修復、網站沒收的火球卡，模擬選卡畫不出來也學不到東西）、
     同一組卡重點留下的重複紀錄。陰陽之鏡一組卡選兩張、記成連續兩筆，合成一題"""
 
-    IDX_VER = 2
+    IDX_VER = 3
 
     def __init__(self, tree):
         self.tree = tree
@@ -150,6 +150,7 @@ class Decisions:
         self.ult_names = frozenset(brainmod.ULT_FAMILIES)
         self.pos, self.tail, self.prev = 0, b"", None
         self.runs = {}   # 場次 → [題目 {"qid", "time", "at": 檔案位置, "need": 選幾張, "chosen": [實戰選的], "char"}]，照時間
+        self.run_starts = {}  # 場次 → 正規化後的開場技能 list（較完整者為準）
         self.ults = {}   # 配裝名稱 → 用它打的場次出現過的角色大招次數（大招跟角色綁定，角色跟配裝一起換）
 
     def _load_cache(self):
@@ -165,6 +166,7 @@ class Decisions:
             p = d.get("prev")
             self.prev = (p[0], tuple(p[1])) if p else None
             self.ults = {k: Counter(v) for k, v in (d.get("ults") or {}).items()}
+            self.run_starts = {k: list(v) for k, v in (d.get("run_starts") or {}).items()}
             self.runs = {
                 r: [{"qid": q[0], "time": q[1], "at": q[2], "need": q[3], "chosen": q[4], "char": q[5]} for q in qs]
                 for r, qs in (d.get("runs") or {}).items()
@@ -182,6 +184,7 @@ class Decisions:
                 "ult_names": sorted(self.ult_names),
                 "prev": [self.prev[0], list(self.prev[1])] if self.prev else None,
                 "ults": {k: dict(v) for k, v in self.ults.items()},
+                "run_starts": self.run_starts,
                 "runs": {
                     r: [[q["qid"], q["time"], q["at"], q["need"], q["chosen"], q["char"]] for q in qs]
                     for r, qs in self.runs.items()
@@ -235,6 +238,10 @@ class Decisions:
             if lo and o.get("family") in self.ult_names:
                 self.ults.setdefault(lo, Counter())[o["family"]] += 1
         need = 2 if stage.get("mode") == "mirror" else 1
+        if run and state.get("start"):
+            st_norm = [treemod.ALIAS.get(x, x) for x in state["start"] if x]
+            if st_norm and len(st_norm) >= len(self.run_starts.get(run) or ()):
+                self.run_starts[run] = st_norm
         if not run or not isinstance(c, int) or not 0 <= c < len(opts):
             return
         k = (run, tuple(o.get("id") for o in opts))
@@ -286,9 +293,18 @@ class Decisions:
         left = [(r, qs) for r, qs in self.runs.items() if any(q["qid"] not in done for q in qs)]
         return sorted(left, key=lambda kv: (kv[0] in oc, kv[1][0]["time"]), reverse=True)
 
-    def recent(self, char, n, rnd):
-        """這個角色最近的實戰題目裡隨機 n 題（挑題的目標）"""
-        qs = [q for r in self.runs.values() for q in r if q["char"] == char][-10 * n:] if char else []
+    def recent(self, char, n, rnd, start=None):
+        """這個開場技能組合（優先）或角色最近的實戰題目裡隨機 n 題（挑題的目標）"""
+        start_set = frozenset(treemod.ALIAS.get(x, x) for x in (start or ()) if x)
+        by_start = ([q for r, qs in self.runs.items()
+                     if frozenset(self.run_starts.get(r) or ()) == start_set
+                     for q in qs][-10 * n:] if start_set else [])
+        qs = list(by_start)
+        if len(qs) < n and char:
+            seen = {q["qid"] for q in qs}
+            more = [q for r in self.runs.values() for q in r
+                    if q["char"] == char and q["qid"] not in seen][-10 * n:]
+            qs = (more + qs)[-10 * n:]
         return self.load(rnd.sample(qs, min(n, len(qs))))
 
 
@@ -596,7 +612,8 @@ class Session:
             return
         if self.goals[0] != self.run["id"]:
             rows = [([self.card_input(n) for n in q["offer"]], brainmod.state_from_snapshot(self.tree, q["state"]),
-                     q["state"].get("stage"), q["state"].get("start")) for q in self.real.sync().recent(self.run.get("char"), GOALS, self.rnd)]
+                     q["state"].get("stage"), q["state"].get("start"))
+                    for q in self.real.sync().recent(self.run.get("char"), GOALS, self.rnd, start=self.run.get("start"))]
             self.goals = (self.run["id"], self.brain.goal_rows(rows))
         if self.goals[1] is not None:
             stage = self.stage_info()
@@ -957,7 +974,7 @@ class Quiz:
 
     def _chars(self, cfg):
         """出戰組合填過技能的項目 {key: {"slot", "char", "own", "start", "name", "ult"}}，照第幾組排。
-        同一角色若有多組技能不同的出戰組合皆保留（共用同一份 Belief，各自以對應開場技能練習），
+        同一角色若有多組技能不同的出戰組合皆保留，各自依開場技能集合分開學習（換角色但開場技能相同則沿用同一份 Belief），
         第一組 key 維持角色編號（相容既有 key），第二組起用 char@slot。"""
         names, hist = loadouts.load_names(), _by_mtime(_CHARS, RUNS, loadouts.char_history)
         with self._io_lock:
@@ -985,19 +1002,31 @@ class Quiz:
 
     def default(self):
         """一開始問誰：優先選最近在玩的，不在此處同步計算全部角色的 rate/left 以確保秒開"""
-        played = {}
+        played_char, played_start = {}, {}
         with self._io_lock:
-            runs = list(self.real.sync().runs.values())
-        for qs in runs:
+            real = self.real.sync()
+            items = list(real.runs.items())
+            starts = dict(real.run_starts)
+        for r, qs in items:
             if qs:
-                played[qs[-1]["char"]] = max(qs[-1]["time"], played.get(qs[-1]["char"], ""))
+                t = qs[-1]["time"]
+                ch = qs[-1]["char"]
+                played_char[ch] = max(t, played_char.get(ch, ""))
+                kit = frozenset(starts.get(r) or ())
+                if kit:
+                    played_start[kit] = max(t, played_start.get(kit, ""))
         # 尚未答過或答得少（< 20 題）且最近在玩的角色優先
         return max(self.chars,
-                   key=lambda k: (self.person(k).n < 20, played.get(self.chars[k]["char"], ""), -self.chars[k]["slot"]),
+                   key=lambda k: (self.person(k).n < 20,
+                                  played_start.get(frozenset(self.chars[k]["start"])) or played_char.get(self.chars[k]["char"], ""),
+                                  -self.chars[k]["slot"]),
                    default=None)
 
     def select(self, key):
-        """切換角色／出戰組合。沒有這個 key 就回傳 False"""
+        """切換角色／出戰組合（支援 "@slot" 指定組別）。沒有這個 key 就回傳 False"""
+        if isinstance(key, str) and key.startswith("@") and key[1:].isdigit():
+            slot = int(key[1:])
+            key = next((k for k, v in self.chars.items() if v["slot"] == slot), None)
         if key not in self.chars:
             return False
         for old in (self._pools, self._rates, self._left, self._real_cache):  # 之後又打了幾場：重抓會遇到的卡
@@ -1113,7 +1142,7 @@ class Quiz:
                     levels = cfg.get("skill_levels") or {}
                     rnd = random.Random(0)
                     start_set = set(c["start"])
-                    real_all = self.real.sync().recent(c["char"], self.POOL, rnd)
+                    real_all = self.real.sync().recent(c["char"], self.POOL, rnd, start=c["start"])
                     # 優先採用跟目前開場技能相符（或包含目前全部開場技能）的實戰題；不足時才回退其他近期實戰
                     matched = [q for q in real_all if start_set <= (set(q["state"].get("start") or []) | set(q["state"].get("families") or []))]
                     real_cap = int(self.POOL * self.REAL_SHARE)
@@ -1178,9 +1207,10 @@ class Quiz:
     def _high_value_real(self, key, c=None, w=None, done=None, levels=None):
         """從近期實戰篩選最值得檢討的題目：任務失敗、Boss 吸收／免疫、決策分數接近（帶快取、可安全背景執行）"""
         c = self.chars.get(key) if c is None else c
-        if not c or not c.get("char"):
+        if not c or (not c.get("char") and not c.get("start")):
             return []
         char = c["char"]
+        start_set = frozenset(c.get("start") or ())
         done = (self._answered_qids() | self._skipped_real) if done is None else done
         w = self.person(key).m if w is None else w
         levels = (self.cfg.get("skill_levels") or {}) if levels is None else levels
@@ -1191,7 +1221,10 @@ class Quiz:
                 return [q for q in cached[1] if q["qid"] not in done]
             oc = run_outcomes()
             runs = [(r, qs) for r, qs in self.real.runs.items()
-                    if qs and qs[0].get("char") == char and any(q["qid"] not in done for q in qs)]
+                    if qs and any(q["qid"] not in done for q in qs)
+                    and ((frozenset(self.real.run_starts[r]) == start_set)
+                         if (start_set and self.real.run_starts.get(r))
+                         else (bool(char) and qs[0].get("char") == char))]
             runs.sort(key=lambda kv: kv[1][0]["time"], reverse=True)
             runs = runs[:self.REAL_SCAN]
             if not runs:
@@ -1238,7 +1271,7 @@ class Quiz:
 
     def real_left_fast(self, key):
         """不阻塞取得待檢討實戰題數：快取命中直接回傳，未命中拍下快照排背景計算"""
-        if not key or key not in self.chars or not self.chars[key]["char"]:
+        if not key or key not in self.chars or (not self.chars[key]["char"] and not self.chars[key]["start"]):
             return 0
         if self.mode == "real":
             return max(0, len(self._real_qs) - self._real_idx)

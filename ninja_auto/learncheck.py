@@ -138,7 +138,7 @@ def _init():
     _W.update(tree=tree, cfg=cfg, brain=brainmod.Brain(tree, cfg), real=real, log=brainmod.ANSWERS.read_bytes(), exam={})
 
 
-def one_user(char, change, seed):
+def one_user(key, change, seed):
     """一個模擬使用者從頭到尾：{答了幾題: 考試準確率}（-1 = 換選法之前）、出的題猜對幾成、答一題最慢幾秒"""
     tree, cfg = _W["tree"], _W["cfg"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -146,25 +146,29 @@ def one_user(char, change, seed):
         sim.SIM_LOG.write_bytes(_W["log"])
         b = copy.copy(_W["brain"])
         b.rows = list(b.rows)  # refresh 會直接改這個清單，別跟下一個模擬使用者共用
-        if char not in _W["exam"]:
+        quiz = sim.Quiz(tree, cfg, b, _W["real"])
+        if not quiz.select(key):
+            raise ValueError(f"找不到組合 key={key!r}")
+        char = quiz.chars[key]["char"]
+        if key not in _W["exam"]:
             qs, used = exam(_W["real"], tree, char, random.Random(1))
-            _W["exam"][char] = used, [(q["need"], b.matrix([sim.card_input(tree, n) for n in q["offer"]],
+            _W["exam"][key] = used, [(q["need"], b.matrix([sim.card_input(tree, n) for n in q["offer"]],
                                                           brainmod.state_from_snapshot(tree, q["state"]),
                                                           q["state"].get("stage"), q["state"].get("start"))) for q in qs]
-        used, qs = _W["exam"][char]
+        used, qs = _W["exam"][key]
         real = copy.copy(_W["real"])
         real.runs = {k: v for k, v in real.runs.items() if k not in used}
         real.sync = lambda: real
         quiz = sim.Quiz(tree, cfg, b, real)
-        quiz.select(char)
+        quiz.select(key)
         quiz.rnd = random.Random(seed)
         quiz.ask()
         rng = np.random.default_rng(seed)
-        w0 = a_user(quiz.person(char), rng)
+        w0 = a_user(quiz.person(key), rng)
         w1 = w0 if CHANGES[change] == 0 else new_taste(b, w0, CHANGES[change], rng)
 
         def score(w):
-            m = quiz.person(char).m
+            m = quiz.person(key).m
             return float(np.mean([len(set(np.argsort(-(X @ w))[:n]) & set(np.argsort(-(X @ m))[:n])) / n for n, X in qs]))
         got, asked, slow = {-1: score(w0)}, [], 0.0
         for i in range(ASK_AT[-1] + 1):
@@ -191,21 +195,19 @@ def main():
         old = [o for _, o in part if o is not None]
         print(f"  {name}：猜中 {np.mean([g for g, _ in part]):.1%}" + (f"（回答當時的程式 {np.mean(old):.1%}）" if old else ""))
     # 模擬使用者要用這組的出戰組合開場、拿它的實戰紀錄來考：現在沒有出戰組合、或沒打過的角色測不了
-    real_chars = {q["char"] for qs in sim.Decisions(tree).sync().runs.values() for q in qs}
-    chars = []
-    for k, sk in sorted((cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
-        start = [treemod.ALIAS.get(c, c) for c in sk or [] if tree.category_of(c)]
-        if not start:
-            continue
-        ch = loadouts.char_of(slot=int(k), cfg=cfg)
-        if ch and ch in real_chars and ch not in chars and b.person({"char": ch}, start=start).n >= 50:
-            chars.append(ch)
-    if not chars:
+    real = sim.Decisions(tree).sync()
+    real_chars = {q["char"] for qs in real.runs.values() for q in qs}
+    real_starts = {frozenset(st) for st in real.run_starts.values() if st}
+    quiz_chars = sim.Quiz(tree, cfg, b, real).chars
+    keys = [k for k, c in quiz_chars.items()
+            if (frozenset(c["start"]) in real_starts or (c["char"] and c["char"] in real_chars))
+            and b.person({"char": c["char"]}, start=c["start"]).n >= 50]
+    if not keys:
         print("沒有「答滿 50 題、有出戰組合、有實戰紀錄」的角色，跳過換選法的測試")
         return
-    print(f"換選法：{len(chars)} 個角色 × {users} 個模擬使用者（% = 跟換選法之前比）")
+    print(f"換選法：{len(keys)} 個組合 × {users} 個模擬使用者（% = 跟換選法之前比）")
     with ProcessPoolExecutor(WORKERS, initializer=_init) as pool:
-        jobs = {ch: [pool.submit(one_user, c, ch, seed) for c in chars for seed in range(users)] for ch in CHANGES}
+        jobs = {ch: [pool.submit(one_user, k, ch, seed) for k in keys for seed in range(users)] for ch in CHANGES}
         for ch, fs in jobs.items():
             res = [f.result() for f in fs]
             base = np.mean([r[0][-1] for r in res])

@@ -2119,7 +2119,7 @@ class Panel(tk.Tk):
             return False
 
     def _untrained_recent_char(self, cfg):
-        """最近一場實戰使用的開場技能（且在出戰組合有填技能）若從未回答過模擬選卡，回傳該角色編號（沒有則 True）。
+        """最近一場實戰使用的開場技能（且在出戰組合有填技能）若從未回答過模擬選卡，回傳對應組別的 "@slot"。
         只讀 runs.jsonl 尾端 16 KB，並以 mtime 快取，不拖慢每 3 秒檢查"""
         try:
             rmt = RUNS.stat().st_mtime
@@ -2130,7 +2130,9 @@ class Panel(tk.Tk):
         cache = getattr(self, "_untrained_cache", None)
         if cache and cache[0] == (rmt, smt, lo_sig):
             return cache[1]
-        recent_char, recent_start = None, None
+        import tree as treemod
+        norm_set = lambda seq: frozenset(treemod.ALIAS.get(c, c) for c in (seq or ()) if c)
+        recent_start = None
         try:
             with open(RUNS, "rb") as f:
                 f.seek(0, 2)
@@ -2140,31 +2142,34 @@ class Panel(tk.Tk):
                 try:
                     rec = json.loads(line)
                     if rec.get("start"):
-                        recent_start = frozenset(rec["start"])
-                        recent_char = rec.get("char")
+                        recent_start = norm_set(rec["start"])
                         break
                 except ValueError:
                     continue
         except OSError:
             pass
-        # 確認這個組合的開場技能確實有出現在目前出戰組合（避免點開後切不到）
-        lo_sets = [frozenset(sk or ()) for sk in (cfg.get("loadout_skills") or {}).values() if sk]
-        has_lo = bool(recent_start and any(recent_start == s for s in lo_sets))
+        # 找出開場技能相同的第一個出戰組合 slot（回傳 "@slot" 避免同角色多組時開錯）
+        slot = None
+        if recent_start:
+            for k, sk in sorted((cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
+                if sk and norm_set(sk) == recent_start:
+                    slot = int(k)
+                    break
         found = False
-        if recent_start and has_lo:
+        if recent_start and slot is not None:
             try:
                 with open(SIM_LOG, encoding="utf-8", errors="replace") as f:
                     for line in f:
                         try:
                             st = json.loads(line).get("state") or {}
-                            if frozenset(st.get("start") or ()) == recent_start:
+                            if norm_set(st.get("start")) == recent_start:
                                 found = True
                                 break
                         except ValueError:
                             continue
             except OSError:
                 pass
-        res = (recent_char or True) if (recent_start and has_lo and not found) else None
+        res = f"@{slot}" if (recent_start and slot is not None and not found) else None
         self._untrained_cache = ((rmt, smt, lo_sig), res)
         return res
 

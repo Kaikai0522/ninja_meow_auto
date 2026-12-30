@@ -62,6 +62,9 @@ ULT_DIFF_CX = (1250, 1335)    # 大招按鈕中心 x 允許範圍（含滑入偏
 ULT_DIFF_TH = 32.0            # 靜態新出現圓盤的分數門檻（同背景無大招動態特效經跨幀靜止加權後低於門檻，新出現不透明圓盤約 50~80）
 ULT_DIFF_SAMPLE_GAP = 0.5     # 選大招卡前每隔幾秒採樣一張右側條帶算中位數背景（最多留 5 張）
 ULT_POS_MOVE = 12             # 按鈕中心移動超過這像素就當作還在滑動／換位（重算停穩時間）
+ULT_CONFIRM_HITS = 2          # 新大招卡：右側差異圓盤連續命中幾次才確認收錄進 _ult/
+ULT_CONFIRM_FRAMES = 10       # 新大招卡：有選前背景時，至少看幾張亮戰鬥畫面仍無新圓盤才否定
+ULT_CONFIRM_SECS = 4.0        # 新大招卡：有選前背景時，回到亮戰鬥畫面滿幾秒仍無新圓盤才否定
 # 放大招看哪個技能變灰：技能欄那格亮著、相似度 ≥ ULT_SLOT_SIM 的認到 ULT_SLOT_VOTES 次，才算知道那格是什麼技能
 # （2026-12-08 有技能欄樣板後，shots/ 裡月光線在欄上 0.71~1.00；沙暴沒樣板也有 0.61~0.72）
 ULT_SLOT_SIM, ULT_SLOT_VOTES = 0.6, 3
@@ -939,6 +942,62 @@ def _known_ult_name(t, fuzzy=False):
     return best if sc >= ULT_NAME_SIM else None
 
 
+def _existing_ult_name(title):
+    """_ult 裡跟標題對得上的已有大招名稱，沒有回 None（用來判斷這張大招卡是不是已收錄的大招，
+    例如發白光時補一張參考圖；還沒收錄的新大招要等選完確認右側真的出現大招按鈕才收錄）"""
+    t = re.sub(r'[\s「」『』【】\\/:*?"<>|_]', "", title or "")
+    if len(t) < 2:
+        return None
+    if re.match(r"[一-鿿]", t):
+        try:
+            names = {f.stem.split("_")[0] for f in localdata.icon_files(ULT)}
+        except OSError:
+            return None
+        return t if t in names else None
+    if re.match(r"[A-Za-z]", t) and len(re.findall(r"[A-Za-z]", t)) >= 4:
+        spaced = bool(re.search(r"[A-Za-z]\s+[A-Za-z]", title or ""))
+        return _known_ult_name(t.lower(), fuzzy=not spaced)
+    return None
+
+
+def _ult_confirm_name(title, cid=""):
+    """選卡後已確認右側出現大招按鈕，決定要存進 local/skills/_ult/ 的大招名稱（不含底線）"""
+    t = re.sub(r'[\s「」『』【】\\/:*?"<>|_]', "", title or "")
+    if len(t) >= 2 and re.match(r"[一-鿿]", t):
+        return t
+    if re.match(r"[A-Za-z]", t) and len(re.findall(r"[A-Za-z]", t)) >= 4:
+        lo = t.lower()
+        spaced = bool(re.search(r"[A-Za-z]\s+[A-Za-z]", title or ""))
+        return _known_ult_name(lo, fuzzy=not spaced) or lo
+    return f"ult-{cid}" if cid else f"ult-{int(time.time() * 1000)}"
+
+
+def confirm_ult_icon(pending, det):
+    """右側已確認出現角色大招按鈕：把圖示存進 local/skills/_ult/、加入圖示庫、更新卡片資料庫裡的 ?unknown 系列"""
+    fam = _ult_confirm_name(pending.get("title", ""), pending.get("cid", ""))
+    p = localdata.new_icon_path(fam, ULT)
+    imwrite(p, pending["icon"])
+    try:
+        import brain
+        brain.ULT_FAMILIES.reset()
+    except Exception:
+        pass
+    if det is not None:
+        ref = (fam, norm_icon(pending["icon"]))
+        det.lib.append(ref)
+        det.bar_lib.append(ref)
+        if det.db is not None:
+            det.db.reload_if_changed()
+            cid = pending.get("cid") or ""
+            if cid in det.db.data and det.db.data[cid]["family"].startswith("?"):
+                det.db.data[cid]["family"] = fam
+                det.db._node_cache = {}
+                det.db.save()
+            det.db.refresh_families(identify, det.lib, det.cfg["icon_threshold"])
+    print(f"[new ] 選卡後確認右側出現角色大招，已將「{fam}」收錄為角色大招（{p.relative_to(ROOT)}）")
+    return fam, p
+
+
 def is_ult_card(card):
     """卡面是不是角色大招卡（亮粉紫，cards.is_ult_card）"""
     try:
@@ -994,10 +1053,18 @@ def family_by_title(c, det, tree=None, save=True):
             kind = "tree" if fam else None
             # 技能樹完全對不到這個標題（例：屏障被打壞才出現的「緊急屏障修復」）：標題本身當系列名，
             # 下次圖示就認得、資料庫也不會掛著 ?unknown。對得到節點但 family_by_title 故意不認的
-            # （藍灰的合成卡、跨系列卡、好幾個系列同名的卡）照舊存到 _unknown，免得存成錯的系列
+            # （藍灰的合成卡、跨系列卡、好幾個系列同名的卡）照舊存到 _unknown，免得存成錯的系列。
+            # 卡面判為角色大招卡的先標記 c["ult"] = True 作打分與施放保底；已收錄在 _ult/ 的補存參考圖，
+            # 未收錄的新大招則留到選中後確認右側真的出現大招按鈕才收錄
             if not fam and not re.match(r"^獲?得", title or "") and nid is None:
                 ult = is_ult_card(c["card"])
-                fam, kind = title_family(title, ult), "title"
+                if ult:
+                    c["ult"] = True
+                    c["_title"] = title
+                    existing = _existing_ult_name(title)
+                    fam, kind = (existing, "title") if existing else (None, None)
+                else:
+                    fam, kind = title_family(title, False), "title"
     except Exception as e:
         print(f"[warn] 用卡片標題找系列失敗：{e}")
         return None, None, None
@@ -1132,7 +1199,7 @@ class MirrorPicker:
                             interpolation=cv2.INTER_AREA) for x0, x1 in boxes]
         return np.hstack(parts).astype(np.float32)
 
-    def step(self, dev, det, res, raw, cfg, rs, br, brainmod, run_id, element):
+    def step(self, dev, det, res, raw, cfg, rs, br, brainmod, run_id, element, ult=None):
         """res = Detector.analyze 的結果（res["s"] 是縮成寬 1440 的畫面），raw = 原始截圖（點擊要用它的比例）"""
         s = res["s"]
         self.k = raw.shape[1] / BASE_W
@@ -1167,12 +1234,18 @@ class MirrorPicker:
         self.warned = False  # 新的一組卡：點不動的話要再通知
         print(f"[pick] 陰陽之鏡 {msg} → 選 {'、'.join(cards[i]['label'] for i in want)}")
         log_mirror_pick(run_id, element, cards, want, scores)
+        had_ult = bool(rs is not None and rs.has_ult)
         if rs is not None:
             before = rs.snapshot() if rs.active else None
             rs.on_offer(cards)
             for i in want:
                 rs.on_pick(cards, i, "auto", "mirror", before, scores)
                 before = None
+        if ult is not None and rs is not None and rs.active and not had_ult and ult.taps == 0 and not ult.done:
+            for i in want:
+                if cards[i].get("ult") and cards[i]["name"] not in brainmod.ULT_FAMILIES \
+                        and not half_open(cards[i]["card"]):
+                    ult.expect_confirm(cards[i])
         self._tap_next(dev, s, cfg)
 
     def _read(self, s, det, rs):
@@ -1196,6 +1269,9 @@ class MirrorPicker:
                 else:
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
+                    if c.get("ult"):
+                        print(f"[new ] 陰陽之鏡：偵測到未收錄的角色大招卡「{c.get('_title') or p.stem}」，"
+                              f"先以大招打分；選中後將確認右側出現大招按鈕再收錄")
             found = None
             if db is not None and tree is not None and not c["name"].startswith("?"):
                 try:  # 資料庫沒有（同系列找不到）的卡才讀標題看圖示有沒有認錯系列（造型圖示，見 fix_family_by_title）
@@ -1469,7 +1545,82 @@ class UltTrigger:
         self.rest, self.rest_t = None, 0.0  # 按鈕位置最近一次變了之後的畫面、從什麼時候開始沒再變（看停穩了沒）
         self.ready_t = 0.0  # ready_streak 從什麼時候開始算
         self.gone, self.back = False, 0  # done 是因為頭像不見、之後連續幾張又看到同一個頭像
+        self.pending = None  # 待確認右側出現大招按鈕的新大招卡（expect_confirm）
         self.said = set()  # 這場說過的日誌（每種一次）
+
+    def expect_confirm(self, card):
+        """選中一張卡面判為角色大招、但還未收錄進 _ult/ 的卡：等回到戰鬥畫面確認右側是否出現靜態圓盤"""
+        if self.pending is not None:
+            return
+        self.pending = {
+            "icon": card["icon"].copy(),
+            "cid": card.get("id", ""),
+            "title": card.get("_title") or "",
+            "hits": 0,
+            "hit_pos": None,
+            "bright_frames": 0,
+            "bright_t0": None,
+        }
+
+    def _confirm_safely(self, det):
+        """呼叫 confirm_ult_icon 並保護主迴圈不受檔案鎖或 I/O 例外影響"""
+        p = self.pending
+        if p is None:
+            return
+        try:
+            confirm_ult_icon(p, det)
+        except Exception as e:
+            print(f"[warn] 收錄角色大招圖示失敗：{e}")
+        finally:
+            self.pending = None
+
+    def _check_confirm(self, bright, rs, det, now):
+        """用 UltLocator 層 2 的靜態圓盤差異確認新大招卡是否真的在右側出現大招按鈕"""
+        p = self.pending
+        if p is None:
+            return
+        if not self.has_ult(rs):
+            self.pending = None
+            return
+        if not bright or self.loc.pre_bg is None:
+            return
+        p["bright_frames"] += 1
+        if p["bright_t0"] is None:
+            p["bright_t0"] = now
+        dpos = self.loc.frame_diff_pos
+        if dpos is not None:
+            hpos = p["hit_pos"]
+            if hpos is None or max(abs(dpos[0] - hpos[0]), abs(dpos[1] - hpos[1])) <= ULT_POS_MOVE:
+                p["hits"] += 1
+                p["hit_pos"] = dpos
+            else:
+                p["hits"] = 1
+                p["hit_pos"] = dpos
+            if p["hits"] >= ULT_CONFIRM_HITS:
+                self._confirm_safely(det)
+        else:
+            p["hits"] = 0
+            p["hit_pos"] = None
+            if p["bright_frames"] >= ULT_CONFIRM_FRAMES and now - p["bright_t0"] >= ULT_CONFIRM_SECS:
+                print("[ult ] 選卡後右側未出現角色大招按鈕，取消這張卡的大招認定")
+                self.pending = None
+                self.ready_streak = 0
+                if rs is not None and rs.has_ult and self.taps == 0:
+                    rs.has_ult = False
+
+    def observe_bar(self, res, cfg, rs=None, now=None, det=None):
+        """auto_ult 關閉時仍持續採樣右側背景，並對待確認的新大招卡完成收錄/取消（不會施放大招）"""
+        s = res.get("s")
+        if s is None:
+            return
+        now = time.time() if now is None else now
+        bright = res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2)
+        self.loc.update(s, self.has_ult(rs), bright, self.taps, self.face,
+                        self.rest, self.done, self.gone, self.last, now,
+                        n_hint=res.get("n_slots"), confirming=self.pending is not None)
+        self._check_confirm(bright, rs, det, now)
+        if not self.has_ult(rs):
+            self.ready_streak = 0
 
     def pause(self, kind=None, now=None):
         """不是一般戰鬥畫面：kind = 畫面類型（選卡、轉盤、大廳…）。換一場要重新認每格；
@@ -1535,7 +1686,7 @@ class UltTrigger:
             return None  # 勾選的早該出現了（最後一波只有一般妖魔，或開打很久了），是 WARNING 沒認到，別留到最後沒放
         return wait
 
-    def update(self, res, cfg, rs=None, now=None):
+    def update(self, res, cfg, rs=None, now=None, det=None):
         """一張一般戰鬥畫面（Detector.analyze 的結果）。要放大招時回傳日誌文字（呼叫的人負責點），不放回傳 None"""
         now = time.time() if now is None else now
         slots, lit = res["slots"], res.get("lit", 1.0)
@@ -1556,8 +1707,11 @@ class UltTrigger:
         has_u = self.has_ult(rs)
         pos, face, shown = (self.loc.update(s, has_u, bright, self.taps, self.face,
                                             self.rest, self.done, self.gone, self.last, now,
-                                            n_hint=res.get("n_slots"))
+                                            n_hint=res.get("n_slots"), confirming=self.pending is not None)
                             if s is not None else (ULT_BTN, None, False))
+        self._check_confirm(bright, rs, det, now)
+        if not self.has_ult(rs):
+            self.ready_streak = 0
         still = False
         if bright and has_u:
             moved = (pos is None or self.rest_pos is None
@@ -1625,13 +1779,18 @@ class UltTrigger:
                 self.off = 0
             if self.off >= 2:
                 self.done = self.gone = True
+                if self.pending is not None and self.loc.pre_bg is None:
+                    self._confirm_safely(det)
                 print("[ult ] 角色大招放出去了，這場不再按")
                 return None
             if self.taps >= ULT_MAX_TAPS and now - self.last >= ULT_RETAP:
                 self.done = True
+                self.pending = None
                 print(f"[ult ] 按了 {self.taps} 次頭像還在，這場不再按角色大招")
                 return None
         # 選卡畫面淡入前的過渡畫面可能剛好亮一張，連 2 張才按
+        if self.pending is not None and self.loc.pre_bg is not None:
+            return None  # 等右側差異確認這張真的是大招卡後再放，避免對假大招誤按
         if self.ready_streak < 2 or now - self.last < (ULT_RETAP if self.taps else cfg.get("ult_cooldown", 5)):
             return None
         last_wave = self.boss_last_wave(rs)
@@ -1673,6 +1832,7 @@ class UltLocator:
         self.pre_bg = None                  # pre_strips 的中位數背景
         self.prev_strip = None              # 上一張亮畫面的右側條帶（濾除移動特效）
         self.diff_pos = None                # 層 2 偵測到的新靜態圓盤中心；None 時用層 1 的 ult_pos_by_slots
+        self.frame_diff_pos = None          # 本幀 find_ult_by_diff 剛偵測到的位置（每幀重置，供連 2 幀確認使用）
         self.pos = None                     # 目前追蹤到的大招按鈕中心（1440 寬座標）
 
     def _vote(self, s, n_hint=None):
@@ -1721,7 +1881,8 @@ class UltLocator:
             if face_ref is None or old_face is None or face_sim(face_ref, old_face) < ULT_FACE_SIM:
                 self.diff_pos = None
 
-    def update(self, s, has_u, bright, taps, face_ref, rest_ref, done, gone, last_tap, now, n_hint=None):
+    def update(self, s, has_u, bright, taps, face_ref, rest_ref, done, gone, last_tap, now, n_hint=None, confirming=False):
+        self.frame_diff_pos = None
         if not bright:
             return self.pos or ult_pos_by_slots(self.n_slots), None, True
         cur_strip = None
@@ -1755,17 +1916,17 @@ class UltLocator:
             steady = (self.diff_pos is not None and self.pos is not None
                       and ref is not None and cur_face is not None
                       and face_sim(ref, cur_face) >= ULT_STILL)
-            if not steady:
+            if not steady or confirming:
                 _, dpos = find_ult_by_diff(cur_strip, self.pre_bg, y_min, self.prev_strip)
                 if dpos is not None:
                     if taps == 0 or face_ref is None:
-                        self.diff_pos = dpos
+                        self.frame_diff_pos = self.diff_pos = dpos
                     else:
                         face_d = ult_face(s, dpos)
                         near = (self.pos is not None
                                 and max(abs(dpos[0] - self.pos[0]), abs(dpos[1] - self.pos[1])) <= ULT_POS_MOVE)
                         if near or (face_d is not None and face_sim(face_ref, face_d) >= ULT_FACE_SIM):
-                            self.diff_pos = dpos
+                            self.frame_diff_pos = self.diff_pos = dpos
             self.prev_strip = cur_strip
 
         self.pos = self.diff_pos or slot_pos
@@ -2804,7 +2965,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     rs.stage = {**(rs.stage or {}), "mode": "mirror"}
             try:
                 mpick.step(dev, det, res, screen, cfg, rs, br, brainmod, run_id,
-                           (rs.stage or {}).get("element") if rs is not None else None)
+                           (rs.stage or {}).get("element") if rs is not None else None, ult=ult)
             except Exception as e:
                 print(f"[warn] 陰陽之鏡選卡失敗：{e}")
             time.sleep(cfg.get("interval", 0.05))
@@ -3301,7 +3462,15 @@ def run(cfg, adv_flag=False, ads_flag=False):
                         continue
                     p = save_unknown(c["icon"], c["card"])
                     c["name"] = "?" + p.stem
-                    print(f"[new ] 發現沒見過的技能圖示，已存到 {p.relative_to(ROOT)}")
+                    if c.get("ult"):
+                        if cfg.get("auto_pick", True):
+                            print(f"[new ] 偵測到未收錄的角色大招卡「{c.get('_title') or p.stem}」，"
+                                  f"先以大招打分；選中後將確認右側出現大招按鈕再收錄")
+                        else:
+                            print(f"[new ] 偵測到未收錄的角色大招卡「{c.get('_title') or p.stem}」"
+                                  f"（手動選卡模式，不會自動選取與收錄）")
+                    else:
+                        print(f"[new ] 發現沒見過的技能圖示，已存到 {p.relative_to(ROOT)}")
             names = [f"{c['name']}({c['score']:.2f})" for c in cards]
             # 點擊前只「查」卡片 id（三張平行查、不寫檔）；存檔、新增卡片、OCR 都等點完再做
             found = [None] * len(cards)
@@ -3345,7 +3514,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
                 # 不然只看得到系列偏好，看不到新技能、解鎖、封鎖、合成（每張約 0.1 秒，只有新卡才讀）。
                 # 圖示不明的卡（?unknown_…，例如換成造型圖示的穿透強化）也要讀：每次存的未知名稱可能不同，lookup 只比同系列，
                 # 資料庫有也查不到。2026-12-28 以前跳過不讀，在任務裡只有 +0.05 分，常輸給其實比較差的卡
-                fresh = [c for c in cards if not c.get("id") and not c["node"]
+                fresh = [c for c in cards if not c.get("id") and not c["node"] and not c.get("ult")
                          and c["name"] not in brainmod.ULT_FAMILIES and c["name"] not in brainmod.SKIP_CARDS]
                 if fresh:
                     import cards as cardsmod
@@ -3429,10 +3598,15 @@ def run(cfg, adv_flag=False, ads_flag=False):
             names = [f"{n}[{c.get('id', '')}]" for n, c in zip(names, cards)]
             print(f"[pick] {names} {msg} 選 {cards[i]['name']}[{cards[i].get('id', '')}]")
             log_pick(run_id, cards, i, how)
+            had_ult = bool(rs is not None and rs.has_ult)
             if rs is not None and tap_n == 1:  # 同一組卡重點（上一下沒吃到）不要重複算進這場的狀態
                 for c in cards:
                     c["node"] = c.get("node") or rs.node_of(c)  # 新卡點完才有 id
                 rs.on_pick(cards, i, "auto", how, before, [o[0] for o in out] if how == "context" else None)
+            if tap_n == 1 and rs is not None and rs.active and not had_ult and ult.taps == 0 and not ult.done \
+                    and cards[i].get("ult") and cards[i]["name"] not in brainmod.ULT_FAMILIES \
+                    and not half_open(cards[i]["card"]):
+                ult.expect_confirm(cards[i])
             seen = 0
             # 沒吃到就隔久一點再點（2026-12-14：從工作列把遊戲叫到前景後，接下來 1～2 秒的點擊都沒反應，
             # 原本每 0.8 秒重點，3 下在 1.6 秒內點完就停手通知）。選卡時遊戲是停住的，等久一點沒關係：
@@ -3454,7 +3628,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             ult.pause()
         # 變暗的 WARNING 畫面 res["slots"] 為 []，用 "slots" in res 才不會漏看 Boss 出現
         elif kind is None and "slots" in res and cfg.get("auto_ult", True):
-            fire = ult.update(res, cfg, rs)
+            fire = ult.update(res, cfg, rs, det=det)
             # Boss 走進畫面了（WARNING 後幾秒）：每隻存一張 logs/runshots/，之後對「?」的排列是不是出場順序
             # 畫面要亮著：第一張剛好是選卡淡出的暗畫面就看不清楚（2026-12-23 第 353 關）
             if rs is not None and ult.boss and time.time() - ult.warn_t >= BOSS_SHOT and rs.boss_ids() \
@@ -3476,6 +3650,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
                     imwrite(d / f"ult_{time.strftime('%m%d_%H%M%S')}.jpg", screen)
                 except Exception as e:
                     print(f"[warn] 存角色技能畫面失敗：{e}")
+        elif kind is None and "slots" in res:
+            ult.observe_bar(res, cfg, rs, det=det)
 
         time.sleep(cfg.get("interval", 0.4))
 

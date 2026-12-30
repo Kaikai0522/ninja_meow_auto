@@ -809,10 +809,10 @@ class RunState:
         return r if r[0] is not None else brain.own_sub(self.cfg, start=self.start or self.known_start)
 
     def start_guess(self):
-        """選卡打分用的開場技能：還在等技能欄認出來時，先用這個角色以前的；含出卡證明、還沒確定換掉誰的 start_extra"""
+        """選卡打分用的開場技能：還在等技能欄認出來時，優先用面板配裝填的開場技能，否則退回這個角色以前的；含出卡證明、還沒確定換掉誰的 start_extra"""
         if self.start:
             return self.start + [c for c in self.start_extra if c not in self.start]
-        return self.known_start
+        return self.loadout_start or self.known_start
 
     def own(self):
         return self.own_sub()[0]
@@ -854,11 +854,12 @@ class RunState:
             self.ult_pick_t = time.time()
             if self.active and self.outcome is None and not self.has_ult:
                 self.has_ult = True
-                print(f"[ult ] 這場選到角色大招卡「{cards[i].get('name')}」，之後可以自動施放")
+                print(f"[ult ] 這場選到角色大招卡「{cards[i].get('_title') or cards[i].get('name')}」，之後可以自動施放")
         if not self.active:
             return
         snap = before or self.snapshot()
-        opts = [{"id": c.get("id", ""), "family": c.get("name", ""), "node": c.get("node")} for c in cards]
+        opts = [{"id": c.get("id", ""), "family": c.get("name", ""), "node": c.get("node"),
+                 **({"ult": True} if c.get("ult") else {})} for c in cards]
         if scores and len(scores) == len(opts):
             for o, sc in zip(opts, scores):
                 o["score"] = round(float(sc), 3)
@@ -882,6 +883,6 @@ class RunState:
 
     @staticmethod
     def _is_ult(card):
-        """角色大招卡：技能樹對不到、名稱在大招清單（skills/_ult/ 的檔名，新角色的大招卡認出來時自動存進去）"""
+        """角色大招卡：技能樹對不到且名稱在大招清單，或卡面已判定為大招卡（card["ult"]）"""
         import brain
-        return not card.get("node") and card.get("name") in brain.ULT_FAMILIES
+        return bool(card.get("ult") or (not card.get("node") and card.get("name") in brain.ULT_FAMILIES))

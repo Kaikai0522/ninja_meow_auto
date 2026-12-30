@@ -264,7 +264,7 @@ class Brain:
         self.S0 = np.float32(self.S0)
         self._f_s0 = np.float32(FORGET) * self.S0
         self._forget()
-        self._stat = self._marks = 0
+        self._stat = 0
         self.refresh(cfg)
 
     # ---------- 跟上回答紀錄 ----------
@@ -275,22 +275,19 @@ class Brain:
         self.back = 0, self.people, self.everyone  # 那場從第幾行開始、開始之前的樣子
 
     def refresh(self, cfg):
-        """設定、回答有變就跟上：新的回答接著學；有回答被收回（重選上一題）就退回這場開始之前，把這場再學一次"""
+        """回答紀錄有變就跟上：新的回答接著學；有回答被收回（重選上一題）就退回這場開始之前，把這場再學一次"""
         self.cfg = cfg
-        marks = repr([cfg.get(k) for k in ("loadout_skills", "loadout_own", "loadout_sub")])
         try:
             st = ANSWERS.stat()
             stat = (st.st_mtime_ns, st.st_size)
-            if (stat, marks) == (self._stat, self._marks):
+            if stat == self._stat:
                 return
             lines = ANSWERS.read_text(encoding="utf-8", errors="replace").splitlines()
         except FileNotFoundError:
             stat, lines = None, []
         except OSError:  # 模擬選卡正好在換這個檔：先用學過的，下次再看
             return
-        if marks != self._marks:  # 面板改了角色自帶的標記：沒記角色編號的回答要重新認是誰的
-            self._forget()
-        self._stat, self._marks = stat, marks
+        self._stat = stat
         n = next((i for i, (x, (h, _)) in enumerate(zip(lines, self.rows)) if hash(x) != h), min(len(lines), len(self.rows)))
         if n < len(self.rows):
             if n < self.back[0]:  # 改到更早的（合併卡片會改以前的紀錄）：全部重學
@@ -319,13 +316,10 @@ class Brain:
             return
         st = r["state"]
         stage, start = st.get("stage") or {}, st.get("start")
-        own = own_sub(self.cfg, start=start)[0]  # 用現在標的（技能一樣的那組）：回答之後才標、或改過標記，都還認得出是誰的
-        if own is None:
-            own = st.get("own")
         X = self.matrix([opts[j] for j in ok], state_from_snapshot(self.tree, st, r.get("levels") or self.cfg.get("skill_levels")), stage, start)
         picked = [ok.index(j) for j in picked]
-        key = self._who(stage.get("char"), own, start)
-        new, everyone = (b.learn(X, picked, self.S0, self._f_s0) for b in (self.person(stage, own, start), self.everyone))
+        key = self._who(stage.get("char"), None, start)
+        new, everyone = (b.learn(X, picked, self.S0, self._f_s0) for b in (self.person(stage, None, start), self.everyone))
         if key is not None:
             self.people = {**self.people, key: new}
         self.everyone = everyone
