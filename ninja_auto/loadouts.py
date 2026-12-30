@@ -235,7 +235,7 @@ def history():
 
 
 def char_history():
-    """配裝名稱 → 用它打過的場次最常見的主角（大廳頭像編號 pXXXX）。配裝跟角色綁在一起換"""
+    """配裝名稱 → 用它打過最近一場的主角（大廳頭像編號 pXXXX），換角色後可及時更新"""
     seen = {}
     try:
         for line in (ROOT / "logs" / "runs.jsonl").read_text(encoding="utf-8").splitlines():
@@ -245,10 +245,10 @@ def char_history():
                 continue
             lo, ch = norm(st.get("loadout")), st.get("char")
             if lo and ch:
-                seen.setdefault(lo, Counter())[ch] += 1
+                seen[lo] = ch
     except OSError:
         pass
-    return {k: v.most_common(1)[0][0] for k, v in seen.items()}
+    return seen
 
 
 def char_of(slot=None, start=None, cfg=None, names=None, hist=None):

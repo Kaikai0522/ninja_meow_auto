@@ -69,7 +69,7 @@
 
 ### 每個角色分開學
 
-`Brain.people` 一個角色一份看法（`Belief`）。認角色先看大廳主角頭像編號（`state.stage.char`），以前沒記編號的回答看角色自帶的技能一樣不一樣，之後知道編號就改用編號記（`Brain._who`）。沒回答過的角色先借全部回答一起學的 `Brain.everyone` 當起點，答第一題起就是自己的一份。模擬選卡的角色 = `loadouts.char_of`：這組配裝打過的場次（`runs.jsonl`）的主角，沒打過看技能一樣的組；寫進 `run.char` 和每題的 `state.stage.char`。
+`Brain.people` 一個開場技能組合一份看法（`Belief`），以開場技能集合（`frozenset`）當 key（`Brain._who`）：換角色或造型但開場技能沒變就沿用已學好的選法，開場技能變了才當新組合重學；沒記開場技能時才退回大廳主角頭像編號（`state.stage.char`）。沒回答過的組合先借全部回答一起學的 `Brain.everyone` 當起點，答第一題起就是自己的一份。模擬選卡的角色頭像 = `loadouts.char_of`：這組配裝最近一場（`runs.jsonl`）的主角，沒打過看技能一樣的組；寫進 `run.char` 和每題的 `state.stage.char`。
 
 ## 從模擬選卡學（`Brain.refresh`）
 

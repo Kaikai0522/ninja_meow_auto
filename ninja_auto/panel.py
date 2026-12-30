@@ -1968,7 +1968,8 @@ class Panel(tk.Tk):
         else:
             untrained = self._untrained_recent_char(cfg)
             if untrained:
-                out.append(("最近使用的角色尚未進行模擬選卡", "開啟模擬選卡", lambda c=untrained: self._open_picker(c)))
+                out.append(("最近使用的角色尚未進行模擬選卡", "開啟模擬選卡",
+                            lambda c=untrained: self._open_picker(c if isinstance(c, str) else None)))
         return out
 
     @staticmethod
@@ -2118,7 +2119,7 @@ class Panel(tk.Tk):
             return False
 
     def _untrained_recent_char(self, cfg):
-        """最近一場實戰使用的角色（且在出戰組合有填技能）若從未回答過模擬選卡，回傳該角色編號。
+        """最近一場實戰使用的開場技能（且在出戰組合有填技能）若從未回答過模擬選卡，回傳該角色編號（沒有則 True）。
         只讀 runs.jsonl 尾端 16 KB，並以 mtime 快取，不拖慢每 3 秒檢查"""
         try:
             rmt = RUNS.stat().st_mtime
@@ -2138,33 +2139,32 @@ class Panel(tk.Tk):
             for line in reversed(tail):
                 try:
                     rec = json.loads(line)
-                    if rec.get("char"):
-                        recent_char = rec["char"]
-                        recent_start = frozenset(rec.get("start") or ())
+                    if rec.get("start"):
+                        recent_start = frozenset(rec["start"])
+                        recent_char = rec.get("char")
                         break
                 except ValueError:
                     continue
         except OSError:
             pass
-        # 確認這個角色的開場技能確實有出現在目前出戰組合（避免點開後切不到）
+        # 確認這個組合的開場技能確實有出現在目前出戰組合（避免點開後切不到）
         lo_sets = [frozenset(sk or ()) for sk in (cfg.get("loadout_skills") or {}).values() if sk]
         has_lo = bool(recent_start and any(recent_start == s for s in lo_sets))
         found = False
-        if recent_char and has_lo:
+        if recent_start and has_lo:
             try:
                 with open(SIM_LOG, encoding="utf-8", errors="replace") as f:
                     for line in f:
                         try:
                             st = json.loads(line).get("state") or {}
-                            c = (st.get("stage") or {}).get("char")
-                            if c == recent_char or (not c and recent_start and frozenset(st.get("start") or ()) == recent_start):
+                            if frozenset(st.get("start") or ()) == recent_start:
                                 found = True
                                 break
                         except ValueError:
                             continue
             except OSError:
                 pass
-        res = recent_char if (recent_char and has_lo and not found) else None
+        res = (recent_char or True) if (recent_start and has_lo and not found) else None
         self._untrained_cache = ((rmt, smt, lo_sig), res)
         return res
 

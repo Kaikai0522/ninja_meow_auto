@@ -94,10 +94,9 @@ def exam(real, tree, char, rnd):
     return out, used
 
 
-def a_user(brain, char, rng):
-    """模擬使用者的喜好：從這個角色學到的選法抽一個"""
-    b = brain.people[char]
-    return rng.multivariate_normal(b.m, b.S, method="eigh")
+def a_user(belief, rng):
+    """模擬使用者的喜好：從這組學到的選法抽一個"""
+    return rng.multivariate_normal(belief.m, belief.S, method="eigh")
 
 
 def new_taste(brain, w, k, rng):
@@ -161,11 +160,11 @@ def one_user(char, change, seed):
         quiz.rnd = random.Random(seed)
         quiz.ask()
         rng = np.random.default_rng(seed)
-        w0 = a_user(b, char, rng)
+        w0 = a_user(quiz.person(char), rng)
         w1 = w0 if CHANGES[change] == 0 else new_taste(b, w0, CHANGES[change], rng)
 
         def score(w):
-            m = b.people[char].m
+            m = quiz.person(char).m
             return float(np.mean([len(set(np.argsort(-(X @ w))[:n]) & set(np.argsort(-(X @ m))[:n])) / n for n, X in qs]))
         got, asked, slow = {-1: score(w0)}, [], 0.0
         for i in range(ASK_AT[-1] + 1):
@@ -191,11 +190,16 @@ def main():
     for name, part in (("全部", got), ("最近 400 題", got[-400:])):
         old = [o for _, o in part if o is not None]
         print(f"  {name}：猜中 {np.mean([g for g, _ in part]):.1%}" + (f"（回答當時的程式 {np.mean(old):.1%}）" if old else ""))
-    # 模擬使用者要用這個角色的出戰組合開場、拿他的實戰紀錄來考：現在沒有出戰組合、或沒打過的角色測不了
-    ready = {loadouts.char_of(slot=int(k), cfg=cfg) for k, sk in (cfg.get("loadout_skills") or {}).items()
-             if any(tree.category_of(c) for c in sk or [])}
-    ready &= {q["char"] for qs in sim.Decisions(tree).sync().runs.values() for q in qs}
-    chars = [who for who, p in b.people.items() if p.n >= 50 and who in ready - {None}]
+    # 模擬使用者要用這組的出戰組合開場、拿它的實戰紀錄來考：現在沒有出戰組合、或沒打過的角色測不了
+    real_chars = {q["char"] for qs in sim.Decisions(tree).sync().runs.values() for q in qs}
+    chars = []
+    for k, sk in sorted((cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
+        start = [treemod.ALIAS.get(c, c) for c in sk or [] if tree.category_of(c)]
+        if not start:
+            continue
+        ch = loadouts.char_of(slot=int(k), cfg=cfg)
+        if ch and ch in real_chars and ch not in chars and b.person({"char": ch}, start=start).n >= 50:
+            chars.append(ch)
     if not chars:
         print("沒有「答滿 50 題、有出戰組合、有實戰紀錄」的角色，跳過換選法的測試")
         return

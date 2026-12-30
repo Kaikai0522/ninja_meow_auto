@@ -269,11 +269,10 @@ class Brain:
 
     # ---------- 跟上回答紀錄 ----------
     def _forget(self):
-        self.people = {}  # 誰（大廳頭像編號；不知道編號就用角色自帶的技能）→ 他的看法
-        self.kits = {}    # 角色自帶的技能 → 誰
+        self.people = {}  # 開場技能集合（frozenset；沒有開場技能時退回大廳頭像編號）→ 他的看法
         self.everyone = Belief(self.m0, self.S0)  # 全部角色的回答一起學，只拿來當新角色的起點
         self.rows, self.run = [], None  # 讀過的每一行 (hash, brief 摘要)、最後學的是哪一場
-        self.back = 0, self.people, self.kits, self.everyone  # 那場從第幾行開始、開始之前的樣子
+        self.back = 0, self.people, self.everyone  # 那場從第幾行開始、開始之前的樣子
 
     def refresh(self, cfg):
         """設定、回答有變就跟上：新的回答接著學；有回答被收回（重選上一題）就退回這場開始之前，把這場再學一次"""
@@ -296,7 +295,7 @@ class Brain:
         if n < len(self.rows):
             if n < self.back[0]:  # 改到更早的（合併卡片會改以前的紀錄）：全部重學
                 self._forget()
-            n, self.people, self.kits, self.everyone = self.back
+            n, self.people, self.everyone = self.back
             del self.rows[n:]
         for i in range(n, len(lines)):
             note = {}
@@ -304,7 +303,7 @@ class Brain:
                 r = json.loads(lines[i])
                 note = brief(r)
                 if r.get("run") != self.run:
-                    self.run, self.back = r.get("run"), (i, self.people, self.kits, self.everyone)
+                    self.run, self.back = r.get("run"), (i, self.people, self.everyone)
                 who = self._learn(r)
                 if note and who is not None:
                     note["who"] = who
@@ -325,25 +324,22 @@ class Brain:
             own = st.get("own")
         X = self.matrix([opts[j] for j in ok], state_from_snapshot(self.tree, st, r.get("levels") or self.cfg.get("skill_levels")), stage, start)
         picked = [ok.index(j) for j in picked]
-        old, kit = self._who(stage.get("char"), own, start)
-        key = stage.get("char") or old or kit
+        key = self._who(stage.get("char"), own, start)
         new, everyone = (b.learn(X, picked, self.S0, self._f_s0) for b in (self.person(stage, own, start), self.everyone))
-        self.people = {**{k: b for k, b in self.people.items() if k != old}, key: new}  # 知道編號了就改用編號記
-        self.kits, self.everyone = {**self.kits, kit: key}, everyone
+        if key is not None:
+            self.people = {**self.people, key: new}
+        self.everyone = everyone
         return key
 
     def _who(self, char, own, start):
-        """(誰, 角色自帶的技能)：先看大廳頭像編號；不知道編號、或這個編號還沒回答過，就找角色自帶技能一樣的
-        （以前的回答沒記編號；已經知道是另一個編號的就不是同一個角色）。沒回答過是 None"""
-        kit = frozenset(start or () if own is None else own)
-        if char in self.people:
-            return char, kit
-        key = self.kits.get(kit) if kit else None
-        return (None if char and isinstance(key, str) else key), kit
+        """分組 key：以開場技能集合為準（換角色或造型但開場技能沒變就沿用，開場技能變了才重學）；
+        沒有開場技能時退回大廳頭像編號"""
+        kit = frozenset(treemod.ALIAS.get(c, c) for c in (start or ()) if c)
+        return kit or char or None
 
     def person(self, stage=None, own=None, start=None):
-        """現在這個角色的選法；還沒回答過就是全部回答一起學的"""
-        key = self._who((stage or {}).get("char"), own, start)[0]
+        """現在這個組合的選法；還沒回答過就是全部回答一起學的"""
+        key = self._who((stage or {}).get("char"), own, start)
         return self.people.get(key) or Belief(self.everyone.m, self.S0)
 
     # ---------- 特徵 ----------
@@ -416,15 +412,12 @@ class Brain:
         return belief.learn(X, picked, self.S0, self._f_s0)
 
     def char_stats(self, stage=None, own=None, start=None, recent=50):
-        """這個角色（或全部）的回答題數與最近預測準確率"""
+        """這個組合（或全部）的回答題數與最近預測準確率"""
         filtering = stage is not None or own is not None or start is not None
-        who = self._who((stage or {}).get("char"), own, start)[0] if filtering else None
+        who = self._who((stage or {}).get("char"), own, start) if filtering else None
         if filtering and who is None:
             return {"n": 0, "recent_n": 0, "hit_recent": None, "random": None}
-        def match(r):
-            w = r.get("who")
-            return who is None or w == who or self.kits.get(w) == who
-        rows = [r for _, r in self.rows if r and match(r)]
+        rows = [r for _, r in self.rows if r and (who is None or r.get("who") == who)]
         graded = [r for r in rows if r.get("hit") is not None][-recent:]
         mean = lambda k: round(sum(r[k] for r in graded) / len(graded), 3) if graded else None
         return {"n": len(rows), "recent_n": len(graded), "hit_recent": mean("hit"), "random": mean("random")}
