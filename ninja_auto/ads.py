@@ -602,8 +602,10 @@ class AdRunner:
             if self.wait_home(6, taken):
                 return True
             s = self.cap()
-            if not self.is_exchange(s) or taken(s):   # 剛好這時才領到：同一格已經變成看廣告的，不能再按
+            if not self.is_exchange(s):
                 break
+            if taken(s):   # 剛好這時才領到：同一格已經變成看廣告的，不能再按
+                return True
         self.log("[warn] 免費商品沒有領到，略過")
         return False
 

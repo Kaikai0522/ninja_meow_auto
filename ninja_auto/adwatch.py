@@ -568,11 +568,12 @@ class AdWatch:
                 continue
             seen = seen + 1 if home else 0   # 獎勵視窗會蓋住認畫面用的字，連續兩張都認得出來就是關掉了
             if seen >= 2:
-                if not continue_btn(s):   # 再讀字確認一次：小視窗比不到圖形、標題又沒被蓋住時才看得到
+                c = continue_btn(s)   # 再讀字確認一次：小視窗比不到圖形、標題又沒被蓋住時才看得到
+                if not c:
                     return "ok"
                 seen = 0
                 if self.now() - t_tap >= RETAP:
-                    self.r.tap(*continue_btn(s), 0)
+                    self.r.tap(*c, 0)
                     t_tap = self.now()
         return "popup"
 
@@ -695,7 +696,7 @@ class AdWatch:
                            key=lambda m: (KIND_ORDER.index(m.kind), -m.score))
             cands += [Cand(m.kind, m.x, m.y, CLOSE_TRY, m.score, bool(hit)) for m in order]
             # 使用者按過的：形狀認得的由上面的規則決定（例：Google 的小 × 不能按），這裡只用認不出形狀的
-            hits = self.learned.find(s)
+            hits = self.learned.find(s, self.al.scale)
             cands += [Cand("learned", x, y, CLOSE_TRY, v, bool(hit)) for v, x, y, name in hits if name in self.hits]   # 上一圈也在
             self.hits = {h[3] for h in hits}
         # 按最少次的先按：按了還在 = 那下沒用，換下一個，不要一直按同一點（2026-12-23 擁有者回報）
@@ -865,7 +866,8 @@ class AdWatch:
             self._progress(known.kind if known else None)
             if known:
                 return
-            why = ("沒有按下那一刻的畫面" if u.frame is None
-                   else "" if self.learned.add(u.frame, u.x, u.y) else "已經記過，或那塊看不出按鈕")
+            why = ("廣告關掉了但沒有獎勵" if self.al.last("hidden") and not self.al.last("reward")   # 太早關的：學了會每支都白看，還會分享給別人
+                   else "沒有按下那一刻的畫面" if u.frame is None
+                   else "" if self.learned.add(u.frame, u.x, u.y, self.al.scale) else "已經記過，或那塊看不出按鈕")
         self.r.log(f"[ad  ] 手動點擊（{u.x},{u.y}）沒有記住：{why}" if why
                    else f"[ad  ] 已記住廣告的關閉鈕（{u.x},{u.y}），之後的廣告比得到就自動按")

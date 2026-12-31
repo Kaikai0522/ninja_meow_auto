@@ -6,12 +6,15 @@
   - 新的：照原本的編號（c-3f9a01bc）加進共用資料夾，出現次數不帶過去。使用者更新後本機那份會被換成共用的，紀錄檔不用改。
   - 已經有的：寫進共用資料夾的 aliases.json {本機編號: 共用編號}。使用者更新後 update.py --resume 把紀錄檔的編號改掉。
   - 技能圖示：同資料夾已經有一模一樣的就跳過，檔名撞到就換成 名稱_N.png。
+  - 廣告的關閉鈕（local/ad_close/，見 adlearn.py）→ templates/ad_close/：程式認不出形狀、在角落、知道那台螢幕密度的才收。
+    加 --ads 只收這個，不動卡片、Boss、角色、技能圖示。
 不加 --apply 只列出來，看過沒問題再加 --apply。
 
 指令（在 ninja_auto/ 裡執行）：
   python collect.py 回報_20261209_120000.zip [更多 zip 或資料夾…]
   python collect.py --mine
   python collect.py ... --apply
+  python collect.py --mine --ads --apply
 """
 import shutil
 import sys
@@ -19,6 +22,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import adlearn
 import cards as cm
 import localdata
 import stageinfo as si
@@ -36,7 +40,7 @@ def _sources(args, tmp):
                 z.extractall(d)
             p = d
         local = p / "local" if (p / "local").is_dir() else p
-        if not (local / "cards").exists() and not (local / "skills").exists():
+        if not any((local / d).exists() for d in ("cards", "skills", "ad_close")):
             print(f"[skip] {a}：找不到 local/ 資料夾")
             continue
         if not any(local.rglob("*.png")):  # bugreport.make_report(github=True) 不放圖片
@@ -138,6 +142,27 @@ class Collector:
                 dst_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, dst)
 
+    def ad_buttons(self, local):
+        have = adlearn.Learned(folder=local / "ad_close" / "_none")   # 只看共用的
+        for p in sorted((local / "ad_close").glob("*.png")):
+            ok, why = adlearn.shareable(p)
+            if not ok:
+                print(f"  關閉鈕 {p.name}：{why}，不收")
+                continue
+            x, y, scale, t = adlearn.read(p)
+            if not scale:   # 以前存的沒記。不能拿現在的代替：之後可能改過解析度，標錯了別人就比不到
+                print(f"  關閉鈕 {p.name}：不知道那台電腦的螢幕密度，不收")
+                continue
+            if have.find(adlearn._paste(x, y, t), scale):
+                print(f"  關閉鈕 {p.name}：共用的已經有")
+                continue
+            dst = adlearn.SHARED / f"{'_'.join(p.stem.split('_')[:4])}_s{round(scale * 1000)}.png"
+            print(f"  關閉鈕 {p.name}：新的 → templates/ad_close/{dst.name}")
+            if self.apply:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dst)
+                have.load()
+
     def save(self):
         if not self.apply:
             return
@@ -164,10 +189,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for name, local in _sources(args, tmp):
             print(f"[{name}]")
-            c.cards(local)
-            c.gallery(local, "monsters", "Boss")
-            c.gallery(local, "characters", "角色")
-            c.icons(local)
+            if "--ads" not in sys.argv:
+                c.cards(local)
+                c.gallery(local, "monsters", "Boss")
+                c.gallery(local, "characters", "角色")
+                c.icons(local)
+            c.ad_buttons(local)
         c.save()
     print("已收進共用資料夾，記得 commit。" if apply else "\n只列出來；沒問題的話加 --apply 收進共用資料夾。")
     return 0
