@@ -39,12 +39,19 @@ VANISH = 8              # 按了之後這麼久以內那顆按鈕不見了，算
 JUDGE = 2.0             # 使用者自己按了之後，等多久看有沒有用（這段時間此工具不按，不然不知道是誰關的）
 JUDGE_BLIND = 6         # 沒有紀錄檔時只能看「按完這麼久以內廣告有沒有結束」
 PACE = 1.0              # 一圈多久
+PACE_NEW = 0.3          # 有控制鈕剛出現、還在等它停滿 STEADY 秒時，一圈多久
+LOOK = 0.2              # 等廣告開始、關掉後等獎勵視窗時，隔多久看一次畫面
+RETAP = 1.5             # 遊戲的「觀看廣告」「點擊螢幕繼續」按了之後，過這麼久還在才再按（太快會按到後面的畫面、廣告）
 LOOK_EVERY = 15         # 有紀錄檔時，還是每隔這麼久看一次畫面有沒有回到遊戲（紀錄檔漏掉關閉事件的保險）
 LOOK_AGAIN = 5          # 看到回到遊戲、紀錄檔卻說廣告還開著：過這麼久再看一次還是才信（廣告中偶爾夾一張舊的遊戲畫面）
 GONE_WAIT = 3           # 廣告的頁面關掉這麼久還沒看到關閉事件，也當作關了
 GONE_BACK = 10          # 這樣判斷的，過這麼久沒回到遊戲就當作廣告還在（重開了自己的頁面）
 POPUP_WAIT = 6          # 廣告關掉後，獎勵視窗可能過這麼久才出現（2026-12-25 實測最久 5 秒）；之前看到原本的畫面還不算結束
+READ_AFTER = 3          # 廣告關掉這麼久還沒看到獎勵視窗，才在原本的畫面上也讀字找「點擊螢幕繼續」（讀字一次約 0.6 秒）
+REWARD_WAIT = 15        # 按掉獎勵視窗後最多等多久回到原本的畫面
 BACK_WAIT = 60          # 廣告關掉後最多等多久回到遊戲畫面
+SETTLE_TRY = 4          # 「觀看廣告」確認鈕最多等幾次停住，還是不行就照按（按鈕有動畫、裁小了讀不到字）
+BLIND_AWAY = 4          # 沒有紀錄檔時，連續幾張離開原本的畫面才當作進廣告了
 RESUME_DELAY = 20       # 跳「關閉影片會失去獎勵」、按了繼續觀看：這段時間不再按
 RESUME_LOOK = 10        # 按了控制鈕之後多久內找這個視窗
 SHORT_AD = 10           # 離開原本的畫面不到這麼久就回來、紀錄檔也沒有廣告：不是廣告
@@ -84,9 +91,9 @@ SOUND_TH = 0.8          # 白色遮罩樣板 ad_sound.png：這種喇叭 1.0，�
 SOUND_DX = 21
 SOUND_WAIT = 2          # 新的一段出現幾秒後才按（換段動畫中）
 
-NAMES = {"x": "關閉鈕 ✕", "next": "▶|", "skip": "略過鈕 ▶▶|", "ff": "略過鈕 »", "learned": "記住的關閉鈕", "granted": "獎勵旁的 ✕"}
-KIND_ORDER = ("x", "skip", "ff", "next")
-KINDS = {"x": "x", "next": "next", "skip": "skip", "ff": "ff", "page": "x"}   # Cand.kind → 畫面上是哪種圖形（adbtn）
+NAMES = {"x": "關閉鈕 ✕", "next": "▶|", "skip": "略過鈕 ▶▶|", "ff": "略過鈕 »", "one": "下一頁 ›", "learned": "記住的關閉鈕", "granted": "獎勵旁的 ✕"}
+KIND_ORDER = ("x", "skip", "ff", "one", "next")
+KINDS = {"x": "x", "next": "next", "skip": "skip", "ff": "ff", "one": "one", "page": "x"}   # Cand.kind → 畫面上是哪種圖形（adbtn）
 HISTORY = ROOT / "logs" / "ad_history"
 HISTORY_KEEP = 20       # 最多留幾張圖
 
@@ -126,8 +133,8 @@ def _cont_feat(bgr_or_gray):
     return cv2.morphologyEx(cv2.GaussianBlur(g, (0, 0), 3), cv2.MORPH_TOPHAT, np.ones((35, 35), np.uint8))
 
 
-def continue_btn(s):
-    """獎勵視窗的「點擊螢幕繼續」位置，沒有回 None。先比圖形：視窗小的時候 OCR 會讀錯字
+def continue_btn(s, read=True):
+    """獎勵視窗的「點擊螢幕繼續」位置，沒有回 None。read=False：只比圖形、不讀字（讀字慢，認得出是遊戲原本的畫面時用）。先比圖形：視窗小的時候 OCR 會讀錯字
     （2026-12-26：604 寬讀成「點擊萤幕繼」，領獎勵卡住、重開 2 次後停止），比不到才讀字"""
     if not _CONT:
         t = cv2.imdecode(np.fromfile(str(ROOT / "templates" / "continue.png"), np.uint8), cv2.IMREAD_GRAYSCALE)
@@ -138,7 +145,7 @@ def continue_btn(s):
         _, v, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(_cont_feat(img), tpl, cv2.TM_CCOEFF_NORMED))
         if v >= CONT_TH:
             return x0 + x + tpl.shape[1] // 2, y0 + y + tpl.shape[0] // 2
-    h = _find(_boxes(s[1500:2500], 1500), CONTINUE)
+    h = _find(_boxes(s[1500:2500], 1500), CONTINUE) if read else None
     return _center(h[1]) if h else None
 
 
@@ -285,6 +292,7 @@ class Spot:
 
     def __init__(self, c):
         self.kind, self.x, self.y, self.n, self.unseen, self.hit = c.kind, c.x, c.y, 0, 0, False
+        self.t_unseen = 0.0
         self.frame = None       # 按下去時的畫面（「learned」沒有固定形狀，靠它看按鈕還在不在）
 
 
@@ -317,6 +325,7 @@ class AdWatch:
         self.counts = {}                # 上方像倒數的字 → 第一次看到這個字的時間
         self.hold = self.t_press = 0.0
         self.no_grant = 0               # 連續幾圈沒看到「Reward granted」
+        self.t_grant = 0.0              # 從什麼時候開始沒看到
         self.hits = set()               # 上一圈比得到的樣板（adlearn）
         self.last = None                # 最後按的那一個 Spot
         self.bar = False                # 這一段的進度條滿過
@@ -370,7 +379,7 @@ class AdWatch:
         tap=False：廣告已經在播（測試接手用），不按"""
         self.al.start(0 if tap else 600)
         if tap:
-            self.r.tap(x, y, 1.0)
+            self.r.tap(x, y, 0.3)
         else:
             self.pages = [e.info for e in self.al.events if e.kind == "open"]
         if not self._start():
@@ -408,7 +417,7 @@ class AdWatch:
 
     def _start(self):
         """等廣告開始播，中間有「觀看廣告」確認視窗就按。回傳有沒有開始"""
-        t0, confirms, away = self.now(), 0, 0
+        t0, confirms, away, t_tap, moving = self.now(), 0, 0, 0.0, 0
         while self.now() - t0 < AD_START:
             self._poll()
             if self.al.last("failed"):
@@ -419,24 +428,43 @@ class AdWatch:
             s = self._cap()
             if s is None:
                 continue
-            c = confirm_btn(s) if confirms < 3 else None
+            c = confirm_btn(s) if confirms < 3 and self.now() - t_tap >= RETAP else None
+            if c and moving < SETTLE_TRY and not self._settled(c):   # 視窗還在動：停住再按
+                moving += 1
+                self.sleep(LOOK)
+                continue
             if c:
                 # 有確認視窗的（抽獎「特裝忍者抽卡」2026-12-18）：視窗沒蓋到標題，home 還成立
                 self.r.log("[ad  ] 確認觀看廣告")
-                confirms += 1
-                self.r.tap(*c, 1.0)
-                t0, away = self.now(), 0
+                confirms, moving = confirms + 1, 0
+                self.r.tap(*c, 0.3)
+                t0 = t_tap = self.now()
+                away = 0
                 continue
             if self.r.home(s):
                 away = 0
             else:
-                self.left, away = True, away + 1
-                # 只能看畫面：連續兩張都離開原本的畫面才當作進廣告了。只看一張的話，確認視窗正在淡入、還讀不到按鈕時
+                self.left = True
+                away += self.now() - t_tap >= RETAP   # 剛按確認：視窗還在、還沒再看一次之前不算
+                # 只能看畫面：連續幾張（約 1 秒）都離開原本的畫面才當作進廣告了。只看一張的話，確認視窗正在淡入、還讀不到按鈕時
                 # 就會當成廣告，之後沒有人按確認
-                if not self.al.ok and away >= 2:
+                if not self.al.ok and away >= BLIND_AWAY:
                     return True
-            self.sleep(0.5)
+            self.sleep(LOOK)
         return self.left
+
+    def _settled(self, c):
+        """再截一張，「觀看廣告」按鈕還在同一個位置（只讀那一小塊，很快）"""
+        s = self._cap()
+        if s is None:
+            return False
+        x0, y0 = max(0, c[0] - 300), max(0, c[1] - 80)
+        hit = _find(_boxes(s[y0:c[1] + 80, x0:c[0] + 300], y0, x0), ("觀看廣告",))
+        return hit is not None and all(abs(a - b) <= 8 for a, b in zip(_center(hit[1]), c))
+
+    def _marks(self, s):
+        """畫面角落的控制鈕。單一個「›」只有 Mintegral 的廣告才找（形狀太簡單，別家的廣告內容會比到）"""
+        return adbtn.find(s, one="mintegral" in (self.net or "").lower())
 
     def _loop(self):
         while True:
@@ -465,7 +493,7 @@ class AdWatch:
                 self._help(f"[warn] 廣告超過 {AD_MAX} 秒沒有結束：請在 {HELP_WAIT} 秒內按下廣告的關閉鈕")
             if s is None:
                 continue
-            marks = adbtn.find(s)
+            marks = self._marks(s)
             self._track(s, marks, t)
             top = _boxes(s[:AD_TOP])
             if self.tracks and any(m.kind == "next" for m in marks) and bar_full(s):
@@ -479,7 +507,8 @@ class AdWatch:
             if c and (len(self.presses) < MAX_PRESS or c.kind == "granted"):   # 獎勵旁的 ✕ 另外有次數上限，一定要按
                 self._press(c, s)
                 continue
-            self.sleep(max(0.1, PACE - (self.now() - t)))
+            pace = PACE_NEW if any(k[4] - k[3] < STEADY and k[4] == t for k in self.tracks) else PACE
+            self.sleep(max(0.1, pace - (self.now() - t)))
 
     def _look(self, s):
         """只看畫面：是不是已經回到遊戲。回傳結果，還在廣告回 None"""
@@ -505,28 +534,46 @@ class AdWatch:
         hidden = self.al.last("hidden") is not None
         if self.al.last("failed") and not hidden:
             return "no_ad"
-        t = self.now()
+        t, got, seen = self.now(), getattr(self.r, "got", None), 0
         while self.now() - t < (BACK_WAIT if hidden else GONE_BACK):
             s = self._cap()
-            c = continue_btn(s) if s is not None else None
+            # 回到原本的畫面＝視窗還沒出來，先不讀字；過了 READ_AFTER 還沒結果，可能是小視窗比不到圖形，每次都讀
+            c = continue_btn(s, read=self.now() - t >= READ_AFTER or not self.r.home(s)) if s is not None else None
             if c:
                 return self._reward(c)
+            # 沒有獎勵視窗的地方（作坊、每日運勢、2 倍）：看得出已經拿到了就不用等 POPUP_WAIT
+            seen = seen + 1 if hidden and got and s is not None and got(s) else 0
+            if seen >= 2:
+                return "ok"
             if self.now() - t >= POPUP_WAIT and self.r.at_home():
                 return "ok"
-            self.sleep(0.5)
+            self.sleep(LOOK)
         return "stuck" if hidden else None
 
     def _reward(self, c):
         self.r.log("[ad  ] 領取獎勵")
-        self.r.tap(*c, 1.5)
-        for _ in range(5):
-            if self.r.at_home():
-                return "ok"
-            c = continue_btn(self.r.cap())
+        self.r.tap(*c, 0)
+        t0 = t_tap = self.now()
+        seen = 0
+        while self.now() - t0 < REWARD_WAIT:
+            self.sleep(LOOK)
+            s = self.r.cap()
+            home = self.r.home(s)
+            c = continue_btn(s, read=not home)
             if c:
-                self.r.tap(*c, 1.5)
-            else:
-                self.sleep(1)
+                seen = 0
+                if self.now() - t_tap >= RETAP:
+                    self.r.tap(*c, 0)
+                    t_tap = self.now()
+                continue
+            seen = seen + 1 if home else 0   # 獎勵視窗會蓋住認畫面用的字，連續兩張都認得出來就是關掉了
+            if seen >= 2:
+                if not continue_btn(s):   # 再讀字確認一次：小視窗比不到圖形、標題又沒被蓋住時才看得到
+                    return "ok"
+                seen = 0
+                if self.now() - t_tap >= RETAP:
+                    self.r.tap(*continue_btn(s), 0)
+                    t_tap = self.now()
         return "popup"
 
     def _help(self, msg):
@@ -566,7 +613,9 @@ class AdWatch:
             else:
                 continue
             q.unseen = 0 if seen else q.unseen + 1
-            if q.unseen == 2:
+            if q.unseen == 1:
+                q.t_unseen = t
+            if q.unseen >= 2 and t - q.t_unseen >= PACE * 0.9:   # 一圈有時只有 PACE_NEW：也要看隔了多久，閃一下不算
                 if q is self.last and not q.hit and t - self.t_press <= VANISH:   # 沒有按鈕音效（網頁畫的按鈕），但有用
                     self.wasted -= 1
                     self._progress(q.kind)
@@ -632,7 +681,9 @@ class AdWatch:
             cands += self._granted(hit, marks)
         else:
             self.no_grant += 1
-            if self.no_grant == 3 and any(q.kind == "granted" for q in self.tries):   # 膠囊不見了（換下一段、跳到別的畫面）
+            if self.no_grant == 1:
+                self.t_grant = t
+            if self.no_grant >= 3 and t - self.t_grant >= PACE * 1.8 and any(q.kind == "granted" for q in self.tries):   # 膠囊不見了（換下一段、跳到別的畫面）
                 self.tries = [q for q in self.tries if q.kind != "granted"]
                 self._progress()
         if len(self.pages) > 1 and self.pages[-1] != self.pages[0]:   # 廣告自己開了一頁（商品網頁）蓋在上面：按它的 ✕ 回到廣告
@@ -809,7 +860,7 @@ class AdWatch:
         """使用者那一下有用：重新計時；此工具認不出形狀的按鈕就記住。why = 不記的原因"""
         if u.frame is not None and (continue_btn(u.frame) or self.r.home(u.frame)):
             return                       # 按的是遊戲的畫面（「點擊螢幕繼續」）
-        known = u.frame is not None and next((m for m in adbtn.find(u.frame) if same_btn((u.x, u.y), (m.x, m.y))), None)
+        known = u.frame is not None and next((m for m in self._marks(u.frame) if same_btn((u.x, u.y), (m.x, m.y))), None)
         if not why:
             self._progress(known.kind if known else None)
             if known:

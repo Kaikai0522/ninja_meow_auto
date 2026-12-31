@@ -760,8 +760,8 @@ class Window:
         time.sleep(0.06)
         u.PostMessageW(h, 0x0202, 0, lp)  # WM_LBUTTONUP
 
-    def swipe(self, x0, y0, x1, y1, dur=0.5):
-        """按住拖曳（捲動文字框用）；座標同 tap 是截圖座標"""
+    def swipe(self, x0, y0, x1, y1, dur=0.5, hold=0.15):
+        """按住拖曳（捲動文字框用）；座標同 tap 是截圖座標。hold = 放開前停幾秒（作坊頁要 0.5 才完全不會再滑）"""
         u, h = self.u, self._hwnd()
         cw, ch = self._client()
         if self.surf:
@@ -779,7 +779,7 @@ class Window:
         for x, y in pts[1:]:
             time.sleep(dur / n)
             u.PostMessageW(h, 0x0200, 1, (y << 16) | x)  # WM_MOUSEMOVE（按著左鍵）
-        time.sleep(0.15)  # 停一下再放開，不然會變成甩動慣性捲很遠
+        time.sleep(hold)  # 停一下再放開，不然會變成甩動慣性捲很遠
         u.PostMessageW(h, 0x0202, 0, (pts[-1][1] << 16) | pts[-1][0])
 
 

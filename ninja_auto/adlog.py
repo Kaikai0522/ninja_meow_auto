@@ -103,10 +103,15 @@ def ad_on(path=None, now=None):
     with _open_shared(path or PATH) as f:
         f.seek(max(0, f.seek(0, 2) - FIRST_READ))
         lines = f.read().splitlines()
+    # 模擬器的時鐘可能跟這台電腦不一樣（同 AdLog.poll）：最新一行當作剛剛寫的，換算成這台電腦的時間。
+    # 比現在早 FRESH 秒以上是沒有在寫，不是時鐘差，不換算
+    newest = max((_epoch(m) for m in map(_LINE.match, lines[-50:]) if m), default=now)
+    fix = now - newest if now - newest < FRESH else 0.0
     for line in reversed(lines):
         e = parse(line)
-        if not e or e.t > now:
+        if not e:
             continue
+        e = e._replace(t=min(now, e.t + fix))
         if e.kind == "shown":   # 太久以前的不算：播到一半遊戲被關掉就不會有 hidden
             return now - e.t <= ON_MAX
         if e.kind in ("hidden", "failed"):

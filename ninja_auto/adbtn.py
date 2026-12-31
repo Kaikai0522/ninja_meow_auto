@@ -8,6 +8,8 @@
 - 控制鈕一定在左上角、右上角，畫面中間像 ✕ 的東西是廣告內容。
 - ✕ 是單色的（白、黑、灰）。廣告裡遊戲畫面的「⚔」形狀很像 ✕（0.85），但刀柄是黃色的。
 
+單一個「›」（Mintegral 的下一頁）形狀太簡單，廣告內容、「»」裡都比得到，所以要 find(one=True) 才找。
+
 find() 回傳 Mark 的清單，座標都是寬 1440。
 """
 from collections import namedtuple
@@ -17,7 +19,7 @@ import numpy as np
 
 from scaling import BASE_W, scaled  # noqa: F401（adlearn、ads 從這裡拿）
 
-# kind = "x"／"next"（▶|）／"skip"（▶▶|）／"ff"（»）；size = 圖形的高；score = 跟標準圖形的相似度；light = 亮的圖形（白 ✕）或暗的（黑 ✕）；
+# kind = "x"／"next"（▶|）／"skip"（▶▶|）／"ff"（»）／"one"（›）；size = 圖形的高；score = 跟標準圖形的相似度；light = 亮的圖形（白 ✕）或暗的（黑 ✕）；
 # contrast = 圖形和旁邊的平均亮度差
 Mark = namedtuple("Mark", "kind x y size score light contrast")
 
@@ -43,13 +45,14 @@ def _shape(kind, h, thick=0.14, ss=8):
         r = t // 2
         cv2.line(m, (r, r), (W - 1 - r, H - 1 - r), 255, t)
         cv2.line(m, (W - 1 - r, r), (r, H - 1 - r), 255, t)
-    elif kind == "ff":
-        # 量自實機：寬/高 1.27，線粗 0.2，兩個「>」相隔 0.68
+    elif kind in ("ff", "one"):
+        # 量自實機：寬/高 1.27，線粗 0.2，兩個「>」相隔 0.68；單一個「›」的形狀一樣
+        n = 2 if kind == "ff" else 1
         t = round(0.19 * H)
         r, step, tip = t // 2, round(0.67 * H), round(0.52 * H)
-        W = step + tip + t // 2
+        W = (n - 1) * step + tip + t // 2
         m = np.zeros((H, W), np.uint8)
-        for i in range(2):
+        for i in range(n):
             x = i * step
             cv2.polylines(m, [np.int32([[x + r, r], [x + tip - r // 2, H // 2], [x + r, H - 1 - r]])], False, 255, t)
     else:
@@ -81,8 +84,8 @@ def _tpl(kind, h, thick):
     return _high(big, h)[h * 2:-h * 2, h * 2:-h * 2], m
 
 
-VARIANTS = {COARSE: (("x", 0.14), ("next", 0), ("skip", 0), ("ff", 0)),   # 粗找只要一種粗細
-            FINE: (("x", 0.10), ("x", 0.20), ("next", 0), ("skip", 0), ("ff", 0))}
+VARIANTS = {COARSE: (("x", 0.14), ("next", 0), ("skip", 0), ("ff", 0), ("one", 0)),   # 粗找只要一種粗細
+            FINE: (("x", 0.10), ("x", 0.20), ("next", 0), ("skip", 0), ("ff", 0), ("one", 0))}
 _T = {}
 
 
@@ -163,8 +166,8 @@ def _colored(img, m):
     return float(((a.max(2) - a.min(2))[on] > CHROMA).mean()) if on.any() else 0.0
 
 
-def find(img, sizes=SIZES, th=TH):
-    """img = 寬 1440 的畫面（BGR）。回傳角落的控制鈕 [Mark]，分數高的在前"""
+def find(img, sizes=SIZES, th=TH, one=False):
+    """img = 寬 1440 的畫面（BGR）。回傳角落的控制鈕 [Mark]，分數高的在前。one = 也找單一個「›」"""
     g = cv2.cvtColor(img[:TOP], cv2.COLOR_BGR2GRAY).astype(np.float32)
     rough = []
     for size in sizes:
@@ -176,6 +179,8 @@ def find(img, sizes=SIZES, th=TH):
             b = cv2.resize(b, None, fx=k, fy=k, interpolation=cv2.INTER_LINEAR if k > 1 else cv2.INTER_AREA)
             hi = _high(b, COARSE)
             for kind, t, _ in _templates(COARSE):
+                if kind == "one" and not one:
+                    continue
                 if hi.shape[0] < t.shape[0] or hi.shape[1] < t.shape[1]:
                     continue
                 r = np.abs(_ncc(hi, t))
