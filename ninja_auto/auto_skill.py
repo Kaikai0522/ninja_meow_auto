@@ -2774,8 +2774,8 @@ def run(cfg, adv_flag=False, ads_flag=False):
         if rs is not None:
             if kind in ("result", "fail", "lobby", "clear"):
                 rs.end(kind, res.get("stars"))
-            elif shown_battle and battle and (not rs.active or rs.outcome and time.time() - rs.outcome_t > 60):
-                rs.begin()
+            elif shown_battle and battle:
+                rs.enter()
             if kind is None and battle and res.get("slots"):
                 rs.on_bar(res["slots"], res.get("bar_icons"), res.get("lit", 1.0) >= cfg.get("ult_lit_min", 0.2),
                           res.get("bar_nums") if res.get("lit", 0) >= NUM_LIT else None)
@@ -3508,6 +3508,9 @@ def run(cfg, adv_flag=False, ads_flag=False):
                         print(f"[warn] 卡片存檔失敗：{e}")
 
             if rs is not None:  # 卡片 → 技能樹節點；出了某系列的升級卡 = 已經有那個系列
+                # 有的帳號一進關（00:00）就出第一組卡，比「連續 5 張戰鬥畫面」早：這裡就要開始新的一場，
+                # 不然第一張卡沒記到，選的新技能還會被當成開場技能（2026-12-31 問題回報：50 場有 44 場）
+                rs.enter()
                 for c in cards:
                     c["node"] = rs.node_of(c)
                 # 資料庫還沒有的卡（第一次出現，點完才存）：點之前先讀標題/等級/效果對技能樹節點，
@@ -3554,11 +3557,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
             i = None
             if br is not None and rs is not None:  # 1. 依局面（技能樹＋這場狀態＋模擬選卡學到的偏好）
                 br.refresh(cfg)
-                if rs.active:
-                    i, out = br.choose(cards, rs.state, rs.start_guess(), rs.stage, rs.own())
-                else:  # 程式啟動時已經在戰鬥中、還沒抓到這場的狀態：當作什麼都還沒學
-                    import tree as treemod
-                    i, out = br.choose(cards, treemod.TreeState(rs.tree, cfg.get("skill_levels") or {}))
+                i, out = br.choose(cards, rs.state, rs.start_guess(), rs.stage, rs.own())
                 how, msg = "context", "依局面 " + brainmod.explain(out, [brainmod.card_label(br.tree, c) for c in cards]) + " →"
             if i is not None:
                 pass

@@ -177,16 +177,18 @@ class RunState:
         self.stage = None
         self.info_cache = {}       # 第幾關 → 「?」讀到的妖魔：重複進入同一關時不會再點「?」，靠這個補上這場的妖魔
         self.speed = speedwatch.SpeedWatch(_last_speeds(speedwatch.RUNS))  # 戰鬥速度有沒有比平常慢很多
-        self.live = {}             # begin 會重設；戰鬥畫面比 begin 早出現，UltTrigger 那時就會讀（2026-12-23 一進戰鬥就當掉）
+        self._reset()
 
     # ---------- 一場的開始 / 結束 ----------
-    def begin(self):
-        self.finish()
-        self.active = True
-        self.speed.new_run()
-        self.run_id = time.strftime("%m%d-%H%M%S")
-        self.t0 = time.time()
-        self.partial = not self.ever_ended
+    def _reset(self):
+        """一場的狀態全部回到預設值。__init__ 也要呼叫：程式開啟後，選卡、戰鬥、過關畫面都可能比第一次 begin 早出現，
+        那時就會讀這些欄位（2026-12-23 的 live、2026-12-30 的 has_ult 都因此當掉）。這場的新欄位一律加在這裡，不要加在 begin"""
+        self.run_id = ""
+        self.t0 = 0.0
+        self.partial = True          # 不是從頭看到的一場
+        self.char = None             # 主角頭像編號
+        self.known_start = None      # 這個角色以前的開場技能
+        self.loadout_start = None    # 這場帶的配裝填的技能
         self.state = treemod.TreeState(self.tree, self.cfg.get("skill_levels") or {})
         self.start = None            # 開場技能（系列名，網站寫法）
         self.start_from = None       # "bar"（技能欄認出來的）/ "history"（這個角色以前的）
@@ -199,10 +201,7 @@ class RunState:
         self.offer_proof = []        # 出過升級卡（資料庫認得的卡）的系列，照看到的順序：這場一定有
         self.start_extra = []        # 出卡證明是開場、但原本的開場還有沒證實的（不知道哪個錯）：先另外放，不寫紀錄、不對配裝
         self.unknown_pick = False    # 這場有不知道選了什麼的卡（你自己選）：出卡分不出是開場的還是選到的
-        # 這場選到角色大招卡了（自動放大招只在選到後才按）。上一場結束後、這場開始前選到的也算（陰陽之鏡入場馬上選卡）
-        self.has_ult = self.ult_pick_t > self.end_t
-        if self.has_ult:
-            print("[ult ] 這場開始前已選到角色大招卡，之後可以自動施放")
+        self.has_ult = False         # 這場選到角色大招卡了（自動放大招只在選到後才按）
         self.lit_streak = []
         self.slot_known = {}         # 第幾格 → 系列：選了升級卡後只有那格的升級次數變了（確定，不再投票）
         self.num_hist = deque(maxlen=NUM_FRAMES)  # 最近幾張技能欄的升級次數白字遮罩
@@ -219,6 +218,24 @@ class RunState:
         self.end_stable = False      # 連續兩次讀到一樣的傷害量（數字跳完了）
         self.events = []             # [(秒, 事件)]：wheel = Boss 轉盤、ult = 放角色大招
         self.shots = {}              # 證據截圖 {種類: 路徑}
+
+    def enter(self):
+        """看到這場的畫面（戰鬥或選卡）：還沒開始就開始新的一場；看過結算後 60 秒內不算（離開結算的過場）"""
+        if not self.active or self.outcome and time.time() - self.outcome_t > 60:
+            self.begin()
+
+    def begin(self):
+        self.finish()
+        self._reset()
+        self.active = True
+        self.speed.new_run()
+        self.run_id = time.strftime("%m%d-%H%M%S")
+        self.t0 = time.time()
+        self.partial = not self.ever_ended
+        # 上一場結束後、這場開始前選到的大招卡也算（陰陽之鏡入場馬上選卡）
+        self.has_ult = self.ult_pick_t > self.end_t
+        if self.has_ult:
+            print("[ult ] 這場開始前已選到角色大招卡，之後可以自動施放")
         ns = self.next_stage
         self.stage = {k: v for k, v in ns.items() if k != "t"} if ns and time.time() - ns.get("t", 0) < 900 else None
         self.next_stage = {}
@@ -546,24 +563,31 @@ class RunState:
                 for r, k, f in zip(rows, idx, fams)]
 
     def _resolve_start(self):
-        """開場技能：第一次選卡前技能欄上的系列；選卡前沒看清楚的話，用「欄上的格數 − 這場選的新系列數」"""
+        """開場技能：第一次選卡前技能欄上的系列；選卡前沒看清楚的話，扣掉這場選的新系列（新系列都排在開場後面）"""
         if not self.picks and self.bar_frames < START_FRAMES:  # 還沒選過卡：多看幾張，第 2 格可能比較晚認出來
             return
         fams = self.bar_families()
-        n = len(fams) - sum(1 for p in self.picks if p.get("root"))
+        got = self._got()
+        opened = self._confirmed_n() - len(got)  # 開場有幾格：技能欄實際格數 − 這場選的新系列
+        # 認得出新系列在第幾格，它前面的都是開場；認不出來（還在冷卻、沒樣板）就最多取開場的格數，
+        # 不能直接用認出的格數去扣：新系列那格沒認出來時會把開場的也扣掉
+        n = next((i for i, f in enumerate(fams) if f in got), min(len(fams), opened))
         if self.picks and self.bar_frames - self.pick_frame < START_FRAMES \
-                and not (self.known_start and n >= len(self.known_start)):
+                and not (self.known_start and n >= max(len(self.known_start), opened)):
             # 第一次選卡時還沒認出（或只認出一部分）：選卡後再看 START_FRAMES 張技能欄才放棄。
             # 只有一般戰鬥畫面才會呼叫 on_bar，選卡/轉盤畫面不算張數，等選完卡回到戰鬥才繼續數。
-            # 已經認出跟這個角色以前一樣多格就不用等（2026-12-08 使用者要求；以前第一次選卡就直接用以前的，
+            # 開場的格子都認出來、而且跟這個角色以前一樣多格就不用等（2026-12-08 使用者要求；以前第一次選卡就直接用以前的，
             # 第 201 關進戰鬥 1 秒就選卡，技能欄還沒看到 3 次）
             return
-        if n <= 0:
+        # 選過卡、開場還有格子沒認出來，認得的又都在這個角色以前的開場技能裡：以前的比較完整
+        short = self.picks and n < opened and self.known_start and len(self.known_start) > n \
+            and set(fams[:max(n, 0)]) <= set(self.known_start)
+        if n <= 0 or short:
             if self.picks and self.known_start:  # 技能欄認不出來（特殊角色的技能是特殊造型）：用這個角色以前的
                 self.start, self.start_from = self.known_start, "history"
                 for c in self.start:
                     self.state.add_family(c)
-                print(f"[run ] 技能欄認不出開場技能，用角色 {self.char} 以前的：{'+'.join(self.start)}")
+                print(f"[run ] 技能欄認不出{'全部' if n > 0 else ''}開場技能，用角色 {self.char} 以前的：{'+'.join(self.start)}")
             return
         self.start, self.start_from = fams[:n], "bar"
         for c in self.start:
