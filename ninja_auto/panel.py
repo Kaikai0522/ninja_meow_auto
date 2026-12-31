@@ -2363,7 +2363,7 @@ class Panel(tk.Tk):
         self._refresh_ads()
 
     def _link_card(self, page):
-        """「攔截廣告網頁」卡片（linkguard.py）：廣告開的 Google Play 下載頁不讓瀏覽器彈出。
+        """「攔截廣告網頁」卡片（linkguard.py）：廣告開的網頁不讓瀏覽器彈出。
         2026-12-20 擁有者要求做成按鈕、按了先說明會影響什麼、要有解除；擁有者選的文字"""
         box = Box(page)
         box.pack(fill="x")
@@ -2372,7 +2372,7 @@ class Panel(tk.Tk):
         left = tk.Frame(line, bg=C["card"])
         left.pack(side="left", fill="x", expand=True)
         tk.Label(left, text="攔截廣告網頁", bg=C["card"], fg=C["text"], font=F(11, "bold"), anchor="w").pack(fill="x")
-        tk.Label(left, text="廣告開啟的 Google Play 下載頁不再彈出瀏覽器", bg=C["card"], fg=C["hint"], font=F(9),
+        tk.Label(left, text="觀看廣告時，瀏覽器不再自動彈出", bg=C["card"], fg=C["hint"], font=F(9),
                  anchor="w").pack(fill="x")
         self.link_status = tk.Label(left, text="", bg=C["card"], fg=C["hint"], font=F(10), anchor="w")
         self.link_status.pack(fill="x", pady=(d(6), 0))
@@ -2409,7 +2409,7 @@ class Panel(tk.Tk):
         win.resizable(False, False)
         tk.Label(win, text="啟用攔截廣告網頁？", bg=C["bg"], fg=C["text"], font=F(12, "bold")).pack(anchor="w")
         # 第二段紅字粗體（2026-12-20 擁有者要求）：忘了解除就刪資料夾，所有程式的連結都打不開
-        for t, fg, bold in (("啟用後，所有程式開啟的連結都會先經過此工具，只攔截 Google Play 遊戲開啟的下載頁，"
+        for t, fg, bold in (("啟用後，所有程式開啟的連結都會先經過此工具，只攔截遊戲廣告開啟的網頁，"
                              "其他連結照常開啟（約慢 0.1 秒）。", C["text"], False),
                             ("搬移或刪除此工具的資料夾前請先按「解除」，否則連結將無法開啟。", C["err"], True)):
             tk.Label(win, text=t, bg=C["bg"], fg=fg, font=F(10, "bold") if bold else F(10), wraplength="4.6i",

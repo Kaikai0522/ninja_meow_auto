@@ -119,12 +119,14 @@
 
 擁有者要「完全不要彈出」。Google Play 遊戲這邊查過沒有開關：`Service.exe.config` 的設定都看過，沒有跟開網頁有關的；功能旗標（`PhenotypeFlagOverrideJson`）找不到相關旗標；`ServiceLib.dll` 會主動把瀏覽器叫到前景（「Unable to bring {0} browser window into foreground」）。改它的 DLL 或開開發者 adb 都要管理員權限、更新會被蓋掉，不做。
 
-改在 Windows 開網址這一步攔：`python linkguard.py --install` 把預設瀏覽器 ProgId（http/https UserChoice，例：`ChromeHTML`）的開網址指令在 `HKCU\Software\Classes\<ProgId>\shell\open\command` 另外登記一份，指到 `.venv\Scripts\pythonw.exe linkguard.py --open <ProgId> "%1"`（HKCU 蓋過 HKLM，不用管理員；UserChoice 不動）。原本的指令和登錄型別（REG_EXPAND_SZ 開的時候要展開變數、還原照原型別寫回）存 `local/linkguard.json`；裝之前先用 `--check` 試跑一次 pythonw，跑不起來就不裝（不然所有連結都打不開）。開網址時：Play 商店網址、而且 Service.log 最近 15 秒寫了一模一樣網址的「Opening browser with URL」才丟掉（記 `logs/blocked_links.log`），其他照原本的指令開（`%1` 原封不動代進去，出錯也照開）。`--uninstall` 還原（只刪自己建的機碼；`local/linkguard.json` 不見了也還原得了：登錄還指向此工具的 ProgId 刪掉 HKCU 的指令、回到 HKLM 原本的）、`--status` 看狀態。
+改在 Windows 開網址這一步攔：`python linkguard.py --install` 把預設瀏覽器 ProgId（http/https UserChoice，例：`ChromeHTML`）的開網址指令在 `HKCU\Software\Classes\<ProgId>\shell\open\command` 另外登記一份，指到 `.venv\Scripts\pythonw.exe linkguard.py --open <ProgId> "%1"`（HKCU 蓋過 HKLM，不用管理員；UserChoice 不動）。原本的指令和登錄型別（REG_EXPAND_SZ 開的時候要展開變數、還原照原型別寫回）存 `local/linkguard.json`；裝之前先用 `--check` 試跑一次 pythonw，跑不起來就不裝（不然所有連結都打不開）。開網址時：Service.log 最近 15 秒寫了一模一樣網址的「Opening browser with URL」（確定是遊戲開的），而且是 Play 商店網址、或正在播廣告（`adlog.ad_on`）才丟掉（記 `logs/blocked_links.log`，寫不進去也照擋），其他照原本的指令開（`%1` 原封不動代進去，判斷時出錯也照開）。`--uninstall` 還原（只刪自己建的機碼；`local/linkguard.json` 不見了也還原得了：登錄還指向此工具的 ProgId 刪掉 HKCU 的指令、回到 HKLM 原本的）、`--status` 看狀態。
 
-- **面板按鈕**（2026-12-20 擁有者要求、選的文字）：「看廣告」頁最下面橫跨兩欄的卡片「攔截廣告網頁／廣告開啟的 Google Play 下載頁不再彈出瀏覽器／狀態：已啟用・未啟用」，右邊「啟用」（未啟用時）或「解除」。按「啟用」先跳確認視窗「啟用攔截廣告網頁？」說明影響（所有程式開的連結都先經過此工具、約慢 0.1 秒；搬移或刪除資料夾前先按「解除」，這句用錯誤色 `C["err"]` 粗體，擁有者要求要讓人記得解除），按「確定啟用」才裝；「解除」直接還原。失敗跳錯誤視窗列出原因。狀態看 `linkguard.active()`：`local/linkguard.json` 或目前預設瀏覽器裡還有任何一個 ProgId 被接手就算已啟用、給「解除」（預設瀏覽器換過、只裝好一部分時，只看 `installed()` 會顯示未啟用，使用者以為沒裝就刪資料夾）。開原本的瀏覽器指令前呼叫 `AllowSetForegroundWindow(ASFW_ANY)`，把 Windows 給這支程式的前景權限交給瀏覽器，不然一般連結只會在背景開。
+- **面板按鈕**（2026-12-20 擁有者要求、選的文字）：「看廣告」頁最下面橫跨兩欄的卡片「攔截廣告網頁／觀看廣告時，瀏覽器不再自動彈出／狀態：已啟用・未啟用」，右邊「啟用」（未啟用時）或「解除」。按「啟用」先跳確認視窗「啟用攔截廣告網頁？」說明影響（所有程式開的連結都先經過此工具、約慢 0.1 秒；搬移或刪除資料夾前先按「解除」，這句用錯誤色 `C["err"]` 粗體，擁有者要求要讓人記得解除），按「確定啟用」才裝；「解除」直接還原。失敗跳錯誤視窗列出原因。狀態看 `linkguard.active()`：`local/linkguard.json` 或目前預設瀏覽器裡還有任何一個 ProgId 被接手就算已啟用、給「解除」（預設瀏覽器換過、只裝好一部分時，只看 `installed()` 會顯示未啟用，使用者以為沒裝就刪資料夾）。開原本的瀏覽器指令前呼叫 `AllowSetForegroundWindow(ASFW_ANY)`，把 Windows 給這支程式的前景權限交給瀏覽器，不然一般連結只會在背景開。
 - **在 Claude 桌面版裡跑 `--install` 沒用**：它的 HKCU 修改只有它自己看得到，要在一般終端機（或面板按鈕）裝。
 - 專案資料夾搬走或刪掉前要先 `--uninstall`，不然所有程式的連結都打不開。
-- 擁有者電腦已裝（2026-12-20，Chrome）。實測（假的 Service.log + 開 Play 網址）：擋掉、前景沒變、瀏覽器沒出現；一般網址照常開。還沒遇到真的廣告確認 Service.exe 也是走這條（它若改用別的方式開就擋不到，沒有後備）。
+- 擁有者電腦已裝（2026-12-20，Chrome）。實測（假的 Service.log + 開 Play 網址）：擋掉、前景沒變、瀏覽器沒出現；一般網址照常開。真的廣告也走這條：到 2026-12-31 擋了 240 多次。
+- **廣告也會開購物網站**（2026-12-31 擁有者回報）：Pangle 廣告播到第 22 秒開蝦皮商品頁，以前只擋 Play 商店所以跳出來。現在播廣告時遊戲開的網頁不管哪個網站都擋；沒在播廣告時照開，那是使用者自己在遊戲裡點的公告、客服。有沒有在播看 AndroidSerial.log 廣告套件的 `shown`／`hidden`（不看 `gone`：廣告自己開的商品頁關掉時也有），關掉後 3 秒內也算，出現超過 10 分鐘就不算（遊戲中途被關掉不會有 `hidden`）。讀不到這個檔時只擋 Play 商店。當天的紀錄：遊戲開的 21 個網頁全部是播廣告時開的。
+- **漏擋先看 `logs/blocked_links.log`**：放行的 Play 商店頁（附原因）和遊戲開的其他網站（不記 `?` 後面）也記在這裡，使用者自己開的一般連結不記。網頁跳出來、這裡卻沒有那次＝Windows 沒有經過此工具。2026-12-31 04:44:40 漏了一次（同一個網址 6 分鐘前有擋到）：Service.log 有寫、Chrome 0.46 秒後開了分頁，用當時的紀錄重跑判斷是該擋，流程重跑約 1,700 次沒有誤放行，Service.log 寫入延遲最多 0.02 秒。當時放行不留紀錄，原因沒查出來，所以補上。
 - 不會自動裝：協作者要用就自己按面板的「啟用」。
 
 ## 「點擊螢幕繼續」

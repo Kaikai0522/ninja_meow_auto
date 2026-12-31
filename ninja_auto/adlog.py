@@ -23,6 +23,8 @@ FRESH = 90             # 最後一行比現在早這麼多秒 = 沒有在寫了�
 LAG = 0.42             # 寫進紀錄檔後多久讀得到（實測 0.41～0.46 秒）
 FIRST_READ = 1 << 20   # 開始看的時候往回讀多少，確認有在寫
 MAX_READ = 8 << 20     # 一次最多讀多少（久沒讀時只讀最後這些）
+ON_MAX = 600           # ad_on：廣告出現超過這麼多秒就不算還在播
+ON_AFTER = 3           # ad_on：廣告關掉後這麼多秒內還算
 SCALE_READ = 256 << 20 # 找螢幕密度最多往回找多少（開機時才寫，可能在很前面）
 
 # kind：shown（info = 廣告商）、hidden、reward、clicked、failed（播不出來）、load_failed（下一支沒載到）、open（info = 頁面名稱）、
@@ -92,6 +94,26 @@ def _epoch(m):
         return t if t < time.time() + 86400 else time.mktime((now.tm_year - 1, mo, d, h, mi, s, 0, 0, -1)) + ms / 1000
     except (ValueError, OverflowError):
         return time.time()
+
+
+def ad_on(path=None, now=None):
+    """現在是不是正在播廣告（含剛關掉 ON_AFTER 秒內：有的廣告關掉時才開網頁）。linkguard.py 開網址時用。讀不到檔丟 OSError。
+    看廣告套件的 shown／hidden，不看 open／gone：廣告自己開的商品頁關掉時也有 gone，那時廣告還在播"""
+    now = time.time() if now is None else now
+    with _open_shared(path or PATH) as f:
+        f.seek(max(0, f.seek(0, 2) - FIRST_READ))
+        lines = f.read().splitlines()
+    for line in reversed(lines):
+        e = parse(line)
+        if not e or e.t > now:
+            continue
+        if e.kind == "shown":   # 太久以前的不算：播到一半遊戲被關掉就不會有 hidden
+            return now - e.t <= ON_MAX
+        if e.kind in ("hidden", "failed"):
+            return e.kind == "hidden" and now - e.t <= ON_AFTER
+        if now - e.t > ON_MAX:
+            return False
+    return False
 
 
 class AdLog:

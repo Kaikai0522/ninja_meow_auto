@@ -1,4 +1,4 @@
-"""從源頭攔截廣告開的 Play 商店網頁（2026-12-20 擁有者要求：全螢幕看影片時瀏覽器也會跳出來）。
+"""從源頭攔截廣告開的網頁（2026-12-20 擁有者要求：全螢幕看影片時瀏覽器也會跳出來）。
 
 Google Play 遊戲電腦版（Service.exe）收到廣告的開網頁請求就交給 Windows 預設瀏覽器開、還主動把瀏覽器叫到前景，
 它自己沒有關掉的設定（Service.exe.config、功能旗標都查過，見 docs/dev/ads.md）。所以改在 Windows 開網址這一步：
@@ -6,12 +6,15 @@ Google Play 遊戲電腦版（Service.exe）收到廣告的開網頁請求就交
 - `--install`：預設瀏覽器的 ProgId（http/https 的 UserChoice，例：ChromeHTML）在 HKCU\\Software\\Classes 底下
   另外登記開網址的指令，指到這支程式（HKCU 蓋過 HKLM，不用管理員權限；UserChoice 不動，預設瀏覽器不變）。
   原本的指令存在 local/linkguard.json。
-- 開網址時（`--open ProgId 網址`）：網址是 Play 商店頁、而且 Service.log 最近 RECENT 秒內寫了
-  「Opening browser with URL <一模一樣的網址>」（確定是遊戲開的）就丟掉、記在 logs/blocked_links.log；
-  其他一律照原本的指令開（出任何錯也照開，不能讓連結打不開）。
+- 開網址時（`--open ProgId 網址`）：Service.log 最近 RECENT 秒內寫了「Opening browser with URL <一模一樣的網址>」
+  （確定是遊戲開的），而且網址是 Play 商店頁、或正在播廣告（`adlog.ad_on`），就丟掉、記在 logs/blocked_links.log；
+  沒在播廣告時開的其他網站是使用者自己在遊戲裡點的（公告、客服），照開。
+  其他一律照原本的指令開（判斷時出任何錯也照開，不能讓連結打不開；判斷好要擋的，紀錄寫不進去也照擋）。
+  放行的也記在同一個檔，只記 Play 商店頁（附沒擋的原因）和遊戲開的其他網站（不記 ? 後面），使用者自己開的一般連結不記。
+  所以網頁跳出來、檔裡卻沒有那次 = Windows 沒有經過這支程式（2026-12-31 漏擋一次，當時放行不留紀錄，查不出原因）。
 - `--uninstall`：還原（只刪自己建的登錄機碼）。`--status`：看裝了沒。
 - 面板「看廣告」頁最下面「攔截廣告網頁」卡片的「啟用」／「解除」呼叫 `install()`／`uninstall()`、狀態看 `active()`。
-只用標準函式庫：每開一次網址都會跑一次，不能載入 OpenCV。
+只用標準函式庫（adlog.py 也是）：每開一次網址都會跑一次，不能載入 OpenCV。
 注意：在 Claude 桌面版裡跑，HKCU 的修改只有它自己看得到，要在一般的終端機跑 --install / --uninstall。
 """
 import ctypes
@@ -222,27 +225,49 @@ def _url_from_cmdline(progid):
     return " ".join(sys.argv[4:]) if len(sys.argv) > 4 else (sys.argv[3] if len(sys.argv) > 3 else "")
 
 
+def _shown(url):
+    """寫進紀錄的網址：不是 Play 商店的去掉 ? 和 # 後面，可能有登入用的內容"""
+    return url if url.lower().startswith(STORE) else url.split("?")[0].split("#")[0]
+
+
 def _from_game(url):
-    """url 是不是 Google Play 遊戲剛剛開的（Service.log 最近 RECENT 秒內有一模一樣的「Opening browser with URL」）"""
-    if not url.lower().startswith(STORE):
-        return False
+    """url 是不是 Google Play 遊戲剛剛開的（Service.log 最近 RECENT 秒內有一模一樣的「Opening browser with URL」）。
+    回傳 (是不是, 不是的原因)"""
     try:
         size = SERVICE_LOG.stat().st_size
         with open(SERVICE_LOG, "rb") as f:
             f.seek(max(0, size - TAIL))
             lines = f.read().decode("utf-8", "replace").splitlines()
-    except OSError:
-        return False
+    except OSError as e:
+        return False, f"讀不到 Service.log：{e}"
     now = time.time()
+    other = None
     for line in reversed(lines):
-        if not line.rstrip().endswith(OPEN_LINE + url):
+        _, mark, opened = line.rstrip().partition(OPEN_LINE)
+        if not mark:
             continue
         try:   # 「261220 06:58:31.027+8 64 INFO …」：當地時間
-            t = time.mktime(time.strptime(line[:15], "%y%m%d %H:%M:%S"))
+            ago = now - time.mktime(time.strptime(line[:15], "%y%m%d %H:%M:%S"))
         except ValueError:
             continue
-        return -2 <= now - t <= RECENT
-    return False
+        if opened == url:
+            return (True, "") if -2 <= ago <= RECENT else (False, f"Service.log 開這個網址是 {ago:.0f} 秒前")
+        if other is None and -2 <= ago <= RECENT:
+            other = opened
+    return False, f"Service.log 最近開的是別的網址 {_shown(other)}" if other else "Service.log 最近沒有開這個網址"
+
+
+def _note(text):
+    """記一行到 BLOCK_LOG。檔案剛好被別的程式占用就再試，還是不行就算了：不能影響擋或開"""
+    line = f"{time.strftime('%m-%d %H:%M:%S')} {text}\n"
+    for wait in (0.05, 0.2, 0):
+        try:
+            BLOCK_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(BLOCK_LOG, "a", encoding="utf-8") as f:
+                f.write(line)
+            return
+        except Exception:
+            time.sleep(wait)
 
 
 def _launch(progid, url):
@@ -275,15 +300,27 @@ def _fallback(url):
 
 def handle(progid):
     url = _url_from_cmdline(progid)
+    store = url.lower().startswith(STORE)
     try:
-        if _from_game(url):
-            BLOCK_LOG.parent.mkdir(parents=True, exist_ok=True)
-            with open(BLOCK_LOG, "a", encoding="utf-8") as f:
-                f.write(f"{time.strftime('%m-%d %H:%M:%S')} 擋掉遊戲開的網頁 {url}\n")
-            return
-    except Exception:
-        pass
-    _launch(progid, url)
+        game, why = _from_game(url)
+    except Exception as e:
+        game, why = False, f"判斷時出錯：{e!r}"
+    ad = False
+    if game and not store:
+        try:
+            from adlog import ad_on
+            ad = ad_on()
+            why = "沒在播廣告"
+        except Exception as e:
+            why = f"不知道有沒有在播廣告：{e!r}"
+    if game and (store or ad):
+        _note(f"擋掉遊戲開的網頁 {_shown(url)}")
+        return
+    _launch(progid, url)   # 先開再記，不要讓連結變慢
+    if store:
+        _note(f"放行 Play 商店頁 {url}（{why}）")
+    elif game:
+        _note(f"放行遊戲開的其他網站 {_shown(url)}（{why}）")
 
 
 if __name__ == "__main__":
