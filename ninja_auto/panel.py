@@ -64,7 +64,6 @@ SECTIONS = [
     ("自動操作", [
         ("check", "auto_pick", "自動選技能卡", True, None, ""),
         ("check", "auto_confirm", "自動跳過Boss轉盤", True, None, ""),
-        ("check", "auto_ult", "自動施放角色大招", True, None, ""),
         # 2026-12-23 擁有者要求：怪物資訊一定會讀，這個開關只管換不換出戰組合（欄位名沒改）
         ("check", "read_stage_info", "自動換出戰組合", True, None, ""),
         # 2026-12-18 擁有者要求：飯糰冷卻 5 分鐘，「看廣告」不再乾等，改成打任務時回到「任務」頁面、冷卻好了就看一支
@@ -78,11 +77,12 @@ SECTIONS = [
         ("num", "cycle_start", "飯糰達到多少時進入任務", 30, {"lo": 1, "hi": 9999, "step": 1, "parent": "cycle"}, ""),
         ("num", "cycle_low", "飯糰少於多少時進入陰陽之鏡", 1, {"lo": 1, "hi": 9999, "step": 1, "parent": "cycle"}, ""),
     ]),
-    # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡就按），或維持等 Boss 靠近
+    # 2026-12-17 使用者要求：可選「可施放時立即施放」（選到大招卡就按），或維持等 Boss 靠近。
+    # 2027-01-01 擁有者要求：「自動操作」的「自動施放角色大招」開關併進來，變成「不施放」（auto_skill.ult_on）
     ("角色大招時機", [
         ("choice", "ult_timing", "施放時機", "wait",
-         {"opts": [("now", "可施放時立即施放"), ("wait", "等待 Boss 靠近")],
-          "notes": {"now": "選到角色大招卡後立即施放"}}, ""),
+         {"opts": [("now", "可施放時立即施放"), ("wait", "等待 Boss 靠近"), ("off", "不施放")],
+          "notes": {"now": "選到角色大招卡後立即施放", "off": "角色大招由玩家自行施放"}}, ""),
         ("order", "ult_skills", "偵測哪個技能變灰", ["月光線"], {"parent": "ult_timing", "when": "wait"},
          "選擇射程較短的技能，該技能開始冷卻時立即施放大招"),
         ("num", "ult_streak", "變灰確認次數", 2, {"lo": 1, "hi": 5, "step": 1, "parent": "ult_timing", "when": "wait"}, ""),
@@ -130,11 +130,8 @@ SECTIONS = [
          {"lo": 1, "hi": 99, "step": 1, "parent": "play_target", "when": "mirror"}, ""),
     ]),
 ]
-PICK_SECTION = (  # 放在「選技能」頁（「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了，config 的 fallback 預設 left 照舊）
-    ("選技能方式", [
-        ("num", "max_trees", "技能欄位", 5, {"lo": 1, "hi": 10, "step": 1}, ""),
-    ]),
-)
+# 「選技能」頁原本有「選技能方式」：「技能樹沒載入時選左邊/中間/右邊」2026-12-04 使用者說用處不大、拿掉了（config 的
+# fallback 預設 left 照舊）；「技能欄位」（max_trees）2027-01-01 擁有者要求拿掉：遊戲固定 5 格（brain.MAX_TREES）
 TREE_FILE = ROOT / "data" / "skill_tree.json"
 SIM_LOG = ROOT / "logs" / "sim.jsonl"          # 模擬選卡的回答（picker.py / sim.py 寫的）
 BOSS_STORE = localdata.Store("monsters")   # Boss 特性（stageinfo.Gallery 寫的；共用 monsters/ + 本機 local/monsters/）
@@ -198,7 +195,7 @@ def load_cfg():
 # 不再用的設定：auto_advance／advance_any_clear 換成「打法」play_mode／latest_partial（開面板時先換算好才清），
 # adb／serial／device 是 2026-12-09 刪掉的雷電版，ult_slot 換成 ult_skills，其他是更早拿掉的功能
 OBSOLETE_KEYS = ("auto_advance", "advance_any_clear", "adb", "serial", "device", "ult_slot",
-                 "player_level", "card_taps", "card_tap_gap")
+                 "player_level", "card_taps", "card_tap_gap", "max_trees", "auto_ult")
 
 
 def save_keys(values, drop=()):
@@ -496,6 +493,8 @@ class Panel(tk.Tk):
         moved = {}
         if self.cfg.get("play_mode") == "manual":
             moved["play_mode"] = "once"
+        if self.cfg.get("auto_ult") is False and self.cfg.get("ult_timing") != "off":  # 2027-01-01 開關併進施放時機
+            moved["ult_timing"] = "off"
         if self.cfg.get("latest_partial") == "retry":
             moved.update(latest_partial="next", latest_fail=self.cfg.get("latest_fail", "retry"))
         if moved:
@@ -606,11 +605,9 @@ class Panel(tk.Tk):
         left, right = (tk.Frame(cols, bg=C["bg"]) for _ in range(2))
         left.pack(side="left", fill="both", expand=True, anchor="n")
         right.pack(side="left", fill="both", expand=True, padx=(g, 0), anchor="n")
-        for title, rows in PICK_SECTION:
-            self._section(left, title, rows).pack(fill="x", pady=(0, g))
         self._tool_box(left, "levels", "忍術等級",
                        "合成卡需要忍術達到一定等級才會出現；讀取等級後，權重不會計入不可能出現的合成卡。",
-                       ["在遊戲打開「貓莊園→忍術」", "按下方按鈕；未顯示全部技能時，往下捲動再按一次"],
+                       [],  # 會自己走到「貓莊園→忍術」、捲動讀取（2027-01-01 擁有者要求拿掉步驟）
                        "讀取忍術等級", lambda: self._run_tool("levels", "--levels"))
         self._last_box.pack(fill="x", pady=(0, g))
         self._tool_box(right, "train", "學習個人選法",
@@ -1199,18 +1196,12 @@ class Panel(tk.Tk):
         sub.pack(side="right")
         status = tk.Label(head, text="", bg=bg, fg=C["text"], font=F(9, "bold"))
         status.pack(side="right", padx=(0, d(6)))
-        # 讀名稱這一列：按鈕左邊同一行寫用途和要先停在哪個畫面，按之前就看得懂
-        # （2026-12-11 使用者：警告放在表格上方，看不出是在說按鈕還是下面的表格）
+        # 讀名稱這一列。按鈕左邊原本寫用途和要先停在哪個畫面，2027-01-01 會自己走到「任務」頁面後擁有者要求拿掉
         read = tk.Frame(f, bg=bg)
         read.pack(fill="x", pady=(d(6), 0))
         btn = Btn(read, "讀取出戰組合名稱", "go", lambda: self._run_tool("loadouts", "--loadouts"), font=F(9),
                   padx=12, pady=4)
         btn.pack(side="right")
-        # 字放大或視窗窄時跟著寬度換行，不被按鈕擠掉（width=1：不要用整行字的寬度去撐大視窗）
-        about = tk.Label(read, text="從遊戲讀取 10 組出戰組合的名稱。按之前先停在「任務」頁面（大廳左下角黃色「任務」按鈕）",
-                         bg=bg, fg=C["hint"], font=F(9), anchor="w", justify="left", width=1)
-        about.pack(side="left", fill="x", expand=True, padx=(0, d(10)))
-        about.bind("<Configure>", lambda e: about.configure(wraplength=max(1, e.width)))
         Tip(btn, "此工具將自動打開出戰組合選單，從第 1 組捲到第 10 組讀取名稱，讀完後關閉。\n"
                  "讀錯可直接在下方名稱欄修改。")
         # 欄位標題（跟每一列同一套欄寬才對得齊）；詳細說明放滑鼠移上去的提示，不佔版面

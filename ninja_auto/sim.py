@@ -8,7 +8,7 @@
             每場開始前由你選；一組都沒設定才用隨機 2~3 個
   Boss      這關的 Boss 從讀過特性的妖魔（monsters/index.json）隨機挑 1~2 隻，每場都有（妖魔一隻都沒讀過特性才沒有）
   出卡      從「現在拿得到的卡」抽 4 張（tree.TreeState.can_take：前置都有、沒被封鎖、忍術等級夠；
-            技能欄滿了（max_trees）就不出新技能；還沒選滿（max_level）的升級卡也會再出，選滿的不出）
+            技能欄滿了（brain.MAX_TREES）就不出新技能；還沒選滿（max_level）的升級卡也會再出，選滿的不出）
             任務的新技能多、陰陽之鏡的少（實戰數字見 selftest），兩種模式共用一套介於中間的權重：
             比例往哪邊調，學得都一樣快
   挑題      一次抽 TRY 組、問答了之後最能讓實戰選擇變確定的那組（brain.best_question）：每一組都是照規則
@@ -381,7 +381,7 @@ class Session:
         return self.cfg.get("skill_levels") or {}
 
     def cap(self):
-        return max(1, int(self.cfg.get("max_trees", 5)))
+        return brainmod.MAX_TREES
 
     # ---------- 答過的題目（brain 學的時候已經讀過紀錄檔，用它記的摘要，不用再讀一次） ----------
     def answered(self):
@@ -842,7 +842,7 @@ class Battle:
     （選了「獲得太陽光線」，後面才會出太陽光線的升級卡）。選了卡回傳新的一份、自己不變，重選上一題直接用回舊的"""
 
     def __init__(self, tree, cfg, start, ult, seen):
-        self.tree, self.cap, self.start = tree, max(1, int(cfg.get("max_trees", 5))), start
+        self.tree, self.cap, self.start = tree, brainmod.MAX_TREES, start
         self.ult, self.seen = ult, seen  # 角色大招卡，選過就是 None；{新技能卡: 實戰出現過幾次}，常出現的多出
         self.state, self.picks = treemod.TreeState(tree, cfg.get("skill_levels") or {}), 0
         for c in start:
@@ -979,7 +979,7 @@ class Quiz:
         names, hist = loadouts.load_names(), _by_mtime(_CHARS, RUNS, loadouts.char_history)
         with self._io_lock:
             ults = dict(self.real.sync().ults)
-        cap, out, seen_sig = max(1, int(cfg.get("max_trees", 5))), {}, {}
+        cap, out, seen_sig = brainmod.MAX_TREES, {}, {}
         for k, sk in sorted((cfg.get("loadout_skills") or {}).items(), key=lambda kv: int(kv[0])):
             start = [treemod.ALIAS.get(c, c) for c in sk or [] if self.tree.category_of(c)][:cap]
             if not start:
@@ -1447,7 +1447,7 @@ class Quiz:
             q = self._real_qs[self._real_idx]
             st = q["state"]
             ts = brainmod.state_from_snapshot(self.tree, st, self.cfg.get("skill_levels"))
-            cap = max(1, int(self.cfg.get("max_trees", 5)))
+            cap = brainmod.MAX_TREES
             bar = [{"name": f, "icon": icon_of(f), "ups": self._ups(f, ts)} for f in ts.families]
             need = q["need"]
             stage = st.get("stage") or {}

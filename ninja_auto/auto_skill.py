@@ -220,6 +220,12 @@ def play_mode(cfg):
     return "latest" if m is None and cfg.get("auto_advance") else "once"
 
 
+def ult_on(cfg):
+    """自動施放角色大招：面板「施放時機」選「不施放」（ult_timing = off）就不放。
+    2027-01-01 前是另一個開關 auto_ult（擁有者要求併進施放時機），舊設定關著也當作不放"""
+    return cfg.get("ult_timing", "wait") != "off" and cfg.get("auto_ult", True)
+
+
 def run_mode(cfg, adv_flag=False):
     """這次主迴圈要做什麼：面板「打法」選陰陽之鏡（play_target = mirror）→ "mirror"，其他照 play_mode。
     --advance 一定是打任務的最新一關。看廣告不在這裡（面板「看廣告」頁的按鈕用 --ads 啟動；
@@ -2311,7 +2317,7 @@ class Detector:
                               "rect": ((cx - 215) / k, (cy - 285) / k, (cx + 215) / k, (cy + 700) / k)})
             return {"kind": "cards", "cards": cards}
         res = {"kind": None, "battle": True, "battle_info": info, "s": s, "wall": hp_bar_ratio(small)}
-        if self.cfg.get("auto_ult", True) or self.cfg.get("track_state", True):
+        if ult_on(self.cfg) or self.cfg.get("track_state", True):
             # 一般戰鬥畫面：順便看右側技能欄的冷卻和上面是哪些技能（依實際偵測到的格數讀，暗畫面略過以省 CPU）
             lit = screen_lit(s)
             icons = []
@@ -3626,7 +3632,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
         if not battle and kind is None:
             ult.pause()
         # 變暗的 WARNING 畫面 res["slots"] 為 []，用 "slots" in res 才不會漏看 Boss 出現
-        elif kind is None and "slots" in res and cfg.get("auto_ult", True):
+        elif kind is None and "slots" in res and ult_on(cfg):
             fire = ult.update(res, cfg, rs, det=det)
             # Boss 走進畫面了（WARNING 後幾秒）：每隻存一張 logs/runshots/，之後對「?」的排列是不是出場順序
             # 畫面要亮著：第一張剛好是選卡淡出的暗畫面就看不清楚（2026-12-23 第 353 關）
@@ -3817,23 +3823,32 @@ def choose_loadout(dev, det, current, bosses, cfg=None):
 
 
 def read_loadout_names(cfg):
-    """面板「配裝」頁的「讀取配裝名稱」：在大廳打開配裝選單讀全部名稱，存到 logs/loadouts.json"""
+    """面板「出戰組合」頁的「讀取出戰組合名稱」：從目前畫面走到「任務」頁面，打開出戰組合選單讀全部名稱，
+    存到 logs/loadouts.json"""
     import loadouts
     from bugreport import RecordingDevice
-    dev = RecordingDevice(make_device(cfg), "出戰組合選單")  # 問題回報才看得到讀的過程
+    if not tool_lock():
+        return
     det = Detector(cfg)
     if det.stage is None:
         print("[load] 沒有關卡資訊模組，讀不了")
         return
-    ch = loadouts.Chooser(dev, det, [])
-    print("[load] 讀取出戰組合名稱中（約 10 秒）…")
-    names = ch.scan()
+    try:  # 最小化、遊戲關掉時截圖會丟 RuntimeError（GameClosed 也是）：印原因，不要讓面板以為當掉
+        dev = RecordingDevice(make_device(cfg), "出戰組合選單")  # 問題回報才看得到讀的過程
+        if walk_to(dev, det, "lobby", "[load]") is None:
+            return
+        ch = loadouts.Chooser(dev, det, [])
+        print("[load] 讀取出戰組合名稱中（約 10 秒）…")
+        names = ch.scan()
+    except RuntimeError as e:
+        print(f"[warn] 截圖失敗：{e}")
+        return
     if not names:
         ch.close()
         if ch.why == "出戰組合選單沒有打開":
-            print("[warn] 出戰組合選單未開啟：請先停在「任務」頁面（大廳左下角黃色「任務」按鈕）再按一次")
+            print("[warn] 出戰組合選單未開啟：請在遊戲關閉彈出視窗後再按一次")
         else:  # 讀不完整就整份不存，免得存進錯的組
-            print(f"[warn] 出戰組合名稱未讀取完整（{ch.why}），本次不儲存。請在遊戲將出戰組合切到第 1 組、停在「任務」頁面後"
+            print(f"[warn] 出戰組合名稱未讀取完整（{ch.why}），本次不儲存。請在遊戲將出戰組合切到第 1 組後"
                   "再按一次；仍然失敗請按「回報問題」")
         return
     ch.close()
@@ -3908,35 +3923,185 @@ def read_boss_traits(dev, det, info):
             return
 
 
+WALK_SECS = 45        # 面板工具從目前畫面走到要讀的頁面最多花幾秒
+WALK_WAIT = 1.5       # 點了之後等這麼久畫面還沒變才再點（換頁動畫約 0.5~1.3 秒）
+WALK_PLACES = {"lobby": "「任務」頁面", "ninjutsu": "「貓莊園→忍術」"}
+LV_SWIPE = (1800, 1000)  # 忍術頁往下捲一次從 y 拖到 y（約 1.8 列；一次看得到約 3.5 列，每格都會有一次整格露出來）
+LV_SCROLLS = 6           # 往下、往上各最多捲幾次（共 5 列，本來 2 次就到底）
+LV_MOVED = 8             # 捲完格子範圍的灰階平均差到這個才算有動（沒動 = 到底／到頂了）
+
+
+def tool_lock():
+    """面板工具要自己點遊戲：跟主迴圈一樣拿鎖，主迴圈在跑就不做（兩邊會搶著點）"""
+    import mainlock
+    if mainlock.acquire():
+        return True
+    print("[warn] 自動選技能執行中：請先按「停止」再按一次")
+    return False
+
+
+def is_ninjutsu(s):
+    """貓莊園 → 忍術 頁面：下方有「忍術」「作坊」子分頁、右上有「忍術研究」。s = scaled 後的畫面"""
+    import ads
+    from adwatch import _boxes, _find
+    if not ads.AdRunner.farm_tabs(s):
+        return False
+    y0, y1, x0, x1 = ads.RESEARCH_BTN
+    return _find(_boxes(s[y0:y1, x0:x1]), ("忍術研究",)) is not None
+
+
+def walk_to(dev, det, goal, tag):
+    """從目前畫面走到 goal（WALK_PLACES：「任務」頁面 / 貓莊園 → 忍術），連續兩張都是才算到了。
+    回傳到了時的原始截圖；戰鬥中（會按到暫停、放棄）或走不到就印原因、回 None。
+    走法：「?」、結算、任務失敗按確認；換日通知、標題畫面照主迴圈按；獎勵視窗按「點擊螢幕繼續」；
+    主畫面點分頁；「任務」頁面按返回鍵；其他畫面用 Navigator.leave（叉叉／返回鍵／家，有購買字樣不按）"""
+    import ads
+    import navigate
+    from adwatch import continue_btn
+    nav, place = navigate.Navigator(), WALK_PLACES[goal]
+    t0, tapped, here, leaves, said = time.time(), 0.0, None, 0, False
+    # 連續看到要的畫面多久才算到了：「任務」頁面從主畫面點進去會滑進來，太早開選單會點歪（同主迴圈讀大廳的 LOBBY_SLIDE）
+    settle = LOBBY_SLIDE if goal == "lobby" else 0.4
+    while time.time() - t0 < WALK_SECS:
+        raw = dev.screencap()
+        s, k = scaled(raw), raw.shape[1] / BASE_W
+        res = det.analyze(raw)
+        kind = res.get("kind")
+        # 暫停中的戰鬥（暫停選單蓋著，不算戰鬥畫面）也不動：叉叉、空白處會讓戰鬥繼續。門檻同主迴圈不點空白處的 BLANK_PAUSE
+        if res.get("battle") or kind in ("cards", "wheel", "mcards", "confirm") or res.get("pause", 0) >= BLANK_PAUSE:
+            print(f"[warn] 戰鬥中，無法前往{place}：請在本場結束後再按一次")
+            return None
+        if (kind == "lobby") if goal == "lobby" else (kind is None and is_ninjutsu(s)):
+            here = here or time.time()
+            if time.time() - here >= settle:
+                return raw
+            time.sleep(0.3)
+            continue
+        here = None
+        if time.time() - tapped < WALK_WAIT:  # 剛點過：等畫面換好再看
+            time.sleep(0.3)
+            continue
+        if not said:
+            print(f"[{tag.strip('[]')}] 前往{place}")
+            said = True
+        act = None
+        if kind in ("stage_info", "result", "fail", "clear") and res.get("tap"):
+            dev.tap(*res["tap"])
+            act = "按確認"
+        elif nav.reset_screen(s):
+            act = nav.pass_reset(dev, raw)
+        elif continue_btn(s):
+            dev.tap(*(v * k for v in continue_btn(s)))
+            act = "按「點擊螢幕繼續」"
+        elif nav.is_main(s):
+            if goal == "lobby":
+                act = nav.to_lobby(dev, raw)
+            elif ads.AdRunner.farm_tabs(s):
+                dev.tap(ads.FARM_NINJUTSU[0] * k, (s.shape[0] + ads.FARM_NINJUTSU[1]) * k)
+                act = "點「忍術」"
+            else:
+                dev.tap(ads.MAIN_TABS["貓莊園"] * k, (s.shape[0] + ads.MAIN_TAB_Y) * k)
+                act = "點下方「貓莊園」分頁"
+        elif kind == "lobby":  # 要去貓莊園：左下角返回鍵回主畫面（不找叉叉：大廳右上的東西不要亂按）
+            gray = cv2.cvtColor(s, cv2.COLOR_BGR2GRAY)
+            hit = nav._match(gray, (("返回鍵", nav.back_tpl, navigate.BACK_AREA, navigate.BACK_TH),))
+            if hit:
+                dev.tap(hit[1][0] * k, hit[1][1] * k)
+                act = "按返回鍵"
+        else:  # 其他頁面：叉叉／返回鍵／家；都沒有的話試過兩次才點空白處
+            r = nav.leave(dev, raw, blank=leaves >= 2)
+            leaves += 1
+            act = r[1] if r else None
+        if act:
+            tapped = time.time()
+        else:
+            time.sleep(0.5)
+    print(f"[warn] 無法前往{place}：請在遊戲回到主畫面後再按一次；仍然失敗請按「回報問題」")
+    return None
+
+
+def _lv_scroll(dev, raw, down):
+    """忍術頁往下（down=False 往上）捲一段，回傳捲完停住的原始截圖；沒動（到底／到頂）回 None"""
+    import skilllevels as L
+    k = raw.shape[1] / BASE_W
+    a, b = LV_SWIPE if down else LV_SWIPE[::-1]
+
+    def grid(img):
+        g = cv2.cvtColor(scaled(img)[L.TOP:L.BOTTOM], cv2.COLOR_BGR2GRAY)
+        return cv2.resize(g, (180, 200), interpolation=cv2.INTER_AREA).astype(int)
+    before = grid(raw)
+    # 放開前停 0.5 秒：不然放開後還會再滑（同作坊頁，ads.scroll_workshop）
+    dev.swipe(720 * k, a * k, 720 * k, b * k, 0.6, hold=0.5)
+    last, t0 = None, time.time()
+    while True:  # 等停住（最多 2 秒）
+        time.sleep(0.15)
+        img = dev.screencap()
+        g = grid(img)
+        if last is not None and np.abs(g - last).mean() < 2 or time.time() - t0 > 2:
+            break
+        last = g
+    return img if np.abs(g - before).mean() >= LV_MOVED else None
+
+
 def read_skill_levels(cfg):
-    """貓莊園→忍術 頁面：每格的技能圖示 + Lv，合併進 config.json 的 skill_levels（只改這個欄位）"""
-    import os
-    import skilllevels
+    """面板「讀取忍術等級」：從目前畫面走到 貓莊園 → 忍術，每一頁讀每格的技能圖示 + Lv，
+    往下捲到底（還有沒讀到的再往上捲到頂），合併進 config.json 的 skill_levels（只改這個欄位）"""
     import tree as treemod
+    from bugreport import RecordingDevice
+    if not tool_lock():
+        return
     t = treemod.load()
     try:
-        screen = make_device(cfg).screencap()
-    except Exception as e:
-        print(f"[lvl ] 截圖失敗：{e}")
+        dev = RecordingDevice(make_device(cfg), "忍術等級", gap=0)  # 每頁都存，問題回報才看得到
+        levels_walk_read(cfg, dev, t)
+    except RuntimeError as e:  # 最小化、遊戲關掉（GameClosed）：印原因，不要讓面板以為當掉
+        print(f"[warn] 截圖失敗：{e}")
+
+
+def levels_walk_read(cfg, dev, t):
+    """read_skill_levels 的本體：走到忍術頁、一頁一頁捲著讀、存檔"""
+    import os
+    import skilllevels
+    screen = walk_to(dev, Detector(cfg), "ninjutsu", "[lvl ]")
+    if screen is None:
         return
-    from bugreport import ShotSaver
-    ShotSaver().save(screen, "忍術等級")  # 問題回報才看得到這頁
     lib = [(t.category_of(n) if t else n, ref) for n, ref in load_library()]
     lib = [(c, ref) for c, ref in lib if c]
+    cats = list(t.categories) if t else []
+    want = [k for k in skilllevels.ORDER if k in cats] + [k for k in cats if k not in skilllevels.ORDER]
 
     def score(icon):  # 圖示跟每個系列的相似度（一個系列有好幾張圖取最像的）
         n, out = norm_icon(icon), {}
         for c, ref in lib:
             out[c] = max(out.get(c, -1.0), similarity(n, ref))
         return out
-    rows, bad, how = skilllevels.read_levels(screen, score)
-    got = {name: lv for name, lv in rows if name and lv is not None}
+    got, bad, hows = {}, [], set()
+
+    def read(img):
+        rows, b, how = skilllevels.read_levels(img, score)
+        got.update({name: lv for name, lv in rows if name and lv is not None})
+        bad.extend(b)
+        hows.add(how)
+        return want and all(k in got for k in want)
+    done = read(screen)
+    for down in (True, False):  # 先往下捲到底；開始時不在最上面的話，上面還沒讀到的再往上捲
+        for _ in range(LV_SCROLLS):
+            if done:
+                break
+            moved = _lv_scroll(dev, screen, down)
+            if moved is None:  # 到底／到頂：留著目前這張，往另一邊捲還要用
+                break
+            screen = moved
+            done = read(screen)
     if not got:  # 不是忍術頁（別的畫面也會有黑底的東西被當成標籤），不用一格一格說哪裡讀不到
-        print("[lvl ] 畫面上未讀取到忍術等級：請在遊戲打開「貓莊園→忍術」後再按一次")
+        print("[lvl ] 未讀取到忍術等級：請按「回報問題」")
         return
-    print(f"[lvl ] {how}")
-    for b in bad:
-        print(f"[warn] {b}")
+    for h in sorted(hows):
+        if h and not h.startswith("照排列"):
+            print(f"[lvl ] {h}")
+    for b in dict.fromkeys(bad):  # 別頁讀到了的不算讀不到
+        if not any(b.startswith(n + " ") for n in got) and not (done and b.startswith("第 ")):
+            print(f"[warn] {b}")
     c = load_config()
     lv = dict(c.get("skill_levels") or {})
     lv.update(got)
@@ -3944,12 +4109,11 @@ def read_skill_levels(cfg):
     tmp = ROOT / "config.json.tmp"
     tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, ROOT / "config.json")
-    print("[lvl ] 讀到 " + "、".join(f"{k} Lv.{v}" for k, v in got.items()))
+    order = [k for k in want if k in got] + [k for k in got if k not in want]  # 照遊戲畫面的排列印
+    print("[lvl ] 讀到 " + "、".join(f"{k} Lv.{got[k]}" for k in order))
     if t:
-        cats = list(t.categories)
-        miss = [k for k in skilllevels.ORDER if k in cats and k not in lv] + \
-               [k for k in cats if k not in skilllevels.ORDER and k not in lv]
-        print(f"[lvl ] 尚未讀取：{'、'.join(miss)}（請往下捲動後再按一次）" if miss else "[lvl ] 已讀取全部技能的等級")
+        miss = [k for k in want if k not in lv]
+        print(f"[lvl ] 尚未讀取：{'、'.join(miss)}" if miss else "[lvl ] 已讀取全部技能的等級")
 
 
 def main():
@@ -3958,8 +4122,8 @@ def main():
     ap.add_argument("--shot", action="store_true", help="存一張目前畫面")
     ap.add_argument("--test", metavar="IMG", help="用截圖測試辨識")
     ap.add_argument("--stats", action="store_true", help="統計 logs/picks.csv 的技能出現次數")
-    ap.add_argument("--levels", action="store_true", help="讀目前畫面（貓莊園→忍術）每個技能的等級，存到 skill_levels")
-    ap.add_argument("--loadouts", action="store_true", help="在「任務」頁面打開出戰組合選單，讀取全部出戰組合名稱（第幾組）")
+    ap.add_argument("--levels", action="store_true", help="走到「貓莊園→忍術」、捲動讀取每個技能的等級，存到 skill_levels")
+    ap.add_argument("--loadouts", action="store_true", help="走到「任務」頁面、打開出戰組合選單，讀取全部出戰組合名稱（第幾組）")
     ap.add_argument("--advance", action="store_true",
                     help="這次用「一直進入最新一關」模式（面板「模式」也可以選）")
     ap.add_argument("--ads", action="store_true", help="看廣告領獎勵（面板「看廣告」頁勾選的地方），看完結束")

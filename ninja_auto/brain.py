@@ -95,6 +95,8 @@ class _UltFamilies:
 ULT_FAMILIES = _UltFamilies()
 # 不選的卡（技能樹外、主迴圈用標題當名稱的）。三張裡還有別張就不選它，三張都是才照分數選。
 # 使用者 2026-12-08：「緊急屏障修復」是屏障被打壞後才出現的卡，只有快沒血、之後可能來不及回血的複雜情況才該選，先一律不選
+# 技能欄最多幾格（任務模式上限，遊戲固定）。2027-01-01 前是面板「技能欄位」（max_trees），擁有者要求拿掉
+MAX_TREES = 5
 SKIP_CARDS = {"緊急屏障修復"}
 SKIP_PENALTY = -10.0
 ABSORB, IMMUNE = 1.5, 0.25  # boss_block 的值
@@ -345,7 +347,7 @@ class Brain:
         """每張卡一列特徵。cards：{"node": 節點, "name" 或 "family": 系列, "ult"}；s：這場的 TreeState；
         start：開場技能（陰陽之鏡前幾題技能欄還沒認出來，s 裡沒有，用這個角色平常帶的補才知道剩幾格）"""
         X = np.zeros((len(cards), len(self.m0)))
-        cap = max(1, int(self.cfg.get("max_trees", 5)))
+        cap = MAX_TREES
         used = len({*s.families, *(start or ())})
         for x, c in zip(X, cards):
             if self.is_ult(c):
