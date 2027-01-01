@@ -101,7 +101,7 @@ def _ocr(img, scale=None):
     """關卡/大廳/妖魔名稱：用準的 RapidOCR（ocr.read_accurate，沒裝時退回 Windows OCR）"""
     try:
         import ocr
-        return "".join(ocr.read_accurate(img)).replace(" ", "").replace("祕", "秘")
+        return ocr.read_text(img).replace(" ", "").replace("祕", "秘")
     except Exception:
         return ""
 

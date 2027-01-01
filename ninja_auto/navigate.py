@@ -151,7 +151,7 @@ def _text_v(s, box):
 def _ocr_num(img):
     try:
         import ocr
-        t = "".join(ocr.read_accurate(img)).replace(" ", "")
+        t = ocr.read_text(img).replace(" ", "")
     except Exception:
         return None
     m = re.search(r"(\d+)", t)
@@ -207,7 +207,7 @@ class Navigator:
         y0, y1, x0, x1 = SEL_RANGE
         try:
             import ocr
-            t = "".join(ocr.read_accurate(s[y0:y1, x0:x1])).replace(" ", "")
+            t = ocr.read_text(s[y0:y1, x0:x1]).replace(" ", "")
         except Exception:
             return None
         m = re.search(r"(\d+)\D+(\d+)", t)

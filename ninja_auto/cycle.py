@@ -42,7 +42,7 @@ def read_rice(s, where):
     """s = 寬 1440 的畫面；where = "main" 主畫面「大廳」分頁、"lobby"「任務」頁面。回傳 (目前, 上限) 或 None"""
     import ocr
     y0, y1, x0, x1 = BOX[where]
-    return parse("".join(ocr.read_accurate(s[y0:y1, x0:x1])))
+    return parse(ocr.read_text(s[y0:y1, x0:x1]))
 
 
 class Cycle:

@@ -87,7 +87,7 @@ def _crop(s, box):
 
 def _read(s, box):
     import ocr
-    return "".join(ocr.read_accurate(_crop(s, box))).replace(" ", "")
+    return ocr.read_text(_crop(s, box)).replace(" ", "")
 
 
 def page(s):

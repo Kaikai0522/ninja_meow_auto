@@ -138,3 +138,26 @@ def read_boxes(img):
         x1, y1 = b.max(0)
         out.append((t, (int(x0), int(y0), int(x1), int(y1))))
     return out
+
+
+def read_text(img):
+    """RapidOCR 讀出的字照閱讀順序接成一串（上到下一行一行、同一行左到右）；不能用時退回 Windows OCR。
+    read_accurate 的框是照上緣高低排的，一行字被拆成幾個框時順序會亂：飯糰「6/30」拆成「/30」「6」，
+    斜線比數字高，接起來變「/306」（2027-01-01 讀不到個位數的飯糰）。要把幾個框接成一串都用這個"""
+    r = _run(img)
+    if r is None:
+        return "".join(read_lines(img, 1.5))
+    boxes = []
+    for t, b in r:
+        b = np.asarray(b)
+        boxes.append((t, *b.min(0), *b.max(0)))
+    rows = []   # [上緣, 下緣, [(左緣, 字), ...]]：高度是這一行第一個框的
+    for t, x0, y0, x1, y1 in sorted(boxes, key=lambda e: (e[2] + e[4]) / 2):
+        cy = (y0 + y1) / 2
+        # 中線落在那一行的高度裡 = 同一行。行高不跟著加進來的框變大：跨兩行的高框會把上下兩行串成一行
+        row = next((w for w in rows if w[0] <= cy <= w[1]), None)
+        if row is None:
+            rows.append([y0, y1, [(x0, t)]])
+        else:
+            row[2].append((x0, t))
+    return "".join(t for w in sorted(rows, key=lambda w: w[0]) for _, t in sorted(w[2], key=lambda e: e[0]))
