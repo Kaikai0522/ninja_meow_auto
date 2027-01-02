@@ -122,7 +122,11 @@ ENTER_HOLD = 5                # 循環：按了進入關門後幾秒內不看飯
 POPUP_TRIES = 5               # 循環：「恢復飯糰」視窗關這麼多次還在，就交給「找不到關卡」的通知
 STRAY_RESULT = 3              # 循環：在陰陽之鏡看到任務結算畫面，持續幾秒才當真（按確認離開）
 BACK_TRIES = 2                # 循環：進入任務前換回任務的出戰組合最多試幾次，還是不行就不進入任務
-MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點（剛出現就點，2026-12-09 開成了通行證頁）
+MAIN_SETTLE = 1.5             # 主畫面出現後停穩幾秒才點
+# 任務打完回主畫面，遊戲約 2 秒後會自己進「任務」頁，有時改成自己跳通行證頁：這段時間不點，過了還在主畫面才點。
+# 以前只等 MAIN_SETTLE，點擊剛好落在跳出來的通行證頁上（2026-12-09 開成「元氣少女之路」；
+# 2027-01-02 點到「精煉之路 II」上鎖的付費格，跳出 1280 的購買視窗）
+MAIN_SELF_GO = 4
 LEAVE_AFTER = 2               # 認不出來的畫面停幾秒就按叉叉／返回鍵
 LEAVE_GAP = 2.5               # 按叉叉／返回鍵之間至少隔幾秒（等換頁動畫）
 LEAVE_MAX = 5                 # 同一個畫面連續按幾次還認不出來就不按了（交給「找不到關卡」通知）
@@ -2456,6 +2460,7 @@ def run(cfg, adv_flag=False, ads_flag=False):
     known_t = 0.0  # 上次認出畫面（戰鬥、選卡、大廳…）的時間：按開始後還沒認出過 = 0
     main_t, battle_t = 0.0, 0.0  # 這次停在主畫面從什麼時候開始、上次看到戰鬥畫面的時間
     battle_over = False  # 上次戰鬥之後看過結算／任務失敗／任務成功：真的打完了，不是戰鬥判定漏掉
+    self_go = False  # 任務剛打完、還沒回到主畫面過：遊戲會自己從主畫面走開，先等 MAIN_SELF_GO 秒
     leave_t, leave_n, blank_n = 0.0, 0, 0    # 認不出來的畫面：上次按返回／叉叉的時間、同一個畫面連續按了幾次、其中點了幾次空白處
     leave_total, leave_shot = 0, None        # 這次迷路總共按了幾次、上次按的時候的畫面縮圖（看按完畫面換了沒）
     reset_t, reset_tap_t = 0.0, 0.0  # 換日：按了「通知」確認的時間（重新載入中）、上次按換日畫面的時間
@@ -2581,16 +2586,20 @@ def run(cfg, adv_flag=False, ads_flag=False):
         # 停在主畫面（雜貨店…抽獎 分頁）：自己點「大廳」分頁 →「任務」進任務大廳（2026-12-09 使用者要求：
         # 按了開始就要自己動）。主畫面也算認得的畫面：循環停在主畫面等飯糰時不能發「找不到關卡」通知
         on_main = not kind and not battle and nav is not None and nav.is_main(navigate.scaled(screen))
-        # 主畫面剛出現先等 MAIN_SETTLE 秒：2026-12-09 打完回主畫面的第一張就點「任務」，結果開成通行證頁卡住
+        # 主畫面剛出現先等 MAIN_SETTLE 秒；任務剛打完等 MAIN_SELF_GO 秒，讓遊戲自己進「任務」頁
+        if self_go and (kind == "lobby" or (main_t and not on_main)):
+            self_go = False  # 遊戲自己走開了（進「任務」頁、跳通行證頁），之後回主畫面照平常
         main_t = (main_t or time.time()) if on_main else 0.0
         if battle:
-            battle_t, battle_over = time.time(), False
+            battle_t, battle_over, self_go = time.time(), False, False
         elif kind in ("result", "fail", "clear"):
             # 模式不是陰陽之鏡、使用者自己進鏡打時不算：屬性頁只有陰陽之鏡模式才認得，頁面上又有返回鍵，
             # 不等 LOST_RECENT 秒的話，還沒按入場就被按返回鍵離開
             battle_over = mode == "mirror" or kind == "result" or \
                 (kind == "fail" and rs is not None and rs.mode() != "mirror")
-        main_go = on_main and time.time() - main_t >= MAIN_SETTLE and time.time() - home_t > 2.5
+            self_go = mode != "mirror"
+        settle = MAIN_SELF_GO if self_go else MAIN_SETTLE
+        main_go = on_main and time.time() - main_t >= settle and time.time() - home_t > 2.5
         # 循環：每次經過主畫面都讀飯糰、決定去哪邊（數字只在「大廳」分頁上方；在別的分頁就先讓下面點「大廳」）
         if on_main and cyc.on:
             cyc.leftover = False
